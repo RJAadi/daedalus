@@ -1,0 +1,33 @@
+{
+  "name": "@daedalus/monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web \"PORT=4790 DATA_DIR=./data-dev tsx watch server/src/main.ts\" \"vite --config web/vite.config.ts\"",
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "cd web && vite build",
+    "build:server": "node server/build.mjs",
+    "fetch:drawio": "node scripts/fetch-drawio.mjs",
+    "start": "node server/dist/main.js",
+    "test": "vitest run",
+    "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p e2e && svelte-check --workspace web",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.48.2",
+    "@types/node": "^22.10.2",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.0",
+    "vitest": "^2.1.8"
+  }
+}

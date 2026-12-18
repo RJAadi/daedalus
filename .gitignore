@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+shared/dist/
+server/public/
+*.tsbuildinfo
+
+# Data directories
+data/
+data-dev/
+
+# Test outputs
+coverage/
+.vitest-cache/
+
+# Playwright
+playwright-report/
+test-results/
+.playwright/
+e2e/shots/out/
+
+# Task planning
+.superpowers/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Server vendor
+server/vendor/
