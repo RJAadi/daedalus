@@ -1,7 +1,7 @@
 /**
  * Apply the theme to the document root: the M3 colour roles (roles.ts), the
- * page's surfaces, status colours, the code highlight palette and the
- * elevation shadows, all from the preset's ramp (or the custom key's) in the
+ * page's surfaces, status colours, the code highlight palette, the text
+ * highlight colours and the elevation shadows, all from the preset's ramp (or the custom key's) in the
  * resolved mode. `data-theme`, `data-mode` and `data-contrast` on the root
  * let CSS follow, and `color-scheme` makes the browser's own parts (and the
  * adaptive diagram previews) match. Under `auto` the OS's light or dark is
@@ -14,7 +14,7 @@
 import type { Settings } from '@daedalus/shared';
 import { NEUTRALS } from './fluent.ts';
 import { getPreset } from './presets.ts';
-import { elevationRoles, highlightRoles, raisedPrimary, rolesFor, statusRoles, surfaceRoles } from './roles.ts';
+import { elevationRoles, highlightRoles, inkRoles, raisedPrimary, rolesFor, statusRoles, surfaceRoles } from './roles.ts';
 
 const STORED = 'daedalus:theme';
 
@@ -51,6 +51,7 @@ export function applyTheme(theme: Settings['theme']): void {
     '--primary-raised': raisedPrimary(preset.ramp, colours['--md-sys-color-primary'], surfaces['--menu-bg']),
     ...statusRoles(mode),
     ...highlightRoles(mode),
+    ...inkRoles(mode, theme.highContrast),
     ...elevationRoles(mode),
   };
   for (const [key, value] of Object.entries(roles)) root.style.setProperty(key, value);

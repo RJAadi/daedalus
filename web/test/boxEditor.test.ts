@@ -70,4 +70,23 @@ describe('the box editor', () => {
     expect(docIsEmpty(doc('', 'x'))).toBe(false);
     expect(docIsEmpty({ type: 'doc', content: [{ type: 'horizontal_rule' }] })).toBe(false);
   });
+
+  it('spell-check follows the setting in text, and is always off in code', () => {
+    const { editor } = editorWith({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'prose ' }, { type: 'text', marks: [{ type: 'code' }], text: 'kubectl' }] },
+        { type: 'code_block', attrs: { language: 'shell', languageSource: 'user', lineNumbers: null }, content: [{ type: 'text', text: 'ls -la' }] },
+      ],
+    });
+    const dom = editor.view.dom;
+    expect(dom.getAttribute('spellcheck')).toBe('true');
+    expect(dom.querySelector('pre')?.getAttribute('spellcheck')).toBe('false');
+    expect(dom.querySelector('p code')?.getAttribute('spellcheck')).toBe('false');
+    editor.setSettings({ ...DEFAULT_SETTINGS, editor: { ...DEFAULT_SETTINGS.editor, spellcheck: false } });
+    expect(dom.getAttribute('spellcheck')).toBe('false');
+    editor.setSettings(DEFAULT_SETTINGS);
+    expect(dom.getAttribute('spellcheck')).toBe('true');
+    editor.destroy();
+  });
 });

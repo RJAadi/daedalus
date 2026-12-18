@@ -44,6 +44,7 @@
   import { app } from '../lib/state.svelte.ts';
   import { motion } from '../motion/motion.svelte.ts';
   import { saver } from '../sync/saver.svelte.ts';
+  import FormatBar from '../editor/FormatBar.svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import Menu, { type MenuEntry } from '../ui/Menu.svelte';
@@ -75,6 +76,8 @@
   let fade = $state({ left: false, right: false });
   /** The box being typed in. */
   let focusedId = $state<Id | null>(null);
+  /** The editor the format bar works on: the box last typed in (it keeps it while the bar has focus). */
+  let formatEditor = $state.raw<BoxEditorHandle | null>(null);
   let menu = $state<{ id: Id; anchor: HTMLElement; at?: { x: number; y: number } } | null>(null);
   /** Where focus goes when the box menu closes: its box (read as the menu closes, after `menu` is cleared). */
   let menuReturn = $state.raw<HTMLElement | null>(null);
@@ -204,6 +207,7 @@
 
   function ready(id: Id, editor: BoxEditorHandle | null) {
     if (!editor) {
+      if (formatEditor && formatEditor === editors.get(id)) formatEditor = null;
       editors.delete(id);
       return;
     }
@@ -223,6 +227,7 @@
   function focusChange(id: Id, focused: boolean, empty: boolean) {
     if (focused) {
       focusedId = id;
+      formatEditor = editors.get(id) ?? null;
       selection.clear();
       return;
     }
@@ -421,6 +426,8 @@
     />
   </div>
 </div>
+
+<FormatBar editor={formatEditor} bounds={scroller} reduced={motion.reduced} />
 
 {#if menu}
   <Menu

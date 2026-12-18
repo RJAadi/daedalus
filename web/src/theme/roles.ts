@@ -167,6 +167,26 @@ export function statusRoles(mode: 'light' | 'dark'): ColorRoles {
   };
 }
 
+/**
+ * Text highlights in a box (the schema's five colours): each colour's own
+ * ink on its own container, as the search mark is drawn, so text on any of
+ * them reads at AA (7:1 or more in high contrast, where dark mode takes the
+ * deeper container). `--ink-<colour>` paints the highlight, `--ink-<colour>-fg`
+ * the text on it.
+ */
+export const INK_COLORS = ['yellow', 'lightGreen', 'lightBlue', 'pink', 'peach'] as const;
+
+export function inkRoles(mode: 'light' | 'dark', highContrast = false): ColorRoles {
+  const roles: ColorRoles = {};
+  for (const key of INK_COLORS) {
+    const r = SHARED_RAMPS[key];
+    const [bg, fg] = mode === 'light' ? [r.tint40, r.shade40] : [highContrast ? r.shade40 : r.shade30, r.tint60];
+    roles[`--ink-${key}`] = bg;
+    roles[`--ink-${key}-fg`] = fg;
+  }
+  return roles;
+}
+
 const R = SHARED_RAMPS;
 
 /**

@@ -1,11 +1,12 @@
 /**
- * A box's editor: a ProseMirror view over the shared document schema.
- *
- * This first version edits paragraphs, with the editor's own undo history
- * (Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y inside the box) and the base keys; the
- * format keys, input rules, paste handling and the code, diagram and image
- * views come later. Any document the schema allows still opens and saves
- * unchanged.
+ * A box's editor: a ProseMirror view over the shared document schema, with
+ * its own undo history, the format keys (keymap.ts), Markdown-style
+ * shortcuts (inputRules.ts), paste handling (paste.ts), list commands, and
+ * the drop and gap cursors. Checklist items draw a checkbox; code blocks
+ * show their text as it is (CodeMirror comes later) with spell-check off,
+ * as in inline code; links open with Ctrl+click (⌘-click on a Mac).
+ * Spell-check in the text follows Settings. Any document the schema allows
+ * opens and saves unchanged.
  *
  * - `onChange` hears every change to the document (not selection moves).
  * - `onFocus` hears the editor gaining and losing focus.
@@ -16,18 +17,28 @@
  *   made here) and can't be undone here.
  * - `focusAt` puts the caret at a point on screen, or at the end when the
  *   point is not over text.
+ * - `listen` hears every change to the editor's state (and its focus), and
+ *   Mod-k asking for the link field; the format bar uses it.
+ * - `onPlainPaste` hears plain text pasted into the text (language
+ *   detection hooks in there).
  */
 
-import { baseKeymap } from 'prosemirror-commands';
-import { history, redo, undo } from 'prosemirror-history';
-import { keymap } from 'prosemirror-keymap';
-import type { Node as PmNode } from 'prosemirror-model';
+import { dropCursor } from 'prosemirror-dropcursor';
+import { gapCursor } from 'prosemirror-gapcursor';
+import 'prosemirror-gapcursor/style/gapcursor.css';
+import { history } from 'prosemirror-history';
+import type { Mark, Node as PmNode } from 'prosemirror-model';
 import { EditorState, Selection, TextSelection, type Plugin, type Transaction } from 'prosemirror-state';
-import { EditorView } from 'prosemirror-view';
+import { EditorView, type MarkViewConstructor, type NodeView, type NodeViewConstructor } from 'prosemirror-view';
 import 'prosemirror-view/style/prosemirror.css';
 import { schema, type Asset, type DocJSON, type Id, type Settings } from '@daedalus/shared';
+import { isMac } from '../lib/keyboard.ts';
 import type { Detection } from '../types.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
+import { safeHref } from './commands.ts';
+import { buildInputRules } from './inputRules.ts';
+import { buildKeymap } from './keymap.ts';
+import { pastePlugin } from './paste.ts';
 
 /** What an editor can ask of the app: uploads, the diagram editor, language detection, the snackbar. */
 export interface EditorServices {
@@ -45,13 +56,21 @@ export interface BoxEditorOptions {
   services: EditorServices;
   onChange(doc: DocJSON): void;
   onFocus(focused: boolean): void;
+  /** Plain text pasted into the text (not a code block): the text exactly, and the range it went into. */
+  onPlainPaste?(text: string, from: number, to: number): void;
 }
+
+/** What `listen` hears: a new state (an edit or a selection move), focus coming or going, Mod-k. */
+export type EditorEvent = 'update' | 'focus' | 'blur' | 'link';
 
 export interface BoxEditorHandle {
   view: EditorView;
   setDoc(doc: DocJSON): void;
+  /** Settings that changed while the box is open (spell-check). */
+  setSettings(settings: Settings): void;
   focusAt(clientX: number, clientY: number): void;
   isEmpty(): boolean;
+  listen(fn: (event: EditorEvent) => void): () => void;
   destroy(): void;
 }
 
@@ -118,39 +137,176 @@ function replaceDoc(state: EditorState, next: PmNode): Transaction {
   return tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(head, tr.doc.content.size))));
 }
 
-function plugins(): Plugin[] {
+// ---- How nodes and marks show while editing ----
+
+/** A checklist item: its checkbox (named by the item's text) before the text. */
+class TaskItemView implements NodeView {
+  dom: HTMLLIElement;
+  contentDOM: HTMLDivElement;
+  private box: HTMLInputElement;
+  private node: PmNode;
+  private static ids = 0;
+
+  constructor(node: PmNode, view: EditorView, getPos: () => number | undefined) {
+    this.node = node;
+    this.dom = document.createElement('li');
+    this.dom.dataset.taskItem = 'true';
+    const check = document.createElement('label');
+    check.className = 'task-check';
+    check.contentEditable = 'false';
+    this.box = document.createElement('input');
+    this.box.type = 'checkbox';
+    this.box.tabIndex = -1;
+    this.contentDOM = document.createElement('div');
+    this.contentDOM.className = 'task-text';
+    this.contentDOM.id = `task-${++TaskItemView.ids}`;
+    this.box.setAttribute('aria-labelledby', this.contentDOM.id);
+    check.append(this.box);
+    this.dom.append(check, this.contentDOM);
+    // A press on the box toggles it, without moving the caret or the focus
+    check.addEventListener('mousedown', (e) => e.preventDefault());
+    this.box.addEventListener('change', () => {
+      const pos = getPos();
+      if (pos === undefined) return;
+      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, checked: this.box.checked }));
+    });
+    this.show();
+  }
+
+  private show() {
+    const on = !!this.node.attrs.checked;
+    this.dom.dataset.checked = String(on);
+    this.box.checked = on;
+  }
+
+  update(node: PmNode) {
+    if (node.type !== this.node.type) return false;
+    this.node = node;
+    this.show();
+    return true;
+  }
+
+  stopEvent(e: Event) {
+    return this.box === e.target || (e.target instanceof Node && this.box.parentNode === e.target);
+  }
+
+  ignoreMutation(m: { type: string; target: Node }) {
+    return m.type === 'attributes' && (m.target === this.dom || m.target === this.box);
+  }
+}
+
+/** A code block as plain text, exactly, with spell-check off (until the code editor takes over). */
+const codeBlockView: NodeViewConstructor = (node) => {
+  const dom = document.createElement('pre');
+  const code = document.createElement('code');
+  dom.setAttribute('spellcheck', 'false');
+  dom.append(code);
+  const show = (n: PmNode) => {
+    dom.dataset.language = n.attrs.language;
+    dom.dataset.languageSource = n.attrs.languageSource;
+  };
+  show(node);
+  return {
+    dom,
+    contentDOM: code,
+    update(next) {
+      if (next.type !== node.type) return false;
+      show(next);
+      return true;
+    },
+  };
+};
+
+/** Inline code: spell-check off. */
+const inlineCodeView: MarkViewConstructor = () => {
+  const dom = document.createElement('code');
+  dom.setAttribute('spellcheck', 'false');
+  return { dom };
+};
+
+/** A link: its address in the tooltip, with how to open it. */
+const linkView: MarkViewConstructor = (mark: Mark) => {
+  const dom = document.createElement('a');
+  const href = safeHref(mark.attrs.href as string);
+  if (href) dom.href = href;
+  dom.rel = 'noopener noreferrer';
+  dom.dataset.tip = mark.attrs.href as string;
+  dom.dataset.tipHint = isMac() ? '⌘-click to open' : 'Ctrl+click to open';
+  return { dom };
+};
+
+/** Ctrl+click (⌘-click) on a link opens it in a new tab; a plain click puts the caret there as usual. */
+function openLink(view: EditorView, event: MouseEvent): boolean {
+  const command = isMac() ? event.metaKey : event.ctrlKey;
+  if (!command || event.button !== 0) return false;
+  const a = (event.target as Element | null)?.closest?.('a');
+  if (!a || !view.dom.contains(a)) return false;
+  const href = safeHref(a.getAttribute('href'));
+  if (!href) return false;
+  event.preventDefault();
+  window.open(href, '_blank', 'noopener,noreferrer');
+  return true;
+}
+
+function plugins(opts: { link: () => boolean; plainPaste: (text: string, from: number, to: number) => void }): Plugin[] {
   return [
+    pastePlugin({ onPlainPaste: opts.plainPaste }),
+    buildInputRules(schema),
+    ...buildKeymap(schema, { link: opts.link }),
     history(),
-    keymap({ 'Mod-z': undo, 'Mod-Shift-z': redo, 'Mod-y': redo }),
-    keymap(baseKeymap),
+    dropCursor({ color: false, width: 2, class: 'drop-cursor' }),
+    gapCursor(),
   ];
 }
 
 export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
-  const { mount, settings, onChange, onFocus } = opts;
-  const stateFor = (doc: DocJSON) => EditorState.create({ schema, doc: toNode(doc), plugins: plugins() });
+  const { mount, onChange, onFocus } = opts;
+  const listeners = new Set<(event: EditorEvent) => void>();
+  const emit = (event: EditorEvent) => {
+    for (const fn of [...listeners]) fn(event);
+  };
+  // Mod-k: the link field, when something (the format bar) is there to open it
+  const link = () => {
+    if (!listeners.size) return false;
+    emit('link');
+    return true;
+  };
+  const plainPaste = (text: string, from: number, to: number) => opts.onPlainPaste?.(text, from, to);
+  const stateFor = (doc: DocJSON) => EditorState.create({ schema, doc: toNode(doc), plugins: plugins({ link, plainPaste }) });
+
+  let spellcheck = opts.settings.editor.spellcheck;
+  const attributes = () => ({
+    class: 'box-doc',
+    spellcheck: spellcheck ? 'true' : 'false',
+    'aria-label': 'Box text',
+    'aria-multiline': 'true',
+    role: 'textbox',
+  });
 
   const view: EditorView = new EditorView(mount, {
     state: stateFor(opts.doc),
-    attributes: {
-      class: 'box-doc',
-      spellcheck: settings.editor.spellcheck ? 'true' : 'false',
-      'aria-label': 'Box text',
-      'aria-multiline': 'true',
-      role: 'textbox',
+    attributes: attributes(),
+    nodeViews: {
+      task_item: (node, v, getPos) => new TaskItemView(node, v, getPos),
+      code_block: codeBlockView,
     },
+    markViews: { code: inlineCodeView, link: linkView },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
       if (tr.docChanged && !tr.getMeta(REMOTE)) onChange(next.doc.toJSON() as DocJSON);
+      emit('update');
     },
+    handleClick: (v, _pos, event) => openLink(v, event),
     handleDOMEvents: {
       focus: () => {
         onFocus(true);
+        emit('focus');
         return false;
       },
       blur: () => {
         onFocus(false);
+        emit('blur');
         return false;
       },
     },
@@ -158,6 +314,15 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
 
   return {
     view,
+    setSettings(settings) {
+      if (settings.editor.spellcheck === spellcheck) return;
+      spellcheck = settings.editor.spellcheck;
+      view.setProps({ attributes: attributes() });
+    },
+    listen(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
     setDoc(doc) {
       const next = toNode(doc);
       if (next.eq(view.state.doc)) return;
@@ -179,6 +344,7 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
       return isEmptyDoc(view.state.doc);
     },
     destroy() {
+      listeners.clear();
       view.destroy();
     },
   };

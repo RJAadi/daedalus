@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { rolesFor } from '../src/theme/roles.ts';
+import { INK_COLORS, inkRoles, rolesFor } from '../src/theme/roles.ts';
 import { BRAND_RAMPS, NEUTRALS } from '../src/theme/fluent.ts';
 import { contrast, mixHex } from '../src/theme/ramp.ts';
 
@@ -89,6 +89,18 @@ describe('roles.test.ts', () => {
       }
       // The light page sits between tint50 and tint60, as color-mix(container 62%, white)
       expect(ramp[160], `${name} page`).toBe(mixHex(light[1], 0.62, '#ffffff'));
+    }
+  });
+
+  it('text highlights: each colour\'s text reads at AA on it in light and dark, and at 7:1 in high contrast', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      for (const high of [false, true]) {
+        const roles = inkRoles(mode, high);
+        for (const key of INK_COLORS) {
+          const ratio = contrast(roles[`--ink-${key}`], roles[`--ink-${key}-fg`]);
+          expect(ratio, `${mode} ${high ? 'high ' : ''}${key}`).toBeGreaterThanOrEqual(high ? 7 : 4.5);
+        }
+      }
     }
   });
 });
