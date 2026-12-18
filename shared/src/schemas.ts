@@ -12,6 +12,9 @@ const ULID_REGEX = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/;
 const COORD_MIN = 0;
 const COORD_MAX = 100000;
 
+// Session length bounds (days)
+export const SESSION_DAYS = { min: 1, max: 365 } as const;
+
 // Helper to validate ULID format
 const ulidSchema = z.string().regex(ULID_REGEX, 'Must be a valid ULID');
 
@@ -176,7 +179,7 @@ export const SettingsPatchSchema = z
       .optional(),
     security: z
       .object({
-        sessionDays: z.number().int().positive().optional(),
+        sessionDays: z.number().int().min(SESSION_DAYS.min).max(SESSION_DAYS.max).optional(),
       })
       .partial()
       .optional(),

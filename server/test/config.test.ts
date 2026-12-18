@@ -1,0 +1,62 @@
+import { describe, it, expect } from 'vitest';
+import { ConfigError, loadConfig } from '../src/config.ts';
+
+describe('config', () => {
+  it('PORT defaults to 4790', () => {
+    expect(loadConfig({}).port).toBe(4790);
+  });
+
+  it('HOST defaults to 127.0.0.1', () => {
+    expect(loadConfig({}).host).toBe('127.0.0.1');
+  });
+
+  it('DATA_DIR defaults to ./data', () => {
+    expect(loadConfig({}).dataDir).toBe('./data');
+  });
+
+  it('passcode from DAEDALUS_PASSCODE', () => {
+    expect(loadConfig({ DAEDALUS_PASSCODE: 'secret123' }).passcode).toBe('secret123');
+    expect(loadConfig({}).passcode).toBeNull();
+  });
+
+  it('invalid PORT fails with ConfigError', () => {
+    expect(() => loadConfig({ PORT: 'abc' })).toThrow(ConfigError);
+    expect(() => loadConfig({ PORT: '0' })).toThrow(ConfigError);
+    expect(() => loadConfig({ PORT: '65536' })).toThrow(ConfigError);
+  });
+});
+
+describe('TRUST_PROXY', () => {
+  const trustProxy = (value: string | undefined) => loadConfig({ TRUST_PROXY: value }).trustProxy;
+
+  it('unset, empty, false, off, or 0 is false', () => {
+    expect(trustProxy(undefined)).toBe(false);
+    expect(trustProxy('')).toBe(false);
+    expect(trustProxy('false')).toBe(false);
+    expect(trustProxy('off')).toBe(false);
+    expect(trustProxy('0')).toBe(false);
+  });
+
+  it('true is true', () => {
+    expect(trustProxy('true')).toBe(true);
+  });
+
+  it('a hop count is { hops }', () => {
+    expect(trustProxy('1')).toEqual({ hops: 1 });
+    expect(trustProxy('3')).toEqual({ hops: 3 });
+  });
+
+  it('a comma-separated list of addresses', () => {
+    expect(trustProxy('127.0.0.1,10.0.0.0/8')).toEqual({
+      addresses: ['127.0.0.1', '10.0.0.0/8'],
+    });
+    expect(trustProxy('loopback,linklocal')).toEqual({
+      addresses: ['loopback', 'linklocal'],
+    });
+  });
+
+  it('invalid value throws ConfigError', () => {
+    expect(() => loadConfig({ TRUST_PROXY: 'invalid' })).toThrow(ConfigError);
+    expect(() => loadConfig({ TRUST_PROXY: '256.0.0.1' })).toThrow(ConfigError);
+  });
+});
