@@ -26,8 +26,9 @@ function meta(db: DatabaseSync, id: Id): DiagramMeta {
  * The search text of a diagram: its labels, one per line. Parsing a large
  * diagram takes a while (hundreds of ms at 10 MB), so it runs when the XML is
  * written and is stored in `diagram.labels`; box reindexing reads that column.
+ * A restore computes it the same way.
  */
-function labelText(xml: string): string {
+export function labelText(xml: string): string {
   return labelsFromXml(xml).join('\n');
 }
 

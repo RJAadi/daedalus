@@ -20,14 +20,32 @@ export function get(db: DatabaseSync, id: Id): Box {
   return rowToObject<Box>(TABLE, row);
 }
 
+export interface DocDerived {
+  /** `box.text`: the document's search text. */
+  text: string;
+  /** The `box_ref` rows: the diagrams and images the document shows. */
+  refs: Array<{ kind: 'diagram' | 'asset'; refId: Id }>;
+}
+
+/** What the server stores beside a document. A restore computes it the same way. */
+export function docDerived(doc: DocJSON): DocDerived {
+  const { diagramIds, assetIds } = docRefs(doc);
+  return {
+    text: docText(doc),
+    refs: [
+      ...diagramIds.map((refId) => ({ kind: 'diagram' as const, refId })),
+      ...assetIds.map((refId) => ({ kind: 'asset' as const, refId })),
+    ],
+  };
+}
+
 /** Store the document's text and references, and reindex the box. */
 function writeDocDerived(db: DatabaseSync, id: Id, doc: DocJSON): void {
-  db.prepare('UPDATE box SET text = ? WHERE id = ?').run(docText(doc), id);
+  const { text, refs } = docDerived(doc);
+  db.prepare('UPDATE box SET text = ? WHERE id = ?').run(text, id);
   db.prepare('DELETE FROM box_ref WHERE box_id = ?').run(id);
-  const { diagramIds, assetIds } = docRefs(doc);
   const ref = db.prepare('INSERT INTO box_ref (box_id, kind, ref_id) VALUES (?, ?, ?)');
-  for (const refId of diagramIds) ref.run(id, 'diagram', refId);
-  for (const refId of assetIds) ref.run(id, 'asset', refId);
+  for (const { kind, refId } of refs) ref.run(id, kind, refId);
   indexBox(db, id);
 }
 

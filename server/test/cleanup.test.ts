@@ -145,6 +145,28 @@ describe('cleanup', () => {
     expect(diagramIds()).toEqual([liveD, trashedD].sort());
   });
 
+  it('› an orphan image row keeps its file while another row names the same bytes', () => {
+    const now = T0 + 10 * DAY;
+    const live = assets.put(db, dataDir, Buffer.from('shared'), 'image/png', 'shared.png', iso(T0));
+    const shown = page('Live', imageDoc(live.id));
+    // Another owner's row for the same bytes, which no box references
+    const copy = ulid();
+    db.prepare(
+      "INSERT INTO asset (id, owner, sha256, mime, size, filename, created_at) VALUES (?, 'someone-else', ?, 'image/png', 6, 'copy.png', ?)"
+    ).run(copy, live.sha256, iso(T0));
+
+    const report = runCleanup(db, dataDir, now, withRetention(30));
+
+    expect(report.assets).toEqual([copy]);
+    expect(assetIds()).toEqual([live.id]);
+    expect(existsSync(assets.path(dataDir, live.sha256))).toBe(true);
+
+    // Once no row names them, the bytes go
+    trash.softDelete(db, 'page', shown.id, iso(T0));
+    expect(runCleanup(db, dataDir, now, withRetention(7)).assets).toEqual([live.id]);
+    expect(existsSync(assets.path(dataDir, live.sha256))).toBe(false);
+  });
+
   it('› nothing to do is a no-op, with or without the assets and tmp folders', () => {
     expect(runCleanup(db, dataDir, T0, DEFAULT_SETTINGS)).toEqual({
       purged: { notebooks: [], sections: [], pages: [], boxes: [] },

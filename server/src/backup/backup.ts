@@ -8,12 +8,14 @@
  * - `data.json`: every row of the TABLES as stored, keyed by table. `secret`
  *   stays out (the passcode and session keys stay with the server), and so do
  *   the search index and the scheduler's state, which a restore rebuilds or keeps;
- * - `assets/<sha256>`: the bytes of each image.
+ * - `assets/<sha256>`: the bytes of each image, once per distinct hash.
  *
  * A restore checks the whole archive before it changes anything (layout,
  * schema version, every row, every image against its hash), takes a safety
  * backup of the current data, then replaces every table in one transaction and
- * rebuilds the search index. A refusal or a failure leaves the database and
+ * rebuilds the search index. The columns the server derives (box.text, box_ref,
+ * diagram.labels) are computed again from the docs and diagrams, never taken
+ * from the file. A refusal or a failure leaves the database and
  * the assets folder as they were.
  */
 
@@ -45,10 +47,13 @@ import {
   SettingsPatchSchema,
   validateDoc,
   type BackupEntry,
+  type DocJSON,
 } from '@daedalus/shared';
 import { SCHEMA_VERSION, tx, type DatabaseSync } from '../db/db.ts';
 import { NotFoundError } from '../repo/rows.ts';
 import * as assetsRepo from '../repo/assets.ts';
+import * as boxesRepo from '../repo/boxes.ts';
+import * as diagramsRepo from '../repo/diagrams.ts';
 import * as searchRepo from '../repo/search.ts';
 import { ZipFormatError, ZipReader, ZipWriter, type ZipEntry } from './zip.ts';
 
@@ -184,7 +189,8 @@ const ROWS = {
           ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Not a valid document: ${(error as Error).message}` });
         }
       }),
-      text: z.string(),
+      // Derived from doc: computed again on restore, so it may be left out
+      text: z.string().optional(),
       doc_version: int,
       conflict_of: id.nullable(),
       created_at: iso,
@@ -199,7 +205,8 @@ const ROWS = {
       xml: maxBytes(DIAGRAM_MAX_BYTES),
       svg: maxBytes(DIAGRAM_MAX_BYTES),
       draft_xml: maxBytes(DIAGRAM_MAX_BYTES).nullable(),
-      labels: z.string(),
+      // Derived from xml: computed again on restore, so it may be left out
+      labels: z.string().optional(),
       version: int,
       created_at: iso,
       updated_at: iso,
@@ -238,6 +245,10 @@ const DataSchema = z
   })
   .strict();
 type Data = z.infer<typeof DataSchema>;
+
+/** data.json as a restore reads it: box_ref, derived from the docs, may be left out. */
+const DataFileSchema = DataSchema.extend({ box_ref: DataSchema.shape.box_ref.optional() });
+type DataFile = z.infer<typeof DataFileSchema>;
 
 const ManifestSchema = z.object({
   app: z.literal('daedalus'),
@@ -319,7 +330,8 @@ export function exportZip(db: DatabaseSync, dataDir: string, now: number): strin
       const zip = new ZipWriter(fd, now);
       zip.add('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)), true);
       zip.add('data.json', Buffer.from(JSON.stringify(data)), true);
-      for (const { sha256: sha } of data.asset) {
+      // Rows of different owners can share one file
+      for (const sha of new Set(data.asset.map((a) => a.sha256))) {
         let bytes: Buffer;
         try {
           bytes = readFileSync(assetsRepo.path(dataDir, sha));
@@ -498,7 +510,10 @@ function readManifest(zip: ZipReader, entry: ZipEntry): Manifest {
   return parsed.data as Manifest;
 }
 
-/** data.json, upgraded to the current schema and validated row by row. */
+/**
+ * data.json, upgraded to the current schema and validated row by row, with
+ * the derived columns computed again (see withDerived).
+ */
 function readData(zip: ZipReader, entry: ZipEntry, schemaVersion: number): Data {
   let data = parseJson(zip, entry, DATA_MAX_BYTES);
   for (let v = schemaVersion; v < SCHEMA_VERSION; v++) {
@@ -506,9 +521,29 @@ function readData(zip: ZipReader, entry: ZipEntry, schemaVersion: number): Data 
     if (!upgrade) throw invalid(`Backups with schema version ${v} can't be upgraded`);
     data = upgrade(data);
   }
-  const parsed = DataSchema.safeParse(data);
+  const parsed = DataFileSchema.safeParse(data);
   if (!parsed.success) throw fromZod('data.json', parsed.error);
-  return parsed.data;
+  return withDerived(parsed.data);
+}
+
+/**
+ * The columns the server derives on every write, computed with the same code:
+ * box.text and box_ref from each box's doc, diagram.labels from each diagram's
+ * XML. The file's values are ignored, so a backup that was edited, merged or
+ * written by another exporter restores with the references its docs show: the
+ * cleanup never takes a diagram or image a box still shows, a page gets the
+ * metadata of its diagrams, and search finds what the docs and diagrams say.
+ */
+function withDerived(data: DataFile): Data {
+  const refs: Data['box_ref'] = [];
+  const box = data.box.map((row) => {
+    // The doc passed validateDoc while the rows were checked
+    const { text, refs: shown } = boxesRepo.docDerived(JSON.parse(row.doc) as DocJSON);
+    for (const { kind, refId } of shown) refs.push({ box_id: row.id, kind, ref_id: refId });
+    return { ...row, text };
+  });
+  const diagram = data.diagram.map((row) => ({ ...row, labels: diagramsRepo.labelText(row.xml) }));
+  return { ...data, box, box_ref: refs, diagram };
 }
 
 /** SQLITE_CONSTRAINT, the primary code of every constraint failure. */
@@ -543,7 +578,8 @@ function replaceAll(db: DatabaseSync, data: Data): void {
  * changes nothing. Then it writes a safety backup of the current data
  * (safety_backup_failed, 500, if it can't), moves the images that aren't
  * stored yet into the assets folder, and replaces every table and the search
- * index in one transaction. If that fails, the moved images and the safety
+ * index in one transaction, with the derived columns computed from the docs
+ * and diagrams rather than read from the file. If that fails, the moved images and the safety
  * backup are removed again. The secrets and the scheduler's state stay as they
  * are; images no row names any more are left for the daily cleanup. The caller
  * emits `reset`.

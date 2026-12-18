@@ -29,6 +29,7 @@ import {
   tmpDirFor,
 } from '../src/backup/backup.ts';
 import { ZipWriter } from '../src/backup/zip.ts';
+import { ORPHAN_GRACE_MS, runCleanup } from '../src/backup/cleanup.ts';
 import { receiveUpload } from '../src/http/routes/backups.ts';
 import { RAW_BODY_ROUTES } from '../src/http/app.ts';
 import * as notebooks from '../src/repo/notebooks.ts';
@@ -349,6 +350,59 @@ describe('backup and restore', () => {
     const error = expectRefused(orphanBox, 'invalid_backup', /doesn't fit the database/);
     expect(error.statusCode).toBe(400);
     expect(existsSync(assets.path(dataDir, f.png.sha256))).toBe(false);
+  });
+
+  it('› box text, box_ref and diagram labels are rebuilt from the docs and diagrams, whatever the file says', () => {
+    const f = fixture();
+    const backup = zipOf(exportZip(db, dataDir, clock.now()));
+    const expected = snapshot();
+    const diagramBox = (expected.box as Array<{ id: string; doc: string }>).find((b) => b.doc.includes(f.diagramId))!;
+    const variants: Record<string, Buffer> = {
+      'box_ref rows stripped': rezip(backup, (p) => (p.data.box_ref = [])),
+      'box_ref, box.text and diagram.labels left out': rezip(backup, (p) => {
+        delete p.data.box_ref;
+        for (const row of p.data.box) delete row.text;
+        for (const row of p.data.diagram) delete row.labels;
+      }),
+      'bogus text, labels and refs': rezip(backup, (p) => {
+        for (const row of p.data.box) row.text = 'bogus';
+        for (const row of p.data.diagram) row.labels = 'bogus';
+        p.data.box_ref = [{ box_id: diagramBox.id, kind: 'diagram', ref_id: 'no-such-diagram' }];
+      }),
+    };
+
+    for (const [label, zip] of Object.entries(variants)) {
+      restoreZip(db, dataDir, zip, clock.now());
+
+      // The same rows a backup from the exporter gives
+      expect(snapshot(), label).toEqual(expected);
+      // Search finds the doc text and the diagram's labels, and nothing the file made up
+      expect(searchNotes(db, 'terraform').map((h) => h.title), label).toEqual(['Runbook']);
+      expect(searchNotes(db, 'balancer').map((h) => h.boxId), label).toEqual([diagramBox.id]);
+      expect(searchNotes(db, 'bogus'), label).toEqual([]);
+      // The page has its diagram's metadata
+      expect(diagrams.listByPage(db, f.page.id).map((d) => d.id), label).toEqual([f.diagramId]);
+      // A cleanup past the grace period keeps the diagram and both images (the GIF's box is in Trash)
+      const report = runCleanup(db, dataDir, clock.now() + ORPHAN_GRACE_MS + HOUR, settingsRepo.get(db));
+      expect(report, label).toMatchObject({ diagrams: [], assets: [] });
+      expect(snapshot(), label).toEqual(expected);
+      for (const a of [f.png, f.gif]) expect(existsSync(assets.path(dataDir, a.sha256)), label).toBe(true);
+    }
+  });
+
+  it('› two image rows with the same bytes put one file in the backup, which restores', () => {
+    const f = fixture();
+    // Another owner's row for the same bytes: owners share the assets folder
+    db.prepare(
+      "INSERT INTO asset (id, owner, sha256, mime, size, filename, created_at) VALUES (?, 'someone-else', ?, 'image/png', ?, 'copy.png', ?)"
+    ).run(ulid(), f.png.sha256, PNG.length, iso(T0));
+    const name = exportZip(db, dataDir, clock.now());
+    const before = snapshot();
+
+    expect(Object.keys(unpackBackup(zipOf(name)).files).sort()).toEqual([`assets/${f.gif.sha256}`, `assets/${f.png.sha256}`].sort());
+    clock.advance(MIN);
+    restoreZip(db, dataDir, join(dir, name), clock.now());
+    expect(snapshot()).toEqual(before);
   });
 
   it('› back up now, list, download and delete', async () => {

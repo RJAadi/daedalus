@@ -112,11 +112,13 @@ export function runCleanup(db: DatabaseSync, dataDir: string, now: number, setti
     return { purged, diagrams, assets };
   });
 
-  // Files go after the rows: a file whose row is gone is only a stray, never a broken image
+  // Files go after the rows: a file whose row is gone is only a stray, never a broken image.
+  // Rows of different owners can share one file: it stays while any row names it.
+  const named = new Set((db.prepare('SELECT sha256 FROM asset').all() as Array<{ sha256: string }>).map((r) => r.sha256));
   for (const { sha256 } of assets) {
+    if (named.has(sha256)) continue;
     fileStep(`remove the image file ${sha256}`, undefined, () => rmSync(assetsRepo.path(dataDir, sha256), { force: true }));
   }
-  const named = new Set((db.prepare('SELECT sha256 FROM asset').all() as Array<{ sha256: string }>).map((r) => r.sha256));
   const before = now - ORPHAN_GRACE_MS;
   const files = [
     ...fileStep('sweep the assets folder', [], () =>
