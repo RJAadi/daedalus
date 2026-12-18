@@ -17,7 +17,6 @@
     "build": "npm run build:web && npm run build:server",
     "build:web": "cd web && vite build",
     "build:server": "node server/build.mjs",
-    "fetch:drawio": "node scripts/fetch-drawio.mjs",
     "start": "node server/dist/main.js",
     "test": "vitest run",
     "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p e2e && svelte-check --workspace web",
