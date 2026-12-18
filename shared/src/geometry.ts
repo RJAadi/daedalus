@@ -31,6 +31,9 @@ export const DIAGRAM_MAX_BYTES = 10 * MB;
 /** Largest image upload (bytes) */
 export const IMAGE_MAX_BYTES = 25 * MB;
 
+/** Largest backup upload to restore (bytes) */
+export const BACKUP_MAX_BYTES = 1024 * MB;
+
 /**
  * Snap a number to the grid if snapping is enabled.
  * Rounds to the nearest grid multiple, with exact midpoints rounding down.

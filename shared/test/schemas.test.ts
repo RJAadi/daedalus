@@ -6,6 +6,7 @@ import {
   NotebookCreateSchema,
   SectionCreateSchema,
   PageCreateSchema,
+  SettingsPatchSchema,
   hrefSchema,
 } from '../src/schemas';
 
@@ -142,5 +143,16 @@ describe('PageCreateSchema', () => {
       title: 'Test Page',
     };
     expect(() => PageCreateSchema.parse(valid)).not.toThrow();
+  });
+});
+
+describe('SettingsPatchSchema', () => {
+  it('takes a backup time only as HH:MM (24-hour)', () => {
+    for (const at of ['00:00', '03:00', '09:05', '23:59']) {
+      expect(SettingsPatchSchema.safeParse({ backup: { at } }).success, at).toBe(true);
+    }
+    for (const at of ['3:00', '24:00', '12:60', '03:00:00', '03h00', ' 03:00', '']) {
+      expect(SettingsPatchSchema.safeParse({ backup: { at } }).success, at).toBe(false);
+    }
   });
 });

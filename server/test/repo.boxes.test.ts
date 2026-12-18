@@ -205,7 +205,7 @@ describe('diagrams', () => {
 
     const saved = diagrams.save(db, id, '<mxfile v="2"/>', '<svg v="2"/>', 1, at(3));
     expect(saved).toEqual({ id, version: 2, hasDraft: false, createdAt: at(1), updatedAt: at(3) });
-    expect(diagrams.preview(db, id)).toEqual({ svg: '<svg v="2"/>', version: 2 });
+    expect(diagrams.preview(db, id)).toEqual({ svg: '<svg v="2"/>', version: 2, updatedAt: at(3) });
 
     let error: unknown;
     try {

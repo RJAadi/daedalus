@@ -124,3 +124,22 @@ CREATE VIRTUAL TABLE search USING fts5(
   box_id UNINDEXED,
   tokenize = 'unicode61 remove_diacritics 2'
 );
+
+-- The rowid of each search row, by page title (box_id NULL) or box. FTS5 finds
+-- a row directly only by rowid (or MATCH), so reindexing and deleting go
+-- through this map instead of scanning the UNINDEXED columns.
+CREATE TABLE search_row (
+  rowid INTEGER PRIMARY KEY, -- = search.rowid
+  page_id TEXT NOT NULL,
+  box_id TEXT
+);
+CREATE INDEX search_row_page ON search_row (page_id);
+CREATE UNIQUE INDEX search_row_title ON search_row (page_id) WHERE box_id IS NULL;
+CREATE UNIQUE INDEX search_row_box ON search_row (box_id) WHERE box_id IS NOT NULL;
+
+-- When each scheduled job (backup, cleanup) last ran, epoch ms. Server state,
+-- like `secret`: backups leave it out and a restore keeps it.
+CREATE TABLE job_run (
+  job TEXT PRIMARY KEY,
+  ran_at INTEGER NOT NULL
+);

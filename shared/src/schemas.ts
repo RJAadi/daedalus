@@ -16,6 +16,9 @@ const COORD_MIN = 0;
 // Session length bounds (days)
 export const SESSION_DAYS = { min: 1, max: 365 } as const;
 
+/** A wall-clock time as `HH:MM` (24-hour), as `settings.backup.at` holds it. */
+export const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
 // Helper to validate ULID format
 const ulidSchema = z.string().regex(ULID_REGEX, 'Must be a valid ULID');
 
@@ -176,7 +179,7 @@ export const SettingsPatchSchema = z
     backup: z
       .object({
         schedule: z.enum(['off', 'daily', 'weekly']).optional(),
-        at: z.string().optional(),
+        at: z.string().regex(HHMM, 'Expected a time as HH:MM').optional(),
         retention: z.number().int().nonnegative().optional(),
       })
       .partial()

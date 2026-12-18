@@ -147,9 +147,10 @@ export interface DiagramFull extends DiagramMeta {
 export const ASSET_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 
 /**
- * The header a non-JSON upload (`POST /api/assets`) must carry, with the value
- * `1`. A page on another site can't send a custom header without a CORS
- * preflight, which the server never grants, so it shows the request came from the app.
+ * The header a non-JSON upload (`POST /api/assets`, `POST /api/restore`) must
+ * carry, with the value `1`. A page on another site can't send a custom header
+ * without a CORS preflight, which the server never grants, so it shows the
+ * request came from the app.
  */
 export const UPLOAD_HEADER = 'X-Daedalus-Upload';
 
@@ -179,6 +180,14 @@ export interface TrashEntry {
   name: string;
   path: string[];
   deletedAt: ISO;
+}
+
+/** A backup in $DATA_DIR/backups, as `GET /api/backups` lists it (newest first). */
+export interface BackupEntry {
+  /** `daedalus-YYYYMMDD-HHMMSS.zip`, the time in UTC. */
+  name: string;
+  size: number;
+  createdAt: ISO;
 }
 
 // Search result

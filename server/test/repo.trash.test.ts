@@ -187,4 +187,20 @@ describe('trash', () => {
     expect(trash.list(db).map((e) => e.id)).toEqual([beta.id]);
     expect(sections.get(db, s.id).deletedAt).toBeNull();
   });
+
+  test('purgeAll purges every root whenever it was deleted, even past 9999-12-31', () => {
+    const { nb, s, alpha, beta } = fixture();
+    trash.softDelete(db, 'page', alpha.id, at(1));
+    trash.softDelete(db, 'page', beta.id, '9999-12-31T23:59:59.999Z'); // a clock far off
+
+    // A fixed cutoff (what Empty Trash used before) misses the far-off one
+    expect(trash.purgeOlderThan(db, new Date('9999-12-31').toISOString()).pages).toHaveLength(2);
+    expect(trash.list(db).map((e) => e.id)).toEqual([beta.id]);
+
+    const purged = trash.purgeAll(db);
+    expect(purged.pages).toEqual([beta.id]);
+    expect(trash.list(db)).toEqual([]);
+    expect(notebooks.get(db, nb.id).deletedAt).toBeNull();
+    expect(sections.get(db, s.id).deletedAt).toBeNull();
+  });
 });

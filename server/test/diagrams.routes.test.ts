@@ -6,6 +6,8 @@ import * as notebooks from '../src/repo/notebooks.ts';
 import * as sections from '../src/repo/sections.ts';
 import * as pages from '../src/repo/pages.ts';
 import { labelsFromXml } from '../src/diagrams/labels.ts';
+import { exportZip, restoreZip, backupDirFor } from '../src/backup/backup.ts';
+import { join } from 'node:path';
 import type { Box, DiagramFull, DiagramMeta, DocJSON, ServerEvent } from '@daedalus/shared';
 
 const MB = 1024 * 1024;
@@ -151,30 +153,59 @@ describe('diagram routes', () => {
     });
   });
 
-  it('› preview.svg has the Global Constraints CSP, nosniff, image/svg+xml and an ETag of the version', async () => {
+  it('› preview.svg has the Global Constraints CSP, nosniff, image/svg+xml and an ETag of the version and save time', async () => {
     const id = ulid();
-    await createDiagram({ id, xml: PLAIN_DRAWIO, svg: SVG });
+    const meta = (await createDiagram({ id, xml: PLAIN_DRAWIO, svg: SVG })).json<DiagramMeta>();
+    const etag1 = `"1-${Date.parse(meta.updatedAt)}"`;
 
     const first = await preview(id);
     expect(first.statusCode).toBe(200);
     expect(first.headers['content-type']).toBe('image/svg+xml');
     expect(first.headers['content-security-policy']).toBe(PREVIEW_CSP);
     expect(first.headers['x-content-type-options']).toBe('nosniff');
-    expect(first.headers['etag']).toBe('"1"');
+    // Revalidated on every load, never cached for good (a restore can change it)
+    expect(first.headers['cache-control']).toBe('private, no-cache');
+    expect(first.headers['etag']).toBe(etag1);
     expect(first.body).toBe(SVG);
 
     // Unchanged → 304 without a body
-    const notModified = await preview(id, { 'if-none-match': '"1"' });
+    const notModified = await preview(id, { 'if-none-match': etag1 });
     expect(notModified.statusCode).toBe(304);
     expect(notModified.body).toBe('');
-    expect(notModified.headers['etag']).toBe('"1"');
+    expect(notModified.headers['etag']).toBe(etag1);
 
-    await saveDiagram(id, { xml: PLAIN_DRAWIO, svg: SVG_V2, version: 1 });
-    const second = await preview(id, { 'if-none-match': '"1"' });
+    ctx.clock.advance(1000);
+    const v2 = (await saveDiagram(id, { xml: PLAIN_DRAWIO, svg: SVG_V2, version: 1 })).json<DiagramMeta>();
+    const second = await preview(id, { 'if-none-match': etag1 });
     expect(second.statusCode).toBe(200);
-    expect(second.headers['etag']).toBe('"2"');
+    expect(second.headers['etag']).toBe(`"2-${Date.parse(v2.updatedAt)}"`);
     expect(second.headers['content-security-policy']).toBe(PREVIEW_CSP);
     expect(second.body).toBe(SVG_V2);
+  });
+
+  it('› a restore changes the ETag of a diagram whose version number is unchanged', async () => {
+    const id = ulid();
+    await createDiagram({ id, xml: PLAIN_DRAWIO, svg: SVG });
+    const backup = exportZip(ctx.db, ctx.dataDir, ctx.clock.now());
+    ctx.clock.advance(60_000);
+    await saveDiagram(id, { xml: PLAIN_DRAWIO, svg: SVG_V2, version: 1 });
+    // A browser has version 2 with SVG_V2 cached
+    const cached = await preview(id);
+    expect(cached.body).toBe(SVG_V2);
+    const cachedTag = cached.headers['etag'] as string;
+
+    // Back to version 1, then saved again: version 2 once more, with another picture
+    ctx.clock.advance(60_000);
+    restoreZip(ctx.db, ctx.dataDir, join(backupDirFor(ctx.dataDir), backup), ctx.clock.now());
+    ctx.clock.advance(60_000);
+    const svgV3 = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"/>';
+    const saved = (await saveDiagram(id, { xml: PLAIN_DRAWIO, svg: svgV3, version: 1 })).json<DiagramMeta>();
+    expect(saved.version).toBe(2);
+
+    const revalidated = await preview(id, { 'if-none-match': cachedTag });
+    expect(revalidated.statusCode).toBe(200);
+    expect(revalidated.headers['etag']).not.toBe(cachedTag);
+    expect(revalidated.body).toBe(svgV3);
   });
 
   it('› saving a diagram reindexes boxes that reference it (search finds a new label)', async () => {

@@ -4,12 +4,13 @@
 
 import { mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConfigError, loadConfig, systemClock } from './config.ts';
+import { ConfigError, loadConfig, serverTimeZone, systemClock } from './config.ts';
 import { openDb, migrate, SchemaTooNewError } from './db/db.ts';
 import { seed } from './seed.ts';
 import { buildApp } from './http/app.ts';
 import { EventBus } from './events.ts';
 import { createShutdownHandler } from './shutdown.ts';
+import { startScheduler } from './scheduler.ts';
 
 async function main() {
   // Load configuration
@@ -31,8 +32,12 @@ async function main() {
   // Event bus
   const bus = new EventBus();
 
-  // Build app
-  const app = buildApp({ db, bus, config, clock: systemClock });
+  // Build app; backups and the daily cleanup run at fixed times in the server zone
+  const tz = serverTimeZone(config.tz);
+  const app = buildApp({ db, bus, config, clock: systemClock, tz });
+  const scheduler = startScheduler({ db, dataDir: config.dataDir, clock: systemClock, tz, bus });
+  // Before the database closes (shutdown.ts closes the app first)
+  app.addHook('onClose', async () => scheduler.stop());
 
   // Graceful shutdown
   const shutdown = createShutdownHandler({

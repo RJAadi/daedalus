@@ -40,6 +40,11 @@ function matches(ifNoneMatch: string | undefined, etag: string): boolean {
   });
 }
 
+/** The preview's ETag: `"<version>-<updatedAt in epoch ms>"`. */
+function previewEtag({ version, updatedAt }: { version: number; updatedAt: string }): string {
+  return `"${version}-${Date.parse(updatedAt)}"`;
+}
+
 function writeError(reply: FastifyReply, error: unknown): FastifyReply {
   if (error instanceof NotFoundError) return reply.status(404).send({ error: 'not_found' });
   if (error instanceof VersionConflictError) return reply.status(409).send({ error: 'stale', current: error.current });
@@ -107,16 +112,19 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
     }
   });
 
-  // Pages load it as <img src="…/preview.svg?v={version}">; the ETag is the version
+  // Every load revalidates (no-cache) against an ETag of the version and the
+  // save time: after a backup restore the same id and version can name another
+  // picture, saved at another time, so the version alone could answer 304 with
+  // a stale preview.
   app.get('/api/diagrams/:id/preview.svg', async (request, reply) => {
     const { id } = request.params as { id: string };
-    let preview: { svg: string; version: number };
+    let preview: ReturnType<typeof diagramsRepo.preview>;
     try {
       preview = diagramsRepo.preview(db, id);
     } catch (error) {
       return writeError(reply, error);
     }
-    const etag = `"${preview.version}"`;
+    const etag = previewEtag(preview);
     reply
       .header('Content-Security-Policy', PREVIEW_CSP)
       .header('X-Content-Type-Options', 'nosniff')

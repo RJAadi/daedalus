@@ -86,13 +86,13 @@ export function clearDraft(db: DatabaseSync, id: Id): DiagramMeta {
   return meta(db, id);
 }
 
-/** The SVG preview, with the version for its ETag. */
-export function preview(db: DatabaseSync, id: Id): { svg: string; version: number } {
-  const row = db.prepare('SELECT svg, version FROM diagram WHERE id = ?').get(id) as
-    | { svg: string; version: number }
+/** The SVG preview, with the version and updatedAt for its ETag. */
+export function preview(db: DatabaseSync, id: Id): { svg: string; version: number; updatedAt: ISO } {
+  const row = db.prepare('SELECT svg, version, updated_at FROM diagram WHERE id = ?').get(id) as
+    | { svg: string; version: number; updated_at: ISO }
     | undefined;
   if (!row) throw new NotFoundError('Diagram', id);
-  return { svg: row.svg, version: row.version };
+  return { svg: row.svg, version: row.version, updatedAt: row.updated_at };
 }
 
 /** Metadata of the diagrams the boxes of a page reference (for PageContent). */

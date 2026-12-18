@@ -8,6 +8,7 @@ import { buildApp, type AppDeps } from '../src/http/app.ts';
 import { EventBus } from '../src/events.ts';
 import type { DocJSON, ISO } from '@daedalus/shared';
 import type { FastifyInstance } from 'fastify';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { Clock } from '../src/config.ts';
 
 /** A migrated in-memory database. */
@@ -249,4 +250,33 @@ export function openStream(port: number, cookie?: string): Promise<LiveStream> {
       reject(error);
     });
   });
+}
+
+/** The parts of a backup zip, read with fflate (a reader independent of the server's). */
+export interface BackupParts {
+  manifest: Record<string, any>;
+  data: Record<string, any[]>;
+  /** Every other entry, by name. */
+  files: Record<string, Uint8Array>;
+}
+
+export function unpackBackup(zip: Uint8Array): BackupParts {
+  const { 'manifest.json': manifest, 'data.json': data, ...files } = unzipSync(zip);
+  return { manifest: JSON.parse(strFromU8(manifest)), data: JSON.parse(strFromU8(data)), files };
+}
+
+/** A zip of `parts` (fflate), with any extra raw entries; a part set to undefined is left out. */
+export function packBackup(parts: Partial<BackupParts>, extra: Record<string, Uint8Array> = {}): Buffer {
+  const entries: Record<string, Uint8Array> = {};
+  if (parts.manifest !== undefined) entries['manifest.json'] = strToU8(JSON.stringify(parts.manifest));
+  if (parts.data !== undefined) entries['data.json'] = strToU8(JSON.stringify(parts.data));
+  Object.assign(entries, parts.files ?? {}, extra);
+  return Buffer.from(zipSync(entries));
+}
+
+/** The backup `zip` unpacked, changed by `change` and packed again. */
+export function rezip(zip: Uint8Array, change: (parts: BackupParts) => void): Buffer {
+  const parts = unpackBackup(zip);
+  change(parts);
+  return packBackup(parts);
 }

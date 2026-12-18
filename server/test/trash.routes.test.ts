@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { makeApp } from './helpers.ts';
 import type { Notebook, Section, Page, ServerEvent, TrashEntry, PageContent } from '@daedalus/shared';
 import { seed } from '../src/seed.ts';
+import * as trashRepo from '../src/repo/trash.ts';
 
 describe('trash routes', () => {
   it('DELETE notebook puts it and sections/pages in trash with deletedAt', async () => {
@@ -531,6 +532,23 @@ describe('trash routes', () => {
     const deleteEvents = events.filter((e) => e.type === 'delete');
     expect(deleteEvents.length).toBeGreaterThan(0);
 
+    await close();
+  });
+
+  it('POST /api/trash/empty purges entries whatever their deletedAt (purgeAll, not a cutoff)', async () => {
+    const { app, db, bus, clock, close } = makeApp();
+    await seed(db, clock);
+    const nb = (await app.inject({ method: 'POST', url: '/api/notebooks', payload: { name: 'Work', color: 'blue' } })).json<Notebook>();
+    // Deleted by a clock in the far future: past any fixed cutoff
+    trashRepo.softDelete(db, 'notebook', nb.id, '9999-12-31T23:59:59.999Z');
+    const events: ServerEvent[] = [];
+    bus.subscribe((event) => events.push(event));
+
+    const response = await app.inject({ method: 'POST', url: '/api/trash/empty', headers: { 'content-type': 'application/json' } });
+
+    expect(response.statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/trash' })).json()).toEqual([]);
+    expect(events).toEqual([{ type: 'delete', entity: 'notebook', id: nb.id }]);
     await close();
   });
 });

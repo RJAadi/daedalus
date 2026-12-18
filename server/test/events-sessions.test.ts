@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import { UPLOAD_HEADER } from '@daedalus/shared';
+import { backupDirFor, exportZip } from '../src/backup/backup.ts';
 import { buildApp } from '../src/http/app.ts';
 import { EventBus } from '../src/events.ts';
 import { loadConfig, type Clock } from '../src/config.ts';
@@ -7,11 +12,14 @@ import { seed } from '../src/seed.ts';
 import * as secretsRepo from '../src/repo/secrets.ts';
 import * as settingsRepo from '../src/repo/settings.ts';
 import type { DatabaseSync } from '../src/db/db.ts';
-import { createTestClock, createTestDb, openStream, type LiveStream, type TestClock } from './helpers.ts';
+import { createTestClock, createTestDb, openStream, rezip, type BackupParts, type LiveStream, type TestClock } from './helpers.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 /** All a stream receives before it opens; a stream the secrets end gets nothing more. */
 const CONNECTED_ONLY = ': connected\n\n';
+const RESET_FRAME = `data: ${JSON.stringify({ type: 'reset' })}\n\n`;
+// Shaped like a stored scrypt hash
+const HASH = 'scrypt$16384$8$1$c2FsdC1vbmU=$aGFzaC1vbmU=';
 const DAY = 86_400_000;
 
 describe('event streams and sessions', () => {
@@ -22,6 +30,7 @@ describe('event streams and sessions', () => {
   let clock: TestClock;
   /** Moves the app's now() without running the clock's timers, as a wall-clock jump does. */
   let wallSkew: number;
+  let dataDir: string;
   const streams: LiveStream[] = [];
 
   beforeEach(async () => {
@@ -35,7 +44,9 @@ describe('event streams and sessions', () => {
     db = createTestDb();
     await seed(db, clock);
     bus = new EventBus();
-    app = buildApp({ db, bus, clock: appClock, config: loadConfig({}) });
+    // Restores write the safety backup and stage the upload under DATA_DIR
+    dataDir = mkdtempSync(join(tmpdir(), 'daedalus-events-'));
+    app = buildApp({ db, bus, clock: appClock, config: loadConfig({ DATA_DIR: dataDir }) });
   });
 
   afterEach(async () => {
@@ -43,6 +54,7 @@ describe('event streams and sessions', () => {
     for (const stream of streams.splice(0)) stream.destroy();
     await app.close();
     db.close();
+    rmSync(dataDir, { recursive: true, force: true });
   });
 
   /** Listens on an ephemeral port; hooks must be added before this. */
@@ -94,6 +106,30 @@ describe('event streams and sessions', () => {
     });
     expect(res.statusCode).toBe(200);
   }
+
+  /** A backup of the data as it is now, changed by `change`. */
+  function backup(change: (parts: BackupParts) => void = () => {}): Buffer {
+    const name = exportZip(db, dataDir, clock.now());
+    return rezip(readFileSync(join(backupDirFor(dataDir), name)), change);
+  }
+
+  /** POST /api/restore with the zip; returns the response. */
+  function restore(zip: Buffer, cookie?: string) {
+    return app.inject({
+      method: 'POST',
+      url: '/api/restore',
+      headers: { 'content-type': 'application/zip', [UPLOAD_HEADER]: '1', ...(cookie ? { cookie } : {}) },
+      payload: zip,
+    });
+  }
+
+  /** The settings row of a backup, changed by `change`. */
+  const withSettings = (change: (settings: any) => void) => (parts: BackupParts) => {
+    const row = parts.data.setting.find((r: { key: string }) => r.key === 'settings') ?? { key: 'settings', value: '{}' };
+    const settings = JSON.parse(row.value);
+    change(settings);
+    parts.data.setting = [{ key: 'settings', value: JSON.stringify(settings) }];
+  };
 
   const eventsWith = (cookie?: string) =>
     app.inject({ method: 'GET', url: '/api/events', headers: cookie ? { cookie } : {} });
@@ -175,6 +211,82 @@ describe('event streams and sessions', () => {
     await expectEndedSilently(second);
     expect(bus.subscriberCount).toBe(0);
     expect((await eventsWith(cookie)).statusCode).toBe(401);
+  });
+
+  it('› a restore keeps the secrets: a stream whose session still passes stays open and gets the reset', async () => {
+    await start();
+    const cookie = await passcode({ next: 'first-pass' });
+    const zip = backup();
+    const epoch = secretsRepo.get(db, 'session_epoch');
+    const s = await stream(cookie);
+
+    const res = await restore(zip, cookie);
+
+    expect(res.statusCode).toBe(200);
+    await s.receive(RESET_FRAME);
+    expect(s.closed).toBe(false);
+    expect(bus.subscriberCount).toBe(1);
+    // The secrets and the epoch are as they were, so the cookie still signs in
+    expect(secretsRepo.get(db, 'session_epoch')).toBe(epoch);
+    expect(await statusWith(cookie)).toBe(200);
+  });
+
+  it('› a backup cannot install a passcode: one carrying secrets is refused, and streams without a session stay open', async () => {
+    await start();
+    const s = await stream();
+
+    const res = await restore(backup((p) => (p.data.secret = [{ key: 'passcode_hash', value: HASH }])));
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: 'invalid_backup' });
+    expect(secretsRepo.get(db, 'passcode_hash')).toBeNull();
+    expect(bus.subscriberCount).toBe(1);
+    expect(s.text).toBe(CONNECTED_ONLY);
+
+    // The same backup without its secrets restores, and the open stream hears of it
+    expect((await restore(backup())).statusCode).toBe(200);
+    await s.receive(RESET_FRAME);
+    expect(s.closed).toBe(false);
+    expect(await statusWith()).toBe(200);
+  });
+
+  it('› a restore that shortens sessionDays ends the now-expired streams before the reset; the others get it', async () => {
+    await start();
+    const oldCookie = await passcode({ next: 'first-pass' });
+    const zip = backup(withSettings((settings) => (settings.security = { sessionDays: 1 })));
+    const old = await stream(oldCookie);
+    clock.advance(2 * DAY);
+    const freshCookie = await login('first-pass');
+    const fresh = await stream(freshCookie);
+    expect(bus.subscriberCount).toBe(2);
+
+    expect((await restore(zip, freshCookie)).statusCode).toBe(200);
+
+    expect(settingsRepo.get(db).security.sessionDays).toBe(1);
+    await expectEndedSilently(old);
+    await fresh.receive(RESET_FRAME);
+    expect(fresh.closed).toBe(false);
+    expect(bus.subscriberCount).toBe(1);
+    expect(await statusWith(oldCookie)).toBe(401);
+    expect(await statusWith(freshCookie)).toBe(200);
+
+    // The fresh stream now ends at the restored expiry
+    clock.advance(DAY);
+    expect(bus.subscriberCount).toBe(0);
+    await fresh.ended;
+  });
+
+  it('› a restore with no passcode set keeps the streams opened without a session, and they get the reset', async () => {
+    await start();
+    const zip = backup();
+    const s = await stream();
+
+    expect((await restore(zip)).statusCode).toBe(200);
+
+    await s.receive(RESET_FRAME);
+    expect(s.closed).toBe(false);
+    expect(secretsRepo.get(db, 'passcode_hash')).toBeNull();
+    expect(await statusWith()).toBe(200);
   });
 
   it('› a stream ends once its session passes expiry', async () => {

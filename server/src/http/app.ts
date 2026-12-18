@@ -12,6 +12,7 @@ import type { DatabaseSync } from '../db/db.ts';
 import type { EventBus } from '../events.ts';
 import type { Config, TrustProxy, Clock } from '../config.ts';
 import { NotFoundError, VersionConflictError } from '../repo/rows.ts';
+import { BackupError } from '../backup/backup.ts';
 import * as secretsRepo from '../repo/secrets.ts';
 import * as settingsRepo from '../repo/settings.ts';
 import { validateSession } from './routes/auth.ts';
@@ -34,6 +35,8 @@ import * as trashRoute from './routes/trash.ts';
 import * as boxesRoute from './routes/boxes.ts';
 import * as diagramsRoute from './routes/diagrams.ts';
 import * as assetsRoute from './routes/assets.ts';
+import * as searchRoute from './routes/search.ts';
+import * as backupsRoute from './routes/backups.ts';
 
 export interface AppDeps {
   db: DatabaseSync;
@@ -79,13 +82,12 @@ function fastifyTrustProxy(trust: TrustProxy): boolean | string[] | ((address: s
 }
 
 /**
- * The only mutations whose body isn't JSON, as `METHOD /route`. Each must carry
- * UPLOAD_HEADER: 1 instead (a cross-site page can't send a custom header without
- * a CORS preflight, which this server never grants). The route itself checks
- * its body type. Backup restore (`POST /api/restore`, a zip body) belongs here
- * when that route exists.
+ * The only mutations whose body isn't JSON, as `METHOD /route`: image upload
+ * and backup restore (a zip). Each must carry UPLOAD_HEADER: 1 instead (a
+ * cross-site page can't send a custom header without a CORS preflight, which
+ * this server never grants). The route itself checks its body type.
  */
-const RAW_BODY_ROUTES = new Set(['POST /api/assets']);
+export const RAW_BODY_ROUTES = new Set(['POST /api/assets', 'POST /api/restore']);
 
 /** How many validation issues a 400 echoes; a huge bad array would otherwise come back issue for issue. */
 export const MAX_ISSUES = 20;
@@ -223,6 +225,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof NotFoundError) {
       reply.status(404).send({ error: 'not_found', message: error.message });
+    } else if (error instanceof BackupError) {
+      reply
+        .status(error.statusCode)
+        .send({ error: error.code, message: error.message, ...(error.issues ? cappedIssues(error.issues) : {}) });
     } else if (error instanceof VersionConflictError) {
       reply.status(409).send({ error: 'stale', current: error.current });
     } else if (error instanceof errorCodes.FST_ERR_CTP_BODY_TOO_LARGE) {
@@ -280,6 +286,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   boxesRoute.register(app, routeDeps);
   diagramsRoute.register(app, routeDeps);
   assetsRoute.register(app, routeDeps);
+  searchRoute.register(app, routeDeps);
+  backupsRoute.register(app, routeDeps);
 
   // Static file serving (SPA and draw.io)
   const webRoot = deps.webRoot || getDefaultWebRoot();

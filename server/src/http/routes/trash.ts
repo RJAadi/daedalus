@@ -7,6 +7,7 @@ import type { RouteDeps } from '../app.ts';
 import { TrashKindSchema } from '../../../../shared/src/schemas.ts';
 import * as trashRepo from '../../repo/trash.ts';
 import { NotFoundError } from '../../repo/rows.ts';
+import { emitPurged } from '../../events.ts';
 
 export function register(app: FastifyInstance, deps: RouteDeps): void {
   const { db, bus, clock } = deps;
@@ -58,21 +59,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
     }
 
     try {
-      const purged = trashRepo.purge(db, result.data, id);
-
-      // Emit delete events for all purged items
-      for (const notebookId of purged.notebooks) {
-        bus.emit({ type: 'delete', entity: 'notebook', id: notebookId });
-      }
-      for (const sectionId of purged.sections) {
-        bus.emit({ type: 'delete', entity: 'section', id: sectionId });
-      }
-      for (const pageId of purged.pages) {
-        bus.emit({ type: 'delete', entity: 'page', id: pageId });
-      }
-      for (const boxId of purged.boxes) {
-        bus.emit({ type: 'delete', entity: 'box', id: boxId });
-      }
+      emitPurged(bus, trashRepo.purge(db, result.data, id));
 
       return { ok: true };
     } catch (error) {
@@ -83,23 +70,10 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
     }
   });
 
+  // Every entry, whenever it was deleted. Diagrams and images the purged boxes
+  // used go with the daily cleanup (orphans).
   app.post('/api/trash/empty', async () => {
-    const purged = trashRepo.purgeOlderThan(db, new Date('9999-12-31').toISOString());
-
-    // Emit delete events for all purged items
-    for (const notebookId of purged.notebooks) {
-      bus.emit({ type: 'delete', entity: 'notebook', id: notebookId });
-    }
-    for (const sectionId of purged.sections) {
-      bus.emit({ type: 'delete', entity: 'section', id: sectionId });
-    }
-    for (const pageId of purged.pages) {
-      bus.emit({ type: 'delete', entity: 'page', id: pageId });
-    }
-    for (const boxId of purged.boxes) {
-      bus.emit({ type: 'delete', entity: 'box', id: boxId });
-    }
-
+    emitPurged(bus, trashRepo.purgeAll(db));
     return { ok: true };
   });
 }

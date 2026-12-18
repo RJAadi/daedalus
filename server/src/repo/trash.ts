@@ -226,11 +226,20 @@ export function purge(db: DatabaseSync, kind: TrashKind, id: Id): Purged {
   });
 }
 
-/** Purge every Trash entry deleted before `cutoff`. */
+/** Purge every Trash entry deleted before `cutoff` (the daily cleanup's retention). */
 export function purgeOlderThan(db: DatabaseSync, cutoff: ISO): Purged {
+  return purgeRoots(db, (e) => e.deletedAt < cutoff);
+}
+
+/** Purge every Trash entry, whenever it was deleted (Empty Trash). */
+export function purgeAll(db: DatabaseSync): Purged {
+  return purgeRoots(db, () => true);
+}
+
+function purgeRoots(db: DatabaseSync, which: (entry: Root) => boolean): Purged {
   return tx(db, () => {
     const all: Purged = { notebooks: [], sections: [], pages: [], boxes: [] };
-    for (const entry of roots(db).filter((e) => e.deletedAt < cutoff)) {
+    for (const entry of roots(db).filter(which)) {
       const p = purge(db, entry.kind, entry.id);
       all.notebooks.push(...p.notebooks);
       all.sections.push(...p.sections);
