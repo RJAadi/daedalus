@@ -5,13 +5,13 @@
 import { z } from 'zod';
 import type { Settings } from './types';
 import { FLUENT_COLOR_KEYS } from './types';
+import { COORD_MAX, MIN_WIDTH } from './geometry';
 
 // ULID validation regex (26 characters, Crockford's Base32)
 const ULID_REGEX = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/;
 
-// Valid coordinate range
+// Valid coordinate range (COORD_MAX from geometry)
 const COORD_MIN = 0;
-const COORD_MAX = 100000;
 
 // Session length bounds (days)
 export const SESSION_DAYS = { min: 1, max: 365 } as const;
@@ -28,6 +28,9 @@ const coordSchema = z
   .int()
   .min(COORD_MIN)
   .max(COORD_MAX);
+
+// A box width: null (automatic) or a set width, whole pixels like coordinates
+const widthSchema = z.number().int().min(MIN_WIDTH).max(COORD_MAX).nullable();
 
 // Helper to validate href (http, https, mailto only)
 const hrefSchema = z
@@ -92,7 +95,7 @@ export const BoxCreateSchema = z.object({
   pageId: ulidSchema,
   x: coordSchema,
   y: coordSchema,
-  width: z.number().positive().nullable(),
+  width: widthSchema,
   z: z.number().int(),
   doc: docJSONSchema,
   conflictOf: ulidSchema.nullable().optional(),
@@ -101,7 +104,7 @@ export const BoxCreateSchema = z.object({
 export const BoxGeometrySchema = z.object({
   x: coordSchema,
   y: coordSchema,
-  width: z.number().positive().nullable(),
+  width: widthSchema,
   z: z.number().int(),
   geomVersion: z.number().int().nonnegative(),
 });

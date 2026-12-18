@@ -134,6 +134,30 @@ describe('box routes', () => {
     expect(response.json().error).toBe('invalid');
   });
 
+  it('› width under 120 or over 100000 → 400 on create and move; nothing written', async () => {
+    const box = await createBox({ width: 320 });
+    events.length = 0;
+    for (const width of [1, 119, 119.5, 100001, 1e300]) {
+      const create = await postBox(boxBody({ width }));
+      expect(create.statusCode).toBe(400);
+      expect(create.json().error).toBe('invalid');
+
+      const move = await patchGeometry(box.id, { x: 0, y: 0, width, z: 0, geomVersion: 1 });
+      expect(move.statusCode).toBe(400);
+      expect(move.json().error).toBe('invalid');
+    }
+    expect((await content()).boxes).toEqual([box]);
+    expect(events).toEqual([]);
+
+    // The bounds themselves are set widths; null stays automatic
+    for (const [width, geomVersion] of [[120, 1], [100000, 2], [null, 3]] as const) {
+      const move = await patchGeometry(box.id, { x: 0, y: 0, width, z: 0, geomVersion });
+      expect(move.statusCode).toBe(200);
+      expect(move.json<Box>().width).toBe(width);
+    }
+    expect((await postBox(boxBody({ width: 120 }))).statusCode).toBe(200);
+  });
+
   it('› doc over 5 MB returns 413', async () => {
     const box = await createBox();
     // JSON just over 5 MB, so the request itself is under the 6 MB body limit

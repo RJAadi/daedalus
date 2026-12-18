@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import {
   BoxCreateSchema,
+  BoxGeometrySchema,
   NotebookCreateSchema,
   SectionCreateSchema,
   PageCreateSchema,
@@ -60,6 +61,26 @@ describe('BoxCreateSchema', () => {
       conflictOf: null,
     };
     expect(() => BoxCreateSchema.parse(valid)).not.toThrow();
+  });
+
+  it('takes a null width or a whole number from 120 to 100000', () => {
+    const box = (width: number | null) => ({
+      id: '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+      pageId: '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+      x: 0,
+      y: 0,
+      width,
+      z: 0,
+      doc: { type: 'doc', content: [] },
+    });
+    for (const width of [null, 120, 640, 100000]) {
+      expect(BoxCreateSchema.safeParse(box(width)).success).toBe(true);
+      expect(BoxGeometrySchema.safeParse({ ...box(width), geomVersion: 1 }).success).toBe(true);
+    }
+    for (const width of [0, 1, 119, 120.5, 100001, 1e300, Infinity, NaN]) {
+      expect(BoxCreateSchema.safeParse(box(width)).success).toBe(false);
+      expect(BoxGeometrySchema.safeParse({ ...box(width), geomVersion: 1 }).success).toBe(false);
+    }
   });
 });
 
