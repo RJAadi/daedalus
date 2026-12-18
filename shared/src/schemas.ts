@@ -1,5 +1,187 @@
-// Zod schemas for runtime validation
-// This file will be populated with validation schemas as needed by later tasks
+/**
+ * Zod schemas for runtime validation of API requests and responses.
+ */
 
-// Empty export to make this a module
-export {};
+import { z } from 'zod';
+import type { Settings } from './types';
+
+// ULID validation regex (26 characters, Crockford's Base32)
+const ULID_REGEX = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/;
+
+// Valid coordinate range
+const COORD_MIN = 0;
+const COORD_MAX = 100000;
+
+// Helper to validate ULID format
+const ulidSchema = z.string().regex(ULID_REGEX, 'Must be a valid ULID');
+
+// Helper to validate coordinates
+const coordSchema = z
+  .number()
+  .int()
+  .min(COORD_MIN)
+  .max(COORD_MAX);
+
+// Helper to validate href (http, https, mailto only)
+const hrefSchema = z
+  .string()
+  .refine(
+    (href) =>
+      href.startsWith('http://') ||
+      href.startsWith('https://') ||
+      href.startsWith('mailto:'),
+    'Link must be http, https, or mailto'
+  );
+
+// DocJSON schema
+const docJSONSchema: z.ZodType<any> = z.object({
+  type: z.literal('doc'),
+  content: z.array(z.any()).optional(),
+});
+
+// Notebook schemas
+export const NotebookCreateSchema = z.object({
+  name: z.string().min(1),
+  color: z.string(),
+});
+
+export const NotebookPatchSchema = z.object({
+  name: z.string().min(1).optional(),
+  color: z.string().optional(),
+  position: z.string().optional(),
+});
+
+// Section schemas
+export const SectionCreateSchema = z.object({
+  notebookId: ulidSchema,
+  name: z.string().min(1),
+  color: z.string(),
+});
+
+export const SectionPatchSchema = z.object({
+  name: z.string().min(1).optional(),
+  color: z.string().optional(),
+  position: z.string().optional(),
+});
+
+// Page schemas
+export const PageCreateSchema = z.object({
+  sectionId: ulidSchema,
+  title: z.string(),
+  parentPageId: ulidSchema.nullable().optional(),
+});
+
+export const PagePatchSchema = z.object({
+  title: z.string().optional(),
+  position: z.string().optional(),
+});
+
+export const PageMoveSchema = z.object({
+  sectionId: ulidSchema,
+  parentPageId: ulidSchema.nullable(),
+  after: ulidSchema.nullable(),
+});
+
+// Box schemas
+export const BoxCreateSchema = z.object({
+  id: ulidSchema,
+  pageId: ulidSchema,
+  x: coordSchema,
+  y: coordSchema,
+  width: z.number().positive().nullable(),
+  z: z.number().int(),
+  doc: docJSONSchema,
+  conflictOf: ulidSchema.nullable().optional(),
+});
+
+export const BoxGeometrySchema = z.object({
+  x: coordSchema,
+  y: coordSchema,
+  width: z.number().positive().nullable(),
+  z: z.number().int(),
+  geomVersion: z.number().int().nonnegative(),
+});
+
+export const BoxDocSchema = z.object({
+  doc: docJSONSchema,
+  docVersion: z.number().int().nonnegative(),
+});
+
+// Diagram schemas
+export const DiagramCreateSchema = z.object({
+  id: ulidSchema,
+  xml: z.string().min(1),
+  svg: z.string().min(1),
+});
+
+export const DiagramSaveSchema = z.object({
+  xml: z.string().min(1),
+  svg: z.string().min(1),
+  version: z.number().int().nonnegative(),
+});
+
+export const DiagramDraftSchema = z.object({
+  xml: z.string().min(1),
+});
+
+// Settings schema (deep partial)
+export const SettingsPatchSchema = z
+  .object({
+    theme: z
+      .object({
+        preset: z.enum(['communication', 'teal', 'sunset', 'berry', 'custom']).optional(),
+        mode: z.enum(['light', 'dark', 'auto']).optional(),
+        highContrast: z.boolean().optional(),
+        customKey: z.string().nullable().optional(),
+      })
+      .partial()
+      .optional(),
+    display: z
+      .object({
+        motion: z.enum(['system', 'full', 'reduced', 'off']).optional(),
+      })
+      .partial()
+      .optional(),
+    page: z
+      .object({
+        background: z.enum(['plain', 'dots', 'ruled']).optional(),
+        codeFontSize: z.number().positive().optional(),
+      })
+      .partial()
+      .optional(),
+    editor: z
+      .object({
+        snap: z.boolean().optional(),
+        indentWidth: z.union([z.literal(2), z.literal(4), z.literal(8)]).optional(),
+        lineNumbers: z.boolean().optional(),
+        spellcheck: z.boolean().optional(),
+      })
+      .partial()
+      .optional(),
+    trash: z
+      .object({
+        retentionDays: z
+          .union([z.literal(7), z.literal(14), z.literal(30), z.literal(60), z.literal(90)])
+          .optional(),
+      })
+      .partial()
+      .optional(),
+    backup: z
+      .object({
+        schedule: z.enum(['off', 'daily', 'weekly']).optional(),
+        at: z.string().optional(),
+        retention: z.number().int().nonnegative().optional(),
+      })
+      .partial()
+      .optional(),
+    security: z
+      .object({
+        sessionDays: z.number().int().positive().optional(),
+      })
+      .partial()
+      .optional(),
+  })
+  .partial();
+
+// Export href validation for use in other modules
+export { hrefSchema };

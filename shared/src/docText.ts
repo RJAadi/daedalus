@@ -1,0 +1,140 @@
+/**
+ * Document text extraction, validation, and reference tracking.
+ */
+
+import { Node } from 'prosemirror-model';
+import { schema } from './docSchema';
+import type { DocJSON, Id } from './types';
+
+/** Error thrown when document validation fails */
+export class DocError extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.name = 'DocError';
+    if (cause instanceof Error) {
+      this.cause = cause;
+    }
+  }
+}
+
+/**
+ * Validate a document JSON and return it typed.
+ * @param input - Unknown input to validate
+ * @returns Validated DocJSON
+ * @throws DocError if validation fails
+ */
+export function validateDoc(input: unknown): DocJSON {
+  if (!input || typeof input !== 'object') {
+    throw new DocError('Document must be an object');
+  }
+
+  const doc = input as Record<string, unknown>;
+
+  if (doc.type !== 'doc') {
+    throw new DocError('Document type must be "doc"');
+  }
+
+  try {
+    // Use ProseMirror's fromJSON to validate structure
+    const node = Node.fromJSON(schema, input);
+    // Run the schema's validation checks
+    node.check();
+    // If successful, return the typed input
+    return input as DocJSON;
+  } catch (error) {
+    throw new DocError(
+      'Invalid document structure',
+      error instanceof Error ? error : undefined
+    );
+  }
+}
+
+/**
+ * Extract plain text from a document for full-text search.
+ * Blocks are separated by newlines, list items each on their own line,
+ * code text is included verbatim, and diagram/image nodes contribute nothing.
+ * @param doc - The document JSON
+ * @returns Plain text representation
+ */
+export function docText(doc: DocJSON): string {
+  const blocks: string[] = [];
+
+  function extractFromNode(node: any): string {
+    // Handle text nodes
+    if (node.type === 'text') {
+      return node.text || '';
+    }
+
+    // Handle block atoms that contribute nothing
+    if (node.type === 'diagram' || node.type === 'image') {
+      return '';
+    }
+
+    // Handle nodes with content
+    if (node.content && Array.isArray(node.content)) {
+      // For list items, each gets its own line
+      if (node.type === 'list_item' || node.type === 'task_item') {
+        const text = node.content.map(extractFromNode).join('');
+        return text;
+      }
+
+      // For other containers, concatenate content
+      return node.content.map(extractFromNode).join('');
+    }
+
+    return '';
+  }
+
+  function processBlock(node: any) {
+    if (node.type === 'doc') {
+      // Process top-level blocks
+      if (node.content && Array.isArray(node.content)) {
+        node.content.forEach(processBlock);
+      }
+    } else if (node.type === 'bullet_list' || node.type === 'ordered_list' || node.type === 'task_list') {
+      // For lists, each item is its own block
+      if (node.content && Array.isArray(node.content)) {
+        node.content.forEach((item: any) => {
+          blocks.push(extractFromNode(item));
+        });
+      }
+    } else {
+      // All other blocks
+      blocks.push(extractFromNode(node));
+    }
+  }
+
+  processBlock(doc);
+
+  return blocks.join('\n');
+}
+
+/**
+ * Extract diagram and asset IDs from a document.
+ * Each ID appears once in the result, even if referenced multiple times.
+ * @param doc - The document JSON
+ * @returns Object with diagramIds and assetIds arrays
+ */
+export function docRefs(doc: DocJSON): { diagramIds: Id[]; assetIds: Id[] } {
+  const diagramIds = new Set<Id>();
+  const assetIds = new Set<Id>();
+
+  function traverse(node: any) {
+    if (node.type === 'diagram' && node.attrs?.diagramId) {
+      diagramIds.add(node.attrs.diagramId);
+    } else if (node.type === 'image' && node.attrs?.assetId) {
+      assetIds.add(node.attrs.assetId);
+    }
+
+    if (node.content && Array.isArray(node.content)) {
+      node.content.forEach(traverse);
+    }
+  }
+
+  traverse(doc);
+
+  return {
+    diagramIds: Array.from(diagramIds),
+    assetIds: Array.from(assetIds),
+  };
+}
