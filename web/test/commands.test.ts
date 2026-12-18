@@ -72,17 +72,22 @@ describe('commands', () => {
     expect(json(across.view)).toEqual(doc(p('a'), { type: 'horizontal_rule' }, p('b')));
   });
 
-  it('an AltGr character is typing, not Mod-Alt-c', () => {
+  it('Ctrl+Alt+C goes by the key: c is the chord, a character AltGr types (ć) is typing', () => {
     const { view } = editorWith(doc(p('text')));
     select(view, 1, 5);
-    // AltGr reports itself (and is Ctrl+Alt on Windows)
-    expect(press(view, 'c', { ...ctrlAltC, modifierAltGraph: true })).toBe(false);
-    // Ctrl+Alt+C typing a character on this layout (Polish ć)
+    // AltGr is Ctrl+Alt on Windows: where it types a character (Polish ć), that is typing
     expect(press(view, 'ć', ctrlAltC)).toBe(false);
+    expect(press(view, 'ć', { ...ctrlAltC, modifierAltGraph: true })).toBe(false);
     expect(json(view)).toEqual(doc(p('text')));
-    // The command itself, as the format bar calls it
-    expect(codeBlockFromSelection(view.state, view.dispatch)).toBe(true);
+    // The key is c: the chord, whatever the browser says of AltGraph
+    expect(press(view, 'c', { ...ctrlAltC, modifierAltGraph: true })).toBe(true);
     expect(json(view)).toEqual(doc(code('text')));
+
+    // The command itself, as the format bar calls it
+    const bar = editorWith(doc(p('text')));
+    select(bar.view, 1, 5);
+    expect(codeBlockFromSelection(bar.view.state, bar.view.dispatch)).toBe(true);
+    expect(json(bar.view)).toEqual(doc(code('text')));
   });
 
   it('Mod-e is left to the app (search), and the format keys work', () => {

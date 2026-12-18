@@ -7,7 +7,9 @@
  *   is read into the schema only: headings (h4–h6 become level 3),
  *   paragraphs, lists and checklists (also GitHub's), quotes, dividers, code
  *   blocks (their text exactly, line breaks kept), and bold, italic,
- *   underline, strikethrough, inline code, highlight and links. A link keeps
+ *   underline, strikethrough, inline code, highlight and links. A table
+ *   comes in as one paragraph per row, its cells separated by tabs (a
+ *   cell's blocks flattened to their text on one line). A link keeps
  *   its address only when it is a safe one (http, https, mailto); otherwise
  *   just its text comes in. A highlight colour or code language the app
  *   doesn't have falls back to its default.
@@ -89,6 +91,41 @@ const checked = (node: HTMLElement | string) => {
   return { checked: (li.getAttribute('data-checked') ?? li.getAttribute('data-pasted-checked')) === 'true' };
 };
 
+/** A table cell's content on one line: its blocks' text, a space between them, inline marks kept. */
+function cellContent(cell: Element, s: Schema): PmNode[] {
+  const out: PmNode[] = [];
+  /** A block ended: what comes next is on the same line, after a space. */
+  let apart = false;
+  const add = (node: PmNode) => {
+    if (node.isInline) {
+      const text = node.isText ? node.text!.replace(/[\t\r\n]+/g, ' ') : node.type.name === 'hard_break' ? ' ' : '';
+      if (!text) return;
+      if (apart && out.length) out.push(s.text(' '));
+      apart = false;
+      // A code block's line breaks and tabs become spaces, so the row's tabs stay the only ones
+      out.push(s.text(text, node.isText ? node.marks : undefined));
+      return;
+    }
+    apart = true;
+    node.forEach(add);
+    apart = true;
+  };
+  // A cell of inline content parses to inline nodes; one with blocks, to blocks
+  clipboardParser.parseSlice(cell).content.forEach(add);
+  return out;
+}
+
+/** A table row as one line: each cell's content, a tab between cells (header rows too). */
+function rowContent(row: Node, s: Schema): Fragment {
+  const out: PmNode[] = [];
+  const cells = Array.from((row as Element).children).filter((c) => c.nodeName === 'TD' || c.nodeName === 'TH');
+  cells.forEach((cell, i) => {
+    if (i) out.push(s.text('\t'));
+    out.push(...cellContent(cell, s));
+  });
+  return Fragment.fromArray(out);
+}
+
 const BOLD_WEIGHT = /^(bold|bolder|[6-9]\d\d)$/;
 
 /** How pasted HTML maps onto the schema (the order matters: the first rule that matches an element wins). */
@@ -142,6 +179,8 @@ function rules(s: Schema): ParseRule[] {
     },
     { tag: 'br', node: 'hard_break' },
     { tag: 'p', node: 'paragraph' },
+    // The schema has no tables: a row is a paragraph, its cells tab-separated
+    { tag: 'tr', node: 'paragraph', getContent: rowContent },
 
     { tag: 'strong', mark: 'bold' },
     // Google Docs wraps a whole copy in <b style="font-weight:normal">

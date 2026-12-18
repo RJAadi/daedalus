@@ -127,6 +127,27 @@ describe('paste', () => {
     expect(pastedHTML('<pre data-language="python3" data-language-source="user">x</pre>')).toEqual(doc(code('x')));
   });
 
+  it('a table becomes one paragraph per row, cells separated by tabs', () => {
+    const probe =
+      '<table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>foo</td><td>1</td></tr><tr><td>bar</td><td>2</td></tr></tbody></table>';
+    const result = pastedHTML(probe);
+    expect(result).toEqual(doc(p('Name\tValue'), p('foo\t1'), p('bar\t2')));
+    expect(() => validateDoc(result)).not.toThrow();
+
+    // As pages write them: whitespace between cells, blocks in a cell (flattened to its text, marks kept), an empty cell
+    const written = [
+      '<p>Before</p>',
+      '<table>\n  <tr>\n    <td><p>multi</p><p>line</p></td>\n    <td> <b>bold</b>  cell\t </td>\n  </tr>\n',
+      '  <tr><td><ul><li>a</li><li>b</li></ul></td><td></td><td><a href="https://example.com/x">3</a></td></tr>\n</table>',
+      '<p>After</p>',
+    ].join('');
+    const rows = pastedHTML(written);
+    expect(rows).toEqual(
+      doc(p('Before'), p('multi line\t', text('bold', bold), ' cell'), p('a b\t\t', text('3', link('https://example.com/x'))), p('After'))
+    );
+    expect(() => validateDoc(rows)).not.toThrow();
+  });
+
   it('strips scripts and unsafe links (javascript:, data:)', () => {
     const html = [
       '<p>before<script>alert(1)</script> ',

@@ -37,13 +37,16 @@ export interface KeymapHooks {
   link(): boolean;
 }
 
-/** Mod-Alt-c as pressed: the C key itself, not a character AltGr (Ctrl+Alt) types on this layout. */
+/**
+ * Mod-Alt-c as pressed. Elsewhere than a Mac it goes by the character, as
+ * the app's own Ctrl+Alt shortcuts do: AltGr is Ctrl+Alt on Windows, so a
+ * letter it types on this layout (ć) is typing, and the chord is the key c.
+ */
 export function isCodeBlockChord(e: KeyboardEvent, mac = isMac()): boolean {
   if (!e.altKey || e.shiftKey) return false;
   // On a Mac, Option changes the character, so the physical key decides (⌘⌥C, or ⌃⌥C where the browser keeps ⌘⌥C)
   if (mac) return (e.metaKey || e.ctrlKey) && e.code === 'KeyC';
   if (!e.ctrlKey || e.metaKey) return false;
-  if (e.getModifierState?.('AltGraph')) return false;
   return e.key === 'c' || e.key === 'C';
 }
 
