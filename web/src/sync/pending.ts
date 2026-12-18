@@ -4,13 +4,20 @@
  * them. They live in IndexedDB (database `daedalus`, store `pending`), one
  * record per thing being saved, keyed `${kind}:${id}` (`box:…`, `page:…`).
  *
+ * Tabs of one browser share the store, and two of them can be saving the
+ * same box (text typed in one, a move in the other). So a record holds a
+ * part per tab: a tab writes and forgets only its own part, in one
+ * transaction (read, change its part, write back), and the record goes with
+ * its last part. A tab taking over a closed tab's part drops that part in the
+ * same write.
+ *
  * Where IndexedDB is missing, refused (some private modes) or doesn't answer
  * in time, the store keeps its records in memory instead and `persistent` is
  * false: they still go to the server, but not if the tab closes first, and
  * the app says so.
  */
 
-/** What is being saved: a box (its create, document, geometry, delete) or a page (its title). */
+/** What is being saved: a box (its create, document, geometry, delete) or a page (its title and date). */
 export type PendingKind = 'box' | 'page';
 
 export interface PendingRecord {
@@ -18,18 +25,62 @@ export interface PendingRecord {
   id: string;
 }
 
+/** One tab's part of a record. */
+export interface PendingPart<T extends PendingRecord = PendingRecord> {
+  key: string;
+  tab: string;
+  record: T;
+}
+
 export interface PendingStore<T extends PendingRecord = PendingRecord> {
   /** False when the records only live as long as this tab. */
   readonly persistent: boolean;
-  /** Keep a record (it replaces the one with the same key). */
-  put(record: T): Promise<void>;
-  /** Forget a record by its key. */
-  delete(key: string): Promise<void>;
-  /** Every record kept. */
-  all(): Promise<T[]>;
+  /** Keep this tab's part of a record (it replaces this tab's part only); `drop`: other tabs' parts taken over, gone in the same write. */
+  put(tab: string, record: T, drop?: readonly string[]): Promise<void>;
+  /** Forget these tabs' parts of a record; the record goes with its last part. */
+  delete(key: string, tabs: readonly string[]): Promise<void>;
+  /** Every part kept, with its tab. */
+  all(): Promise<PendingPart<T>[]>;
 }
 
 export const pendingKey = (kind: PendingKind, id: string): string => `${kind}:${id}`;
+
+/** A record as it is kept: its parts, by tab. */
+interface Stored<T> {
+  kind: PendingKind;
+  id: string;
+  parts: Record<string, T>;
+}
+
+/** A kept value read back: a record of parts (one written as a single tab's record reads as that tab's part). */
+function readStored<T extends PendingRecord>(value: unknown): Stored<T> | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Partial<Stored<T>> & { tab?: unknown };
+  if (typeof v.kind !== 'string' || typeof v.id !== 'string') return null;
+  if (v.parts && typeof v.parts === 'object') return { kind: v.kind, id: v.id, parts: { ...v.parts } };
+  return { kind: v.kind, id: v.id, parts: { [typeof v.tab === 'string' ? v.tab : '']: value as T } };
+}
+
+/** This tab's part in, the parts taken over out. */
+function withPart<T extends PendingRecord>(known: Stored<T> | null, tab: string, record: T, drop: readonly string[]): Stored<T> {
+  const parts = { ...(known?.parts ?? {}) };
+  for (const other of drop) delete parts[other];
+  parts[tab] = record;
+  return { kind: record.kind, id: record.id, parts };
+}
+
+/** These tabs' parts out; null when none is left. */
+function withoutParts<T>(known: Stored<T> | null, tabs: readonly string[]): Stored<T> | null {
+  if (!known) return null;
+  const parts = { ...known.parts };
+  for (const tab of tabs) delete parts[tab];
+  return Object.keys(parts).length ? { ...known, parts } : null;
+}
+
+function partsOf<T extends PendingRecord>(stored: Stored<T>): PendingPart<T>[] {
+  const key = pendingKey(stored.kind, stored.id);
+  return Object.entries(stored.parts).map(([tab, record]) => ({ key, tab, record }));
+}
 
 const DB_NAME = 'daedalus';
 const STORE = 'pending';
@@ -39,17 +90,20 @@ const OPEN_TIMEOUT_MS = 3000;
 
 /** A store that lasts as long as the tab. */
 export function memoryStore<T extends PendingRecord = PendingRecord>(): PendingStore<T> {
-  const records = new Map<string, T>();
+  const records = new Map<string, Stored<T>>();
   return {
     persistent: false,
-    async put(record) {
-      records.set(pendingKey(record.kind, record.id), record);
+    async put(tab, record, drop = []) {
+      const key = pendingKey(record.kind, record.id);
+      records.set(key, withPart(records.get(key) ?? null, tab, record, drop));
     },
-    async delete(key) {
-      records.delete(key);
+    async delete(key, tabs) {
+      const left = withoutParts(records.get(key) ?? null, tabs);
+      if (left) records.set(key, left);
+      else records.delete(key);
     },
     async all() {
-      return [...records.values()];
+      return [...records.values()].flatMap(partsOf);
     },
   };
 }
@@ -96,25 +150,36 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
 function databaseStore<T extends PendingRecord>(db: IDBDatabase): PendingStore<T> {
   // Another tab upgrading the database: let it (this tab's records are in its saver's memory too)
   db.onversionchange = () => db.close();
-  const run = <R>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<R>): Promise<R> => {
-    const tx = db.transaction(STORE, mode);
-    const result = done(act(tx.objectStore(STORE)));
-    return new Promise((resolve, reject) => {
-      tx.oncomplete = () => result.then(resolve, reject);
+  const finished = (tx: IDBTransaction) =>
+    new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
+  /** Read a record, change it, write it back (or delete it), in one transaction: another tab's write can't come between. */
+  const update = (key: string, change: (known: Stored<T> | null) => Stored<T> | null): Promise<void> => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const read = store.get(key);
+    read.onsuccess = () => {
+      const next = change(readStored<T>(read.result));
+      if (next) store.put(next, key);
+      else store.delete(key);
+    };
+    return finished(tx);
   };
   return {
     persistent: true,
-    async put(record) {
-      await run('readwrite', (s) => s.put(record, pendingKey(record.kind, record.id)));
+    put(tab, record, drop = []) {
+      return update(pendingKey(record.kind, record.id), (known) => withPart(known, tab, record, drop));
     },
-    async delete(key) {
-      await run('readwrite', (s) => s.delete(key));
+    delete(key, tabs) {
+      return update(key, (known) => withoutParts(known, tabs));
     },
     async all() {
-      return (await run('readonly', (s) => s.getAll())) as T[];
+      const tx = db.transaction(STORE, 'readonly');
+      const [values] = await Promise.all([done(tx.objectStore(STORE).getAll()), finished(tx)]);
+      return values.map((v) => readStored<T>(v)).filter((v): v is Stored<T> => v !== null).flatMap(partsOf);
     },
   };
 }

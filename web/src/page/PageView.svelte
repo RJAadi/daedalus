@@ -36,6 +36,7 @@
 
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import { TextSelection } from 'prosemirror-state';
   import type { Page } from '@daedalus/shared';
   import type { EditorServices } from '../editor/createBoxEditor.ts';
   import { api, ApiError } from '../lib/api.ts';
@@ -77,8 +78,8 @@
   let menu = $state<{ id: Id; anchor: HTMLElement; at?: { x: number; y: number } } | null>(null);
   /** Where focus goes when the box menu closes: its box (read as the menu closes, after `menu` is cleared). */
   let menuReturn = $state.raw<HTMLElement | null>(null);
-  /** A new box waiting for its editor, and where its caret goes. */
-  let caret: { id: Id; x: number; y: number } | null = null;
+  /** A new box waiting for its editor, and where its caret goes: a point on screen, or the selection it carries on (`range`). */
+  let caret: { id: Id; x: number; y: number; range?: { anchor: number; head: number } } | null = null;
 
   const snapOn = $derived(app.settings.editor.snap);
 
@@ -86,6 +87,12 @@
     selection.remove(id);
     if (focusedId === id) focusedId = null;
     if (menu?.id === id) menu = null;
+  };
+  // A box being typed in, deleted elsewhere: its copy (the same text) takes the caret where it was
+  model.onReplaced = (from, to) => {
+    if (focusedId !== from) return;
+    const at = editors.get(from)?.view.state.selection;
+    caret = { id: to, x: -1, y: -1, ...(at ? { range: { anchor: at.anchor, head: at.head } } : {}) };
   };
   // A conflict copy goes just right of its box as drawn
   model.measure = (id) => canvas?.sizeOf(id)?.w ?? null;
@@ -202,9 +209,14 @@
     }
     editors.set(id, editor);
     if (caret?.id === id) {
-      const { x, y } = caret;
+      const { x, y, range } = caret;
       caret = null;
-      editor.focusAt(x, y);
+      if (range) {
+        const { doc, tr } = editor.view.state;
+        const clamp = (pos: number) => doc.resolve(Math.max(0, Math.min(pos, doc.content.size)));
+        editor.view.dispatch(tr.setSelection(TextSelection.between(clamp(range.anchor), clamp(range.head))));
+        editor.view.focus();
+      } else editor.focusAt(x, y);
     }
   }
 

@@ -319,6 +319,38 @@ describe('PageBoxes and changes from elsewhere', () => {
     await settle();
     expect(calls.geometry).not.toHaveBeenCalled();
   });
+
+  it('a box deleted elsewhere while text typed here is unsaved: its copy takes its place on the page, in the undo history, and the page is told', async () => {
+    const model = await loaded(box('a'), box('b'));
+    const told: string[] = [];
+    model.onReplaced = (from, to) => told.push(`replaced ${from} by ${to}`);
+    model.onGone = (id) => told.push(`gone ${id}`);
+    calls.geometry.mockImplementation(savedGeometry);
+    move(model, 'a', { x: 48, y: 40 });
+    await vi.waitFor(() => expect(model.boxes.get('a')?.geomVersion).toBe(1));
+    expect(saver.hasPending('a')).toBe(false);
+
+    calls.create.mockImplementation(made);
+    model.typed('a', para('typed here'), false);
+    hear({ type: 'delete', entity: 'box', id: 'a' });
+    expect(model.boxes.has('a')).toBe(false);
+    const copyId = [...model.boxes.keys()].find((id) => id !== 'a' && id !== 'b')!;
+    expect(model.boxes.get(copyId)).toMatchObject({ x: 48, y: 40, doc: para('typed here'), conflictOf: 'a' });
+    expect(told).toEqual([`replaced a by ${copyId}`, 'gone a']);
+    await vi.waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
+    expect(calls.create.mock.calls[0][0]).toMatchObject({ id: copyId, pageId: PAGE, x: 48, y: 40, doc: para('typed here'), conflictOf: 'a' });
+
+    // Its move, undone, moves the copy that stands for it
+    model.undo();
+    expect(model.boxes.get(copyId)).toMatchObject({ x: 16, y: 16 });
+
+    // A box with nothing unsaved just goes
+    hear({ type: 'delete', entity: 'box', id: 'b' });
+    expect(model.boxes.has('b')).toBe(false);
+    expect(told.at(-1)).toBe('gone b');
+    expect(model.boxes.size).toBe(1);
+    await settle();
+  });
 });
 
 describe('PageBoxes failed writes', () => {
@@ -430,7 +462,8 @@ describe('PageBoxes failed writes', () => {
       expect(calls.doc).toHaveBeenCalledTimes(1);
       // Kept here as typed, and marked
       expect(model.boxes.get('a')?.doc).toEqual(para('far too much'));
-      expect(saver.tooLarge.has('a')).toBe(true);
+      expect(saver.refusal('a')).toBe('too_large');
+      expect(saver.status).toBe('unsaved');
     } finally {
       vi.useRealTimers();
     }

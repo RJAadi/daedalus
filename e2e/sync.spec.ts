@@ -2,8 +2,10 @@
  * Saving under strain: a reload and a server restart in the middle of an
  * edit lose nothing; two tabs typing in one box end with a conflict copy that
  * keeps both texts, while a move in one tab and typing in the other never
- * conflict; and a page put in Trash elsewhere stays open and keeps saving.
- * Every check of what was kept reads it back from the server.
+ * conflict; a box deleted elsewhere while typing here keeps the text as a
+ * copy; a box the server refuses says why; and a page put in Trash elsewhere
+ * stays open and keeps saving. Every check of what was kept reads it back
+ * from the server.
  */
 
 import type { Browser, BrowserContext, Page as PwPage } from '@playwright/test';
@@ -228,6 +230,66 @@ test('moving in one tab while typing in another → no conflict copy', async ({ 
   }
   await expect.poll(async () => (await boxById(b.page, box.id).evaluate((el) => (el as HTMLElement).style.left))).toBe(`${x}px`);
   await b.close();
+});
+
+test('box deleted in another tab while typing here keeps the text as a copy', async ({ page, api }) => {
+  const { page: p, box, path } = await seedPage(api, 'Deleted elsewhere', 'Doomed');
+  await open(page, path, 'Doomed');
+
+  // Typed here, its write still on the way when another tab deletes the box
+  const held = await holdDocWrites(page);
+  await typeAtEnd(page, box.id, ' but kept');
+  await expect.poll(held.sent).toBe(1);
+  await api.delete(`/api/boxes/${box.id}`);
+
+  // The text comes back as a new box in its place, a conflicting copy of the deleted one
+  await expect.poll(async () => (await serverBoxes(api, p.id)).length).toBe(1);
+  const [copy] = await serverBoxes(api, p.id);
+  expect(copy.id).not.toBe(box.id);
+  expect([textOf(copy), copy.conflictOf, copy.x, copy.y]).toEqual(['Doomed but kept', box.id, 40, 40]);
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(boxById(page, box.id)).toHaveCount(0);
+  await expect(boxById(page, copy.id)).toContainText('Doomed but kept');
+  await expect(boxById(page, copy.id).locator('.conflict-chip')).toHaveText(/^Conflicting copy · edited here at \d\d:\d\d$/);
+
+  // The deleted box's write, let go, changes nothing (it is gone); the caret went with the text: typing goes on in the copy
+  held.release();
+  await page.keyboard.type(' and more');
+  await expect.poll(async () => textOf((await serverBoxes(api, p.id))[0])).toBe('Doomed but kept and more');
+  await expect(status(page)).toHaveText('Saved');
+  await expect.poll(() => pendingCount(page)).toBe(0);
+
+  // After a reload: still the copy, with its chip, and nothing else
+  await page.reload();
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(boxById(page, copy.id)).toContainText('Doomed but kept and more');
+  await expect(boxById(page, copy.id).locator('.conflict-chip')).toBeVisible();
+  expect(await serverBoxes(api, p.id)).toHaveLength(1);
+});
+
+test('a box the server refuses says why, and the top bar says Not saved', async ({ page, api }) => {
+  const { page: p, box, path } = await seedPage(api, 'Refused', 'Big');
+  await open(page, path, 'Big');
+
+  await page.route(/\/api\/boxes\/[^/]+\/doc$/, (route) => route.fulfill({ status: 413, contentType: 'application/json', body: JSON.stringify({ error: 'too_large' }) }));
+  await typeAtEnd(page, box.id, ' and bigger');
+  await expect(status(page)).toHaveText('Not saved');
+  await expect(status(page)).toHaveAttribute('data-tip', 'A box couldn’t be saved. Open it to see why.');
+  const frame = boxById(page, box.id);
+  const note = frame.locator('.refused');
+  await expect(note).toHaveText('This box is too large to save (5 MB limit).');
+  await expect(frame).toHaveAttribute('aria-describedby', (await note.getAttribute('id'))!);
+  // Kept here as typed
+  await expect(frame).toContainText('Big and bigger');
+  expect(textOf((await serverBoxes(api, p.id))[0])).toBe('Big');
+
+  // Made acceptable again: saved, and the marks go
+  await page.unroute(/\/api\/boxes\/[^/]+\/doc$/);
+  await page.keyboard.press('Backspace');
+  await expect.poll(async () => textOf((await serverBoxes(api, p.id))[0])).toBe('Big and bigge');
+  await expect(status(page)).toHaveText('Saved');
+  await expect(note).toHaveCount(0);
+  await expect(frame).not.toHaveAttribute('aria-describedby');
 });
 
 test('page trashed in another tab keeps edits', async ({ page, api }) => {

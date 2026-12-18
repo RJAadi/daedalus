@@ -7,8 +7,9 @@
   its text up to 640 px (1000 px when it holds a code block or diagram).
 
   A conflict copy carries the conflict chip above its text (Keep this copy,
-  Delete copy). A box too large to save is marked with the same ring, without
-  the chip; its text stays here until it is made smaller.
+  Delete copy), with the time its text was typed here. A box the server
+  refuses (too large, or not a document it takes) is marked with the same
+  ring and a note saying why; its text stays here until it is changed.
 
   The page above owns geometry, selection and saving; this frame reports
   presses, the editor's changes and focus, and its rendered size. A newer
@@ -19,7 +20,7 @@
   import { onMount } from 'svelte';
   import { WIDE_AUTO_MAX, type Box, type DocJSON, type Settings } from '@daedalus/shared';
   import { createBoxEditor, type BoxEditorHandle, type EditorServices } from '../editor/createBoxEditor.ts';
-  import { TOO_LARGE } from '../sync/saver.svelte.ts';
+  import { REFUSED, TOO_LARGE, type Refusal } from '../sync/saver.svelte.ts';
   import Icon from '../ui/Icon.svelte';
   import ConflictChip from './ConflictChip.svelte';
   import { autoMaxWidth } from './geometry.ts';
@@ -33,8 +34,10 @@
     /** Its place in the stack (the focused and dragged boxes go on top). */
     layer: number;
     menuOpen: boolean;
-    /** Over the 5 MB limit: kept here, not saved. */
-    tooLarge: boolean;
+    /** Why the server refused it (over the 5 MB limit, or not a document it takes): kept here, not saved. */
+    refused: Refusal | null;
+    /** A conflict copy made here: when its text was typed (else the chip says when the copy was made). */
+    editedAt?: string;
     settings: Settings;
     services: EditorServices;
     onready: (editor: BoxEditorHandle | null) => void;
@@ -56,7 +59,8 @@
     dragging,
     layer,
     menuOpen,
-    tooLarge,
+    refused,
+    editedAt,
     settings,
     services,
     onready,
@@ -143,11 +147,11 @@
   class:has-w={box.width !== null}
   class:is-sel={selected || dragging}
   class:is-drag={dragging}
-  class:is-conflict={!!box.conflictOf || tooLarge}
+  class:is-conflict={!!box.conflictOf || !!refused}
   data-id={box.id}
   role="group"
   aria-label={box.conflictOf ? 'Conflicting copy' : 'Box'}
-  aria-describedby={tooLarge ? `too-large-${box.id}` : undefined}
+  aria-describedby={refused ? `refused-${box.id}` : undefined}
   tabindex="-1"
   style:left="{box.x}px"
   style:top="{box.y}px"
@@ -174,10 +178,12 @@
     </button>
   </div>
   {#if box.conflictOf}
-    <ConflictChip at={box.createdAt} {onkeep} ondelete={ondeletecopy} />
+    <ConflictChip at={editedAt ?? box.createdAt} {onkeep} ondelete={ondeletecopy} />
   {/if}
-  {#if tooLarge}
-    <span id="too-large-{box.id}" class="said">{TOO_LARGE}</span>
+  {#if refused}
+    <p id="refused-{box.id}" class="refused">
+      <Icon name="cloud_alert" size={16} /><span>{refused === 'too_large' ? TOO_LARGE : REFUSED}</span>
+    </p>
   {/if}
   <div class="box-body" bind:this={mount}></div>
   <span class="rz" aria-hidden="true" onpointerdown={(e) => onpress(e, 'resize')}></span>
@@ -309,14 +315,21 @@
     background: var(--warn-bg);
   }
 
-  /* Read out, not shown */
-  .said {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  /* Why it isn't saved, above its text (like the conflict chip, without actions) */
+  .refused {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 0 12px;
+    padding: 6px 12px 6px 8px;
+    border-radius: var(--shape-sm);
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    font: 500 12px/16px var(--font-ui);
+    cursor: auto;
+    user-select: none;
   }
 
   /* ---- The right edge: drag it to set a width ---- */

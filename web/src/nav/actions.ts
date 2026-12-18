@@ -21,6 +21,7 @@ import type { FluentColorKey, Id, Notebook, Page, Section, TrashKind } from '@da
 import { api, ApiError } from '../lib/api.ts';
 import { router } from '../lib/router.svelte.ts';
 import { app } from '../lib/state.svelte.ts';
+import { saver } from '../sync/saver.svelte.ts';
 import { snackbar } from '../ui/snackbar.svelte.ts';
 import { childrenOf, type Placement } from './tree.ts';
 
@@ -170,8 +171,10 @@ export async function createPage(sectionId: Id, next?: Page): Promise<Page | nul
   return page;
 }
 
-export function renamePage(page: Page, title: string) {
-  return write('page', () => api.pages.patch(page.id, { version: page.version, title }), 'Couldn’t rename the page. Try again.');
+/** A page renamed in the list: saved like a title typed in its head (kept in the pending store until the server has it). */
+export function renamePage(page: Page, title: string): Promise<void> {
+  saver.queueTitle(page, title);
+  return saver.flushTitle(page.id);
 }
 
 /** A place between two neighbours, for showing a move before the server has placed it (never sent). */

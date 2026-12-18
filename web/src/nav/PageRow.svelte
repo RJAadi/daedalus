@@ -9,6 +9,7 @@
   import type { Page } from '@daedalus/shared';
   import Icon from '../ui/Icon.svelte';
   import InlineName from './InlineName.svelte';
+  import { saver } from '../sync/saver.svelte.ts';
   import type { FlatRow } from './tree.ts';
 
   interface Props {
@@ -30,7 +31,9 @@
   let { row, current, expanded, focusable, editing, onopen, ontoggle, onmenu, onkey, onfocus, onsave, oncancel }: Props = $props();
 
   const page = $derived(row.page);
-  const title = $derived(page.title || 'Untitled page');
+  /** A rename not saved yet shows as typed. */
+  const name = $derived(saver.titleOf(page.id) ?? page.title);
+  const title = $derived(name || 'Untitled page');
 </script>
 
 <li
@@ -52,7 +55,7 @@
   onkeydown={(e) => e.target === e.currentTarget && onkey(e, row)}
   onfocus={(e) => e.target === e.currentTarget && onfocus(page)}
 >
-  <div class="pg-item sl" class:is-editing={editing} class:untitled={!page.title} style:--depth={row.depth}>
+  <div class="pg-item sl" class:is-editing={editing} class:untitled={!name} style:--depth={row.depth}>
     <span
       class="pg-tw"
       class:is-leaf={!row.children}
@@ -67,7 +70,7 @@
       <Icon name="keyboard_arrow_down" size={18} />
     </span>
     {#if editing}
-      <InlineName value={page.title} label="Page title" allowEmpty onsave={(text) => onsave(page, text)} {oncancel} />
+      <InlineName value={name} label="Page title" allowEmpty onsave={(text) => onsave(page, text)} {oncancel} />
     {:else}
       <span class="pg-t">{title}</span>
     {/if}

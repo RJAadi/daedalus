@@ -26,7 +26,7 @@ vi.mock('../src/lib/api.ts', async (original) => {
 
 const { ApiError } = await import('../src/lib/api.ts');
 type BoxCreate = import('../src/lib/api.ts').BoxCreate;
-const { Saver, DATE_FAILED, DOC_DEBOUNCE_MS, RETRY_MS, SAVE_FAILED, TITLE_DEBOUNCE_MS, TOO_LARGE, saveState, warnOnLeave } = await import('../src/sync/saver.svelte.ts');
+const { Saver, DATE_FAILED, DOC_DEBOUNCE_MS, REFUSED, RETRY_MS, SAVE_FAILED, TITLE_DEBOUNCE_MS, TOO_LARGE, saveState, warnOnLeave } = await import('../src/sync/saver.svelte.ts');
 type BoxSink = import('../src/sync/saver.svelte.ts').BoxSink;
 const { memoryStore, openPendingStore } = await import('../src/sync/pending.ts');
 const { snackbar } = await import('../src/ui/snackbar.svelte.ts');
@@ -99,6 +99,7 @@ function watcher() {
     adopt: [] as [Box, { doc?: boolean; geometry?: boolean }][],
     added: [] as Box[],
     deleted: [] as string[],
+    replaced: [] as [string, Box][],
   };
   const sink: BoxSink = {
     server: (b) => log.server.push(b),
@@ -106,6 +107,7 @@ function watcher() {
     adopt: (b, parts) => log.adopt.push([b, parts]),
     added: (b) => log.added.push(b),
     deleted: (id) => log.deleted.push(id),
+    replaced: (from, copy) => log.replaced.push([from, copy]),
     rekeyed: () => {},
   };
   return { log, sink };
@@ -123,6 +125,7 @@ const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout
 beforeEach(() => {
   for (const fn of Object.values(calls)) fn.mockReset();
   snackbar.dismiss();
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -243,10 +246,14 @@ describe('the saver', () => {
     await saver.flush('a');
     expect(calls.doc).toHaveBeenCalledTimes(1);
     expect(saver.hasPending('a')).toBe(true);
-    expect(saver.tooLarge.has('a')).toBe(true);
+    expect(saver.refusal('a')).toBe('too_large');
     expect(snackbar.message).toBe(TOO_LARGE);
+    // Not saved, and the top bar says so (no other write is out)
+    expect(saver.status).toBe('unsaved');
     await saver.persisted();
-    expect(await store.all()).toEqual([expect.objectContaining({ kind: 'box', id: 'a', doc: para('far too much'), refused: 'too_large' })]);
+    expect(await store.all()).toEqual([
+      { key: 'box:a', tab: 'tab-1', record: expect.objectContaining({ kind: 'box', id: 'a', doc: para('far too much'), refused: 'too_large' }) },
+    ]);
 
     // Not sent again on a reconnect or when the page closes; the box's moves still save
     saver.retryAll();
@@ -255,15 +262,17 @@ describe('the saver', () => {
     await vi.waitFor(() => expect(calls.geometry).toHaveBeenCalledTimes(1));
     await settle();
     expect(calls.doc).toHaveBeenCalledTimes(1);
-    expect(saver.tooLarge.has('a')).toBe(true);
+    expect(saver.refusal('a')).toBe('too_large');
+    expect(saver.status).toBe('unsaved');
 
     // Made smaller: it saves, and the mark goes
     calls.doc.mockImplementation(savedDoc);
     saver.queueDoc(box('a', { geomVersion: 1 }), para('small'));
     await saver.flush('a');
     expect(calls.doc.mock.calls[1]).toEqual(['a', { doc: para('small'), docVersion: 0 }]);
-    expect(saver.tooLarge.has('a')).toBe(false);
+    expect(saver.refusal('a')).toBeUndefined();
     expect(saver.hasPending('a')).toBe(false);
+    expect(saver.status).toBe('saved');
   });
 
   it('a document over 5 MB is kept and marked without being sent; a refused one (400) does not hold up its box', async () => {
@@ -271,8 +280,9 @@ describe('the saver', () => {
     saver.queueDoc(box('a'), para('x'.repeat(5 * 1024 * 1024)));
     await saver.flush('a');
     expect(calls.doc).not.toHaveBeenCalled();
-    expect(saver.tooLarge.has('a')).toBe(true);
+    expect(saver.refusal('a')).toBe('too_large');
     expect(saver.hasPending('a')).toBe(true);
+    expect(saver.status).toBe('unsaved');
 
     calls.doc.mockRejectedValue(new ApiError(400, { error: 'invalid' }));
     calls.geometry.mockImplementation(savedGeometry);
@@ -281,10 +291,14 @@ describe('the saver', () => {
     await saver.flush('b');
     expect(calls.doc).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(calls.geometry).toHaveBeenCalledTimes(1));
-    expect(snackbar.message).toBe(SAVE_FAILED);
+    // Marked like one too large, with its own message; not saved, and the status says so
+    expect(snackbar.message).toBe(REFUSED);
+    expect(saver.refusal('b')).toBe('invalid');
     saver.retryAll();
     await saver.flush();
     expect(calls.doc).toHaveBeenCalledTimes(1);
+    expect(saver.status).toBe('unsaved');
+    expect(saveState(saver.status, { online: true, saving: 0 })).toBe('unsaved');
   });
 
   it('offline → status offline, retries with backoff, then saves', async () => {
@@ -349,7 +363,12 @@ describe('the saver', () => {
     before.queueTitle(pageRow({ version: 7 }), 'New title');
     await before.flush();
     await before.persisted();
-    expect((await store.all()).length).toBe(4);
+    expect((await store.all()).map((p) => [p.key, p.tab]).sort()).toEqual([
+      ['box:a', 'tab-1'],
+      ['box:gone', 'tab-1'],
+      ['box:new', 'tab-1'],
+      ['page:' + PAGE, 'tab-1'],
+    ]);
 
     // A reload (the same tab): it all goes, and the store empties
     for (const fn of Object.values(calls)) fn.mockReset();
@@ -462,15 +481,26 @@ describe('the saver and failures', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(saver.hasPending('o')).toBe(false);
 
-    // Deleted in another tab before this one heard it was made: forgotten, never made again
+    // Deleted in another tab before this one heard it was made, with nothing typed since: forgotten, never made again
+    saver.createBox(create('k', 'seen there'));
+    await vi.advanceTimersByTimeAsync(0);
+    saver.hear({ type: 'delete', entity: 'box', id: 'k' });
+    expect(saver.hasPending('k')).toBe(false);
+    expect(log.deleted).toEqual(['k']);
+
+    // With text typed here since: that text isn't lost, it comes back as a copy (a new box, never the one deleted)
     saver.createBox(create('m', 'mine'));
     await vi.advanceTimersByTimeAsync(0);
-    saver.queueDoc(box('m'), para('mine, typed on'));
+    saver.queueDoc(box('m', { x: 8, y: 8 }), para('mine, typed on'));
+    calls.create.mockImplementation(made);
     saver.hear({ type: 'delete', entity: 'box', id: 'm' });
     expect(saver.hasPending('m')).toBe(false);
-    expect(log.deleted).toEqual(['m']);
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(calls.create.mock.calls.map((c) => (c[0] as BoxCreate).id)).toEqual(['n', 'o', 'm']);
+    const ids = calls.create.mock.calls.map((c) => (c[0] as BoxCreate).id);
+    expect(ids.slice(0, 4)).toEqual(['n', 'o', 'k', 'm']);
+    expect(ids.slice(4).every((id) => !['k', 'm'].includes(id))).toBe(true);
+    expect(calls.create.mock.calls.at(-1)?.[0]).toMatchObject({ x: 8, y: 8, doc: para('mine, typed on'), conflictOf: 'm' });
+    expect(log.replaced.map(([from, copy]) => [from, copy.conflictOf])).toEqual([['m', 'm']]);
     expect(calls.doc).not.toHaveBeenCalled();
   });
 
@@ -545,7 +575,7 @@ describe('the saver and failures', () => {
     fakeTimers();
     const { saver } = await fresh();
     const accepted: Page[] = [];
-    saver.attach({ accept: (p) => accepted.push(p), pageVersion: () => 3 });
+    saver.attach({ accept: (p) => accepted.push(p) });
     calls.patchPage
       .mockRejectedValueOnce(offline())
       .mockImplementation(async (id: string, body: { version: number; title: string }) => pageRow({ id, title: body.title, version: body.version + 1 }));
@@ -556,12 +586,12 @@ describe('the saver and failures', () => {
     // Kept (the field keeps showing it) until it is saved
     expect(saver.titleOf(PAGE)).toBe('Typed');
     await vi.advanceTimersByTimeAsync(RETRY_MS[0]);
-    expect(calls.patchPage.mock.calls[1]).toEqual([PAGE, { version: 3, title: 'Typed' }]);
+    expect(calls.patchPage.mock.calls[1]).toEqual([PAGE, { version: 2, title: 'Typed' }]);
     expect(saver.titleOf(PAGE)).toBeUndefined();
-    expect(accepted.at(-1)).toMatchObject({ title: 'Typed', version: 4 });
+    expect(accepted.at(-1)).toMatchObject({ title: 'Typed', version: 3 });
 
     calls.patchPage.mockRejectedValueOnce(stale(pageRow({ title: 'Theirs', version: 9 })));
-    saver.queueTitle(pageRow({ version: 4 }), 'Mine');
+    saver.queueTitle(pageRow({ version: 3 }), 'Mine');
     await saver.flushTitle(PAGE);
     expect(accepted.at(-1)).toMatchObject({ title: 'Theirs', version: 9 });
     expect(saver.titleOf(PAGE)).toBeUndefined();
@@ -570,7 +600,7 @@ describe('the saver and failures', () => {
   it('a date set while a title waits goes with it in one write; a refused date is said as the date’s', async () => {
     fakeTimers();
     const { saver } = await fresh();
-    saver.attach({ accept: () => {}, pageVersion: () => undefined });
+    saver.attach({ accept: () => {} });
     calls.patchPage.mockImplementation(async (id: string, body: { version: number }) => pageRow({ id, ...body, version: body.version + 1 }));
     saver.queueTitle(pageRow({ version: 1 }), 'Typed');
     saver.queueDate(pageRow({ version: 1 }), '2026-12-01T09:00:00.000Z');
@@ -609,5 +639,203 @@ describe('the saver and failures', () => {
     expect(saveState('saving', { online: true, saving: 0 })).toBe('saving');
     expect(saveState('saved', { online: false, saving: 0 })).toBe('offline');
     expect(saveState('offline', { online: true, saving: 2 })).toBe('offline');
+    // A box that couldn't be saved: Not saved, whatever else is going (offline says why the rest waits)
+    expect(saveState('unsaved', { online: true, saving: 2 })).toBe('unsaved');
+    expect(saveState('unsaved', { online: false, saving: 0 })).toBe('offline');
+  });
+});
+
+describe('the saver, tabs and boxes gone elsewhere', () => {
+  it('two tabs keep their own pending parts of a box: a move saved in one never drops text waiting in the other, which the next tab sends once it closes', async () => {
+    fakeTimers();
+    const factory = new IDBFactory();
+    const a = new Saver({ store: await openPendingStore(factory), tab: 'A' });
+    const b = new Saver({ store: await openPendingStore(factory), tab: 'B' });
+    const parts = async () => (await (await openPendingStore(factory)).all()).map((p) => [p.key, p.tab, (p.record as { doc?: unknown }).doc ?? null]).sort();
+
+    // Both offline: A types in the box, B moves it; neither replaces the other's part
+    calls.doc.mockRejectedValue(offline());
+    calls.geometry.mockRejectedValue(offline());
+    a.queueDoc(box('x'), para('typed in A'));
+    b.queueGeometry(box('x'), at(64));
+    await vi.advanceTimersByTimeAsync(0);
+    await Promise.all([a.persisted(), b.persisted()]);
+    expect(await parts()).toEqual([
+      ['box:x', 'A', para('typed in A')],
+      ['box:x', 'B', null],
+    ]);
+
+    // B's move saves (A's text still in its typing pause): only B's part goes
+    calls.geometry.mockReset().mockImplementation(savedGeometry);
+    b.retryAll();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.hasPending('x')).toBe(false);
+    await b.persisted();
+    expect(await parts()).toEqual([['box:x', 'A', para('typed in A')]]);
+
+    // A closes before its text went: the next tab to open sends it, and the store empties
+    calls.doc.mockReset().mockImplementation(savedDoc);
+    const c = new Saver({ store: await openPendingStore(factory), tab: 'C' });
+    await c.restore();
+    await c.flush();
+    expect(calls.doc.mock.calls).toEqual([['x', { doc: para('typed in A'), docVersion: 0 }]]);
+    await c.persisted();
+    expect(await parts()).toEqual([]);
+  });
+
+  it('a box deleted in another tab while text typed here is unsaved comes back as a conflict copy where it was; with nothing unsaved it stays deleted', async () => {
+    fakeTimers();
+    const { saver } = await fresh();
+    const { log, sink } = watcher();
+    saver.watch(PAGE, sink);
+    calls.doc.mockRejectedValue(offline());
+    calls.geometry.mockRejectedValue(offline());
+    calls.create.mockImplementation(made);
+
+    saver.queueDoc(box('a', { x: 40, y: 80, width: 200, z: 2 }), para('typed here'));
+    const typedAt = Date.now();
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS + 60_000);
+    saver.hear({ type: 'delete', entity: 'box', id: 'a' });
+    expect(saver.hasPending('a')).toBe(false);
+    expect(log.replaced).toHaveLength(1);
+    const [from, copy] = log.replaced[0];
+    expect(from).toBe('a');
+    expect(copy).toMatchObject({ pageId: PAGE, x: 40, y: 80, width: 200, z: 2, doc: para('typed here'), conflictOf: 'a' });
+    expect(copy.id).not.toBe('a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.create.mock.calls).toEqual([[{ id: copy.id, pageId: PAGE, x: 40, y: 80, width: 200, z: 2, doc: para('typed here'), conflictOf: 'a' }]]);
+    // The chip says when the text was typed here, not when the copy reached the server
+    expect(saver.copyEditedAt(copy.id)).toBe(new Date(typedAt).toISOString());
+    expect(log.deleted).toEqual([]);
+
+    // Only a move waiting: nothing of the text is lost, so it stays deleted
+    saver.queueGeometry(box('b'), at(64));
+    await vi.advanceTimersByTimeAsync(0);
+    saver.hear({ type: 'delete', entity: 'box', id: 'b' });
+    expect(log.deleted).toEqual(['b']);
+    expect(saver.hasPending('b')).toBe(false);
+
+    // The delete heard as a 404 on the text's own write: the same
+    calls.doc.mockReset().mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+    saver.queueDoc(box('c', { x: 8, y: 300 }), para('typed before the 404'));
+    await saver.flush('c');
+    expect(log.replaced.map(([f, c]) => [f, c.doc, c.y])).toEqual([
+      ['a', para('typed here'), 80],
+      ['c', para('typed before the 404'), 300],
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('a conflict copy says when its text was typed here, even when it reached the server much later (and after a reload)', async () => {
+    fakeTimers();
+    const store = memoryStore();
+    const saver = new Saver({ store, tab: 't' });
+    calls.doc.mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline()).mockRejectedValueOnce(stale(box('a', { docVersion: 3, doc: para('theirs') })));
+    calls.create.mockImplementation(made);
+    saver.queueDoc(box('a'), para('mine'));
+    const typedAt = new Date(Date.now()).toISOString();
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS + 1000 + 2000);
+    expect(calls.create).toHaveBeenCalledTimes(1);
+    const copy = calls.create.mock.calls[0][0] as BoxCreate;
+    expect(saver.copyEditedAt(copy.id)).toBe(typedAt);
+    expect(new Saver({ store, tab: 't' }).copyEditedAt(copy.id)).toBe(typedAt);
+
+    // Kept or deleted, it is no longer a copy: forgotten
+    saver.hear(upsert(box(copy.id, { ...copy, conflictOf: null })));
+    expect(saver.copyEditedAt(copy.id)).toBeUndefined();
+  });
+
+  it('two tabs’ conflict copies keep their times side by side, and each tab shows the other’s', async () => {
+    fakeTimers();
+    // Both tabs open before either makes a copy
+    const a = new Saver({ store: memoryStore(), tab: 'A' });
+    const b = new Saver({ store: memoryStore(), tab: 'B' });
+    calls.create.mockImplementation(made);
+    calls.doc.mockRejectedValueOnce(stale(box('x', { docVersion: 3, doc: para('theirs') })));
+    a.queueDoc(box('x'), para('from A'));
+    const aTyped = new Date(Date.now()).toISOString();
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS);
+    await vi.advanceTimersByTimeAsync(5000);
+    calls.doc.mockRejectedValueOnce(stale(box('y', { docVersion: 3, doc: para('theirs') })));
+    b.queueDoc(box('y'), para('from B'));
+    const bTyped = new Date(Date.now()).toISOString();
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS);
+    const [fromA, fromB] = calls.create.mock.calls.map((c) => c[0] as BoxCreate);
+    expect([fromA.conflictOf, fromB.conflictOf]).toEqual(['x', 'y']);
+
+    // Neither tab's note of its copy replaced the other's
+    const later = new Saver({ store: memoryStore(), tab: 'C' });
+    expect([later.copyEditedAt(fromA.id), later.copyEditedAt(fromB.id)]).toEqual([aTyped, bTyped]);
+    // A copy made in the other tab shows its time here once it is heard of
+    b.hear(upsert(box(fromA.id, { ...fromA })));
+    expect(b.copyEditedAt(fromA.id)).toBe(aTyped);
+    // One tab forgetting its copy leaves the other's
+    a.hear(upsert(box(fromA.id, { ...fromA, conflictOf: null })));
+    expect(new Saver({ store: memoryStore(), tab: 'D' }).copyEditedAt(fromB.id)).toBe(bTyped);
+  });
+
+  it('an offline title goes with the version it was typed on, so a newer rename elsewhere wins', async () => {
+    fakeTimers();
+    const { saver } = await fresh();
+    const accepted: Page[] = [];
+    saver.attach({ accept: (p) => accepted.push(p) });
+    const theirs = pageRow({ title: 'Renamed elsewhere', version: 5 });
+    calls.patchPage.mockRejectedValueOnce(offline()).mockImplementation(async (_id: string, body: { version: number }) => {
+      if (body.version !== 5) throw stale(theirs);
+      return pageRow({ ...body, version: 6 });
+    });
+    saver.queueTitle(pageRow({ version: 2 }), 'Typed offline');
+    await vi.advanceTimersByTimeAsync(TITLE_DEBOUNCE_MS);
+    // Meanwhile renamed in another tab (version 5); typed on here
+    saver.queueTitle(pageRow({ version: 5 }), 'Typed offline, more');
+    await vi.advanceTimersByTimeAsync(TITLE_DEBOUNCE_MS + RETRY_MS[0]);
+    expect(calls.patchPage.mock.calls.map((c) => (c[1] as { version: number }).version)).toEqual([2, 2]);
+    expect(accepted.at(-1)).toEqual(theirs);
+    expect(saver.titleOf(PAGE)).toBeUndefined();
+    expect(saver.hasAnyPending()).toBe(false);
+  });
+
+  it('an answer for a box forgotten meanwhile is dropped, and its failure is not kept (the status doesn’t stick on Offline)', async () => {
+    fakeTimers();
+    const { saver } = await fresh();
+    const { log, sink } = watcher();
+    saver.watch(PAGE, sink);
+    const out = deferred<Box>();
+    calls.geometry.mockReturnValueOnce(out.promise);
+    saver.queueGeometry(box('g'), at(64));
+    await vi.advanceTimersByTimeAsync(0);
+    saver.hear({ type: 'delete', entity: 'box', id: 'g' });
+    out.resolve(box('g', { x: 64, geomVersion: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log.server).toEqual([]);
+    expect(log.built).toEqual([]);
+
+    const lost = deferred<Box>();
+    calls.geometry.mockReturnValueOnce(lost.promise);
+    saver.queueGeometry(box('h'), at(64));
+    await vi.advanceTimersByTimeAsync(0);
+    saver.hear({ type: 'delete', entity: 'box', id: 'h' });
+    lost.reject(offline());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saver.status).toBe('saved');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(calls.geometry).toHaveBeenCalledTimes(2);
+  });
+
+  it('a page renamed in the page list goes through the saver: kept while offline, then sent', async () => {
+    const { renamePage } = await import('../src/nav/actions.ts');
+    const { saver: appSaver } = await import('../src/sync/saver.svelte.ts');
+    calls.patchPage.mockRejectedValue(offline());
+    void renamePage(pageRow({ version: 3 }), 'Renamed in the list');
+    await vi.waitFor(() => expect(calls.patchPage).toHaveBeenCalledTimes(1));
+    expect(calls.patchPage.mock.calls[0]).toEqual([PAGE, { version: 3, title: 'Renamed in the list' }]);
+    expect(appSaver.titleOf(PAGE)).toBe('Renamed in the list');
+    await vi.waitFor(() => expect(appSaver.status).toBe('offline'));
+    expect(appSaver.hasAnyPending()).toBe(true);
+    calls.patchPage.mockReset().mockImplementation(async (id: string, body: { version: number; title: string }) => pageRow({ id, ...body, version: 4 }));
+    appSaver.retryAll();
+    await vi.waitFor(() => expect(appSaver.hasAnyPending()).toBe(false));
+    expect(appSaver.titleOf(PAGE)).toBeUndefined();
   });
 });

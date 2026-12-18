@@ -2,8 +2,10 @@
   The top bar's quiet save status: Saved, Saving… while changes are on their
   way to the server (the icon turns), or Offline while the server can't be
   reached (changes wait and go when it is back: in this browser, or only in
-  this tab when the browser can't keep them). A polite status, so a screen
-  reader hears it change; the tooltip says what it means.
+  this tab when the browser can't keep them), or Not saved while the server
+  refuses a box (too large, or not a document it takes: the box says which).
+  A polite status, so a screen reader hears it change; the tooltip says what
+  it means.
 -->
 <script lang="ts">
   import type { SaveState } from '../sync/saver.svelte.ts';
@@ -15,6 +17,7 @@
     saved: { icon: 'cloud_done', text: 'Saved', tip: 'All changes are saved on the server' },
     saving: { icon: 'sync', text: 'Saving…', tip: 'Saving your changes to the server' },
     offline: { icon: 'cloud_off', text: 'Offline', tip: 'Can’t reach the server: changes are kept in this browser and sent when it’s back' },
+    unsaved: { icon: 'cloud_alert', text: 'Not saved', tip: 'A box couldn’t be saved. Open it to see why.' },
   } as const;
   const OFFLINE_THIS_TAB = 'Can’t reach the server: changes are sent when it’s back, as long as this tab stays open';
   const shown = $derived(SHOWN[status]);
@@ -47,5 +50,9 @@
 
   .save-status[data-state='offline'] {
     color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .save-status[data-state='unsaved'] {
+    color: var(--warn-fg);
   }
 </style>

@@ -273,7 +273,8 @@
       dragging={dragging.has(box.id)}
       layer={layers.get(box.id) ?? 1}
       menuOpen={menuFor === box.id}
-      tooLarge={model.saver.tooLarge.has(box.id)}
+      refused={model.saver.refusal(box.id) ?? null}
+      editedAt={model.saver.copyEditedAt(box.id)}
       {settings}
       {services}
       onready={(editor) => onready(box.id, editor)}

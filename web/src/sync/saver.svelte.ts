@@ -26,24 +26,34 @@
  *   server refuses (413 over 5 MB, 400) stays pending, its box marked; it
  *   isn't sent again until it changes, and the box's geometry still saves.
  * - Server events are heard too (`hear`): an upsert of a box whose create
- *   went out confirms it (its answer may have been lost), and a box deleted
- *   elsewhere is dropped here, not made again by a retry.
- * - `status`: 'offline' while the server can't be reached, 'saving' while
- *   anything is waiting or on its way, else 'saved'.
+ *   went out confirms it (its answer may have been lost). A box deleted
+ *   elsewhere is not made again by a retry; but text typed here that the
+ *   server never had isn't lost with it: it comes back as a conflict copy (a
+ *   new box where it was, `conflictOf` the box deleted).
+ * - A conflict copy remembers when its text was typed here (kept in this
+ *   browser, for all its tabs): its chip says that time, however late the
+ *   copy was made.
+ * - Tabs of one browser keep their own parts of the store's records
+ *   (pending.ts): a tab saving or forgetting its change of a box never
+ *   touches another tab's. `restore()` takes over the parts of tabs that are
+ *   closed.
+ * - `status`: 'offline' while the server can't be reached; 'unsaved' while a
+ *   box the server refused (or that is over the limit) is waiting for a new
+ *   edit; 'saving' while anything is waiting or on its way; else 'saved'.
  *
  * An open page's box model (page/boxes.svelte.ts) watches its page here
  * (`watch`): it hears the server's copies, what its writes were built on,
  * the conflict copies made, and boxes gone.
  */
 
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { ulid } from 'ulid';
 import { DOC_MAX_BYTES, type Box, type DocJSON, type Geometry, type Id, type Page, type ServerEvent } from '@daedalus/shared';
 import { api, ApiError, type BoxCreate } from '../lib/api.ts';
 import { autoMaxWidth, fromGeometry } from '../page/geometry.ts';
 import { conflictPlacement } from '../page/placement.ts';
 import { snackbar } from '../ui/snackbar.svelte.ts';
-import { openPendingStore, pendingKey, type PendingStore } from './pending.ts';
+import { openPendingStore, pendingKey, type PendingPart, type PendingStore } from './pending.ts';
 
 /** How long after the last keystroke a box's document is saved. */
 export const DOC_DEBOUNCE_MS = 600;
@@ -54,10 +64,12 @@ export const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000] as const;
 
 export const SAVE_FAILED = 'Couldn’t save the box. Try again.';
 export const TOO_LARGE = 'This box is too large to save (5 MB limit).';
+export const REFUSED = 'This box couldn’t be saved.';
 export const TITLE_FAILED = 'Couldn’t save the title. Try again.';
 export const DATE_FAILED = 'Couldn’t change the page date. Try again.';
 
-export type SaveState = 'saved' | 'saving' | 'offline';
+export type SaveState = 'saved' | 'saving' | 'offline' | 'unsaved';
+export type Refusal = 'too_large' | 'invalid';
 
 const GEOMETRY_KEYS = ['x', 'y', 'width', 'z'] as const;
 
@@ -103,6 +115,7 @@ const isStatus = (error: unknown, status: number) => error instanceof ApiError &
 /** One status for the top bar: the saver's, the event stream's and the other writes' (names, moves) together. */
 export function saveState(own: SaveState, link: { online: boolean; saving: number }): SaveState {
   if (!link.online || own === 'offline') return 'offline';
+  if (own === 'unsaved') return 'unsaved';
   return own === 'saving' || link.saving > 0 ? 'saving' : 'saved';
 }
 
@@ -134,7 +147,11 @@ export interface BoxRecord {
   /** To keep (a conflict copy loses its mark). */
   keep: boolean;
   /** The server refused the document (or the create): not sent again until it changes. */
-  refused: 'too_large' | 'invalid' | null;
+  refused: Refusal | null;
+  /** Where the box is as last known here: a conflict copy of text the box can't keep goes there. */
+  place?: Geometry | null;
+  /** The document every create try so far sent ('mixed' when they differed): what the server may have. */
+  createSent?: DocJSON | 'mixed';
   /** When it last changed here (ms). */
   editedAt: number;
 }
@@ -173,6 +190,8 @@ export interface BoxSink {
   added(box: Box): void;
   /** Gone from the server (deleted elsewhere). */
   deleted(id: Id): void;
+  /** Deleted elsewhere while text typed here wasn't saved: it goes on as this conflict copy, where it was. */
+  replaced(from: Id, copy: Box): void;
   /** The box's id was some other page's: it goes on as this one. */
   rekeyed(from: Id, to: Id): void;
   /** Where a conflict copy of this box goes (beside it as shown here); null leaves it to the saver. */
@@ -183,8 +202,6 @@ export interface BoxSink {
 export interface PageHooks {
   /** A page row the server answered with (or a stale write's current). */
   accept(page: Page): void;
-  /** The newest version of a page heard. */
-  pageVersion(id: Id): number | undefined;
 }
 
 export interface SaverOptions {
@@ -192,6 +209,8 @@ export interface SaverOptions {
   store?: PendingStore | Promise<PendingStore>;
   /** This tab's id (default: kept for the tab's session, so a reload is the same tab). */
   tab?: string;
+  /** Where conflict copies' edit times are kept (default: localStorage). */
+  times?: Storage | null;
 }
 
 const boxKey = (id: Id) => pendingKey('box', id);
@@ -272,6 +291,30 @@ function newBox(id: Id, pageId: Id, tab: string, onServer: BoxRecord['onServer']
   };
 }
 
+// ---- Conflict copies' edit times ----
+
+const COPY_TIMES_KEY = 'daedalus:copy-times';
+/** Copies remembered at most (the oldest go first): a copy is kept or deleted soon enough. */
+const COPY_TIMES_MAX = 500;
+
+function defaultTimes(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readTimes(storage: Storage | null): Array<[Id, string]> {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(COPY_TIMES_KEY) ?? '{}');
+    if (!parsed || typeof parsed !== 'object') return [];
+    return Object.entries(parsed as Record<string, unknown>).filter((kv): kv is [Id, string] => typeof kv[1] === 'string');
+  } catch {
+    return [];
+  }
+}
+
 /** A copy of what is kept, safe to store (documents are plain JSON and never changed in place). */
 function plain(e: Entry): Entry {
   if (e.kind === 'page') return { ...e };
@@ -280,17 +323,27 @@ function plain(e: Entry): Entry {
     create: e.create && { ...e.create },
     geometry: e.geometry && { ...e.geometry },
     geomFrom: e.geomFrom && { ...e.geomFrom },
+    place: e.place && { ...e.place },
   };
 }
+
+/** A box with nowhere better to go. */
+const SOMEWHERE: Geometry = { x: 16, y: 16, width: null, z: 0 };
 
 export class Saver {
   /** Changes outlive this tab (IndexedDB); false: only while it stays open. */
   persistent = $state(true);
   /** `restore()` has run: what an earlier visit left is back in. */
   restored = $state(false);
-  /** Boxes whose document is over the limit: kept here, marked, not saved. */
-  readonly tooLarge = new SvelteSet<Id>();
   readonly tab: string;
+
+  /** Boxes the server refused (or over the limit): kept here, marked, not saved until changed. */
+  private readonly refusals = new SvelteMap<Id, Refusal>();
+  /** When each conflict copy's text was typed here (ISO). */
+  private readonly copyTimes: SvelteMap<Id, string>;
+  private readonly times: Storage | null;
+  /** Closed tabs' parts of a record taken over here: dropped from the store with this tab's next write of it. */
+  private claims = new Map<string, string[]>();
 
   /** Titles typed here and dates set here, not saved yet, by page. */
   private readonly titles = new SvelteMap<Id, string>();
@@ -322,18 +375,62 @@ export class Saver {
   private storePromise: Promise<PendingStore> | null = null;
   private persisting = new Map<string, Promise<void>>();
   private persistAgain = new Set<string>();
-  private pages: PageHooks = { accept: () => {}, pageVersion: () => undefined };
+  private pages: PageHooks = { accept: () => {} };
 
   constructor(private readonly options: SaverOptions = {}) {
     this.tab = options.tab ?? sessionTab();
     holdTab(this.tab);
+    this.times = options.times === undefined ? defaultTimes() : options.times;
+    this.copyTimes = new SvelteMap(readTimes(this.times));
   }
 
   // ---- Status ----
 
   get status(): SaveState {
     if (!this.linkUp || this.unreachable) return 'offline';
+    if (this.refusals.size) return 'unsaved';
     return this.busy > 0 ? 'saving' : 'saved';
+  }
+
+  /** Why the box isn't saved, when the server refused it (or it is over the limit). */
+  refusal(boxId: Id): Refusal | undefined {
+    return this.refusals.get(boxId);
+  }
+
+  /** When a conflict copy's text was typed here, if this browser made it. */
+  copyEditedAt(boxId: Id): string | undefined {
+    return this.copyTimes.get(boxId);
+  }
+
+  private noteCopy(boxId: Id, editedAt: number): void {
+    const at = new Date(editedAt).toISOString();
+    this.copyTimes.set(boxId, at);
+    while (this.copyTimes.size > COPY_TIMES_MAX) this.copyTimes.delete(this.copyTimes.keys().next().value as Id);
+    this.saveTimes((all) => all.set(boxId, at));
+  }
+
+  private forgetCopy(boxId: Id): void {
+    if (this.copyTimes.delete(boxId)) this.saveTimes((all) => all.delete(boxId));
+  }
+
+  /** A copy heard of that another tab of this browser made: its time, as that tab kept it. */
+  private learnCopy(boxId: Id): void {
+    if (this.copyTimes.has(boxId)) return;
+    const at = readTimes(this.times).find(([id]) => id === boxId)?.[1];
+    if (at) this.copyTimes.set(boxId, at);
+  }
+
+  /** One change to the times kept, over what is there now (other tabs write them too). */
+  private saveTimes(change: (all: Map<Id, string>) => void): void {
+    if (!this.times) return;
+    try {
+      const all = new Map(readTimes(this.times));
+      change(all);
+      while (all.size > COPY_TIMES_MAX) all.delete(all.keys().next().value as Id);
+      this.times.setItem(COPY_TIMES_KEY, JSON.stringify(Object.fromEntries(all)));
+    } catch {
+      // Full or refused: the chips fall back to when the copies were made
+    }
   }
 
   /** Something here isn't on the server yet. */
@@ -429,8 +526,10 @@ export class Saver {
     if (!e) {
       e = newBox(body.id, body.pageId, this.tab, 'no');
       e.create = body;
+      e.place = geometryOf(body);
       this.entries.set(key, e);
     } else {
+      e.place = geometryOf(body);
       e.editedAt = Date.now();
       e.refused = null;
       if (e.remove && !e.removeSent) {
@@ -461,6 +560,7 @@ export class Saver {
     if (e.remove) return;
     e.editedAt = Date.now();
     e.refused = null;
+    if (!e.geometry) e.place = geometryOf(box);
     if (e.create && this.sending.get(key) !== 'create') {
       // Not made yet: the create carries the newest text
       e.create = { ...e.create, doc };
@@ -493,6 +593,7 @@ export class Saver {
     }
     if (e.remove) return;
     e.editedAt = Date.now();
+    e.place = want;
     if (e.create && this.sending.get(key) !== 'create') {
       e.create = { ...e.create, ...want };
       e.geometry = null;
@@ -559,8 +660,8 @@ export class Saver {
 
   private pageEntry(page: Page): { key: string; e: PageRecord } {
     const key = pageKey(page.id);
+    // Built on the version the first change not yet saved was made on: a newer rename elsewhere answers stale, and wins
     const e = (this.entries.get(key) as PageRecord | undefined) ?? { kind: 'page', id: page.id, tab: this.tab, version: page.version, editedAt: 0 };
-    e.version = Math.max(e.version, page.version);
     e.editedAt = Date.now();
     this.entries.set(key, e);
     return { key, e };
@@ -623,12 +724,15 @@ export class Saver {
 
   // ---- Server events ----
 
-  /** A server event: confirms creates, and a box deleted elsewhere is dropped; then the box's page hears it. */
+  /** A server event: confirms creates, and a box deleted elsewhere is dropped (its unsaved text kept as a copy); then the box's page hears it. */
   hear(event: ServerEvent): void {
     if (event.type === 'upsert' && event.entity === 'box') {
       const box = event.data as Box;
       const key = boxKey(box.id);
       const e = this.box(box.id);
+      if (e && !e.geometry && !e.create) e.place = geometryOf(box);
+      if (box.conflictOf === null) this.forgetCopy(box.id);
+      else this.learnCopy(box.id);
       if (e?.create && e.onServer === 'maybe' && !e.remove && e.pageId === box.pageId && !this.ownDeletes.get(box.id)) {
         if (this.sending.get(key) === 'create') {
           this.echoes.set(box.id, box);
@@ -648,9 +752,11 @@ export class Saver {
         else this.ownDeletes.delete(event.id);
         return;
       }
-      // Deleted elsewhere: whatever waits here for it goes too (a retry must not make it again)
-      if (this.entries.has(boxKey(event.id))) this.finish(boxKey(event.id));
-      this.each(null, (sink) => sink.deleted(event.id));
+      // Deleted elsewhere: whatever waits here for it goes too (a retry must not make it again), but not its unsaved text
+      this.forgetCopy(event.id);
+      const e = this.box(event.id);
+      if (e) this.lost(boxKey(event.id), e);
+      else this.each(null, (sink) => sink.deleted(event.id));
     }
   }
 
@@ -664,29 +770,74 @@ export class Saver {
     return this.storePromise;
   }
 
-  /** Take in and send what an earlier visit left in the store (another open tab's changes are its own). */
+  /**
+   * Take in and send what an earlier visit left in the store: this tab's own
+   * parts (a reload) and those of tabs that are closed (another open tab's
+   * are its own to send). Two closed tabs' parts of one box come together:
+   * the newest is sent, and other text from the rest becomes conflict copies.
+   */
   async restore(): Promise<void> {
     const store = await this.store();
-    let records: unknown[] = [];
+    let parts: PendingPart[] = [];
     try {
-      records = await store.all();
+      parts = await store.all();
     } catch {
-      records = [];
+      parts = [];
     }
     const others = await openTabs();
-    for (const record of records) {
-      if (!validRecord(record)) continue;
-      const key = pendingKey(record.kind, record.id);
+    const byKey = new Map<string, Array<{ tab: string; record: Entry }>>();
+    for (const { key, tab, record } of parts) {
+      if (!validRecord(record) || pendingKey(record.kind, record.id) !== key) continue;
+      if (tab !== this.tab && others.has(tab)) continue;
+      const list = byKey.get(key) ?? [];
+      list.push({ tab, record });
+      byKey.set(key, list);
+    }
+    for (const [key, list] of byKey) {
       if (this.entries.has(key)) continue;
-      if (record.tab !== this.tab && others.has(record.tab)) continue;
-      const e = { ...record, tab: this.tab } as Entry;
+      list.sort((a, b) => b.record.editedAt - a.record.editedAt);
+      const e = { ...list[0].record, tab: this.tab } as Entry;
+      for (const { record } of list.slice(1)) this.merge(e, record);
+      const taken = list.map((p) => p.tab).filter((t) => t !== this.tab);
+      if (taken.length) this.claims.set(key, taken);
       this.entries.set(key, e);
       if (e.kind === 'page') this.shown(e);
-      else if (e.refused === 'too_large') this.tooLarge.add(e.id);
+      else if (e.refused) this.refusals.set(e.id, e.refused);
       this.changed(key);
     }
     this.restored = true;
     for (const key of [...this.entries.keys()]) this.kick(key);
+  }
+
+  /** An older part of the same record (another closed tab's) into the newest: what it lacks, and its other text as a copy. */
+  private merge(e: Entry, older: Entry): void {
+    if (e.kind === 'page' || older.kind === 'page') {
+      if (e.kind === 'page' && older.kind === 'page') {
+        e.title ??= older.title;
+        e.pageDate ??= older.pageDate;
+      }
+      return;
+    }
+    if (e.remove) return;
+    const mine = e.doc ?? e.create?.doc ?? null;
+    const theirs = older.doc ?? older.create?.doc ?? null;
+    if (theirs && (!mine || !docEqual(mine, theirs))) {
+      if (!mine && !e.create) {
+        e.doc = theirs;
+        e.docBase = older.docBase;
+      } else {
+        const at = older.geometry ?? older.place ?? (older.create ? geometryOf(older.create) : SOMEWHERE);
+        const body: BoxCreate = { id: ulid(), pageId: older.pageId, ...fromGeometry(at), doc: theirs, conflictOf: older.id };
+        this.createBox(body);
+        this.noteCopy(body.id, older.editedAt);
+      }
+    }
+    if (!e.geometry && older.geometry && !e.create) {
+      e.geometry = older.geometry;
+      e.geomBase = older.geomBase;
+      e.geomFrom = older.geomFrom;
+    }
+    e.keep ||= older.keep;
   }
 
   // ---- The writer ----
@@ -790,6 +941,8 @@ export class Saver {
         return false;
       }
     }
+    this.forgetCopy(e.id);
+    if (this.entries.get(key) !== e) return false;
     this.succeeded(key);
     // What waited for it went with it
     e.remove = false;
@@ -800,7 +953,7 @@ export class Saver {
     e.geomFrom = null;
     e.keep = false;
     e.refused = null;
-    this.tooLarge.delete(e.id);
+    this.refusals.delete(e.id);
     this.after(key, e);
     return true;
   }
@@ -819,12 +972,14 @@ export class Saver {
       return false;
     }
     if (e.onServer === 'no') e.onServer = 'maybe';
+    e.createSent = e.createSent === undefined || (e.createSent !== 'mixed' && docEqual(e.createSent, body.doc)) ? body.doc : 'mixed';
     this.echoes.delete(e.id);
     this.changed(key);
     let made: Box;
     try {
       made = await api.boxes.create(body);
     } catch (error) {
+      if (this.entries.get(key) !== e) return false;
       const echo = this.echoes.get(e.id);
       this.echoes.delete(e.id);
       if (echo && mayPass(error)) {
@@ -844,6 +999,7 @@ export class Saver {
         return false;
       }
     }
+    if (this.entries.get(key) !== e) return false;
     this.created(key, e, body, made);
     return true;
   }
@@ -859,10 +1015,13 @@ export class Saver {
   private created(key: string, e: BoxRecord, body: BoxCreate, made: Box): void {
     this.echoes.delete(e.id);
     this.succeeded(key);
-    if (e.create === body) e.create = null;
+    if (e.create === body) {
+      e.create = null;
+      delete e.createSent;
+    }
     e.onServer = 'yes';
     e.refused = null;
-    this.tooLarge.delete(e.id);
+    this.refusals.delete(e.id);
     this.each(e.pageId, (sink) => sink.built(e.id, made, { doc: made.docVersion, geom: made.geomVersion }));
     if (e.remove) {
       // Deleted here while the create was out: the delete goes next
@@ -903,7 +1062,8 @@ export class Saver {
     try {
       kept = await api.boxes.keep(e.id);
     } catch (error) {
-      if (isStatus(error, 404)) return this.gone(key, e);
+      if (this.entries.get(key) !== e) return false;
+      if (isStatus(error, 404)) return this.lost(key, e);
       if (error instanceof ApiError && !mayPass(error) && error.status !== 401) {
         e.keep = false;
         this.after(key, e);
@@ -912,8 +1072,10 @@ export class Saver {
       this.fail(key, error);
       return false;
     }
+    if (this.entries.get(key) !== e) return false;
     this.succeeded(key);
     e.keep = false;
+    this.forgetCopy(e.id);
     this.each(e.pageId, (sink) => sink.server(kept));
     this.after(key, e);
     return true;
@@ -929,12 +1091,13 @@ export class Saver {
     try {
       saved = await api.boxes.doc(e.id, { doc: sent, docVersion: e.docBase });
     } catch (error) {
+      if (this.entries.get(key) !== e) return false;
       if (error instanceof ApiError && error.code === 'stale' && error.body.current) {
         this.succeeded(key);
         this.staleDoc(key, e, sent, error.body.current as Box);
         return true;
       }
-      if (isStatus(error, 404)) return this.gone(key, e);
+      if (isStatus(error, 404)) return this.lost(key, e);
       if (error instanceof ApiError && !mayPass(error) && error.status !== 401) {
         // Refused (over the limit, or not a document it takes): kept, and the rest of the box goes on
         this.unreachable = false;
@@ -944,8 +1107,9 @@ export class Saver {
       this.fail(key, error);
       return false;
     }
+    if (this.entries.get(key) !== e) return false;
     this.succeeded(key);
-    this.tooLarge.delete(e.id);
+    this.refusals.delete(e.id);
     this.docSaved(key, e, sent, saved);
     return true;
   }
@@ -986,6 +1150,7 @@ export class Saver {
       fromGeometry({ ...conflictPlacement(current, current.width ?? autoMaxWidth(current.doc)), width: current.width, z: current.z + 1 });
     const body: BoxCreate = { id: ulid(), pageId: e.pageId, ...at, doc, conflictOf: current.id };
     this.createBox(body);
+    this.noteCopy(body.id, e.editedAt);
     const now = new Date().toISOString();
     const box: Box = { ...body, owner: current.owner, createdAt: now, updatedAt: now, geomVersion: 0, docVersion: 0, conflictOf: current.id };
     this.each(e.pageId, (sink) => sink.added(box));
@@ -1005,13 +1170,14 @@ export class Saver {
     try {
       saved = await api.boxes.geometry(e.id, { ...want, geomVersion: e.geomBase });
     } catch (error) {
+      if (this.entries.get(key) !== e) return false;
       if (error instanceof ApiError && error.code === 'stale' && error.body.current) {
         this.succeeded(key);
         this.staleGeometry(e, error.body.current as Box);
         this.after(key, e);
         return true;
       }
-      if (isStatus(error, 404)) return this.gone(key, e);
+      if (isStatus(error, 404)) return this.lost(key, e);
       if (error instanceof ApiError && !mayPass(error) && error.status !== 401) {
         e.geometry = null;
         e.geomFrom = null;
@@ -1022,6 +1188,7 @@ export class Saver {
       this.fail(key, error);
       return false;
     }
+    if (this.entries.get(key) !== e) return false;
     this.succeeded(key);
     if (e.geometry === want) {
       e.geometry = null;
@@ -1067,14 +1234,14 @@ export class Saver {
 
   private async sendPage(key: string, e: PageRecord): Promise<boolean> {
     const sent = { title: e.title, pageDate: e.pageDate };
-    const version = Math.max(e.version, this.pages.pageVersion(e.id) ?? 0);
-    const body: { version: number; title?: string; pageDate?: string } = { version };
+    const body: { version: number; title?: string; pageDate?: string } = { version: e.version };
     if (sent.title !== undefined) body.title = sent.title;
     if (sent.pageDate !== undefined) body.pageDate = sent.pageDate;
     let saved: Page;
     try {
       saved = await api.pages.patch(e.id, body);
     } catch (error) {
+      if (this.entries.get(key) !== e) return false;
       if (error instanceof ApiError && error.code === 'stale' && error.body.current) {
         // Names and dates are cheap to redo: the server's copy wins
         this.succeeded(key);
@@ -1090,6 +1257,7 @@ export class Saver {
       this.fail(key, error);
       return false;
     }
+    if (this.entries.get(key) !== e) return false;
     this.succeeded(key);
     this.pages.accept(saved);
     // What changed again while this write was out goes next
@@ -1130,11 +1298,11 @@ export class Saver {
     if (e?.kind === 'page') {
       this.titles.delete(e.id);
       this.dates.delete(e.id);
-    } else if (e) this.tooLarge.delete(e.id);
+    } else if (e) this.refusals.delete(e.id);
     this.changed(key);
   }
 
-  /** The box is gone from the server: forgotten, and its page lets go of it. */
+  /** The box can't be made (its page is gone from the server): forgotten, and its page lets go of it. */
   private gone(key: string, e: BoxRecord): false {
     this.succeeded(key);
     this.finish(key);
@@ -1142,14 +1310,47 @@ export class Saver {
     return false;
   }
 
+  /** Text typed here the server never had, if any (what the server may have had, or nothing, is not that). */
+  private unsavedText(e: BoxRecord): DocJSON | null {
+    if (e.remove) return null;
+    if (e.doc) return e.doc;
+    if (!e.create) return null;
+    const sent = e.createSent;
+    return sent && sent !== 'mixed' && docEqual(sent, e.create.doc) ? null : e.create.doc;
+  }
+
+  /**
+   * The box was deleted elsewhere. Whatever waits here for it goes; text
+   * typed here the server never had stays, as a conflict copy: a new box
+   * where it was, `conflictOf` the box deleted (§7.8: box text is never
+   * discarded). A box with nothing unsaved stays deleted.
+   */
+  private lost(key: string, e: BoxRecord): false {
+    const text = this.unsavedText(e);
+    const at = e.geometry ?? e.place ?? (e.create ? geometryOf(e.create) : SOMEWHERE);
+    this.succeeded(key);
+    this.finish(key);
+    if (!text) {
+      this.each(null, (sink) => sink.deleted(e.id));
+      return false;
+    }
+    const body: BoxCreate = { id: ulid(), pageId: e.pageId, ...fromGeometry(at), doc: text, conflictOf: e.id };
+    this.createBox(body);
+    this.noteCopy(body.id, e.editedAt);
+    const now = new Date().toISOString();
+    const copy: Box = { ...body, owner: '', createdAt: now, updatedAt: now, geomVersion: 0, docVersion: 0, conflictOf: e.id };
+    this.each(e.pageId, (sink) => sink.replaced(e.id, copy));
+    return false;
+  }
+
   /** The document or the create is refused (by the server, or over the limit here): kept and marked, sent again once it changes. */
-  private refuse(key: string, e: BoxRecord, why: 'too_large' | 'invalid'): void {
+  private refuse(key: string, e: BoxRecord, why: Refusal): void {
     this.clearRetry(key);
     this.failing.delete(key);
     if (!this.failing.size) this.told = false;
     e.refused = why;
-    if (why === 'too_large') this.tooLarge.add(e.id);
-    this.say(why === 'too_large' ? TOO_LARGE : SAVE_FAILED);
+    this.refusals.set(e.id, why);
+    this.say(why === 'too_large' ? TOO_LARGE : REFUSED);
     this.changed(key);
   }
 
@@ -1165,7 +1366,8 @@ export class Saver {
    * sign-in and the stream that follows it.
    */
   private fail(key: string, error: unknown): void {
-    if (isStatus(error, 401)) return;
+    // Forgotten meanwhile (deleted elsewhere): nothing to try again, and nothing to say
+    if (!this.entries.has(key) || isStatus(error, 401)) return;
     if (!(error instanceof ApiError)) this.unreachable = true;
     this.failing.add(key);
     this.later(key);
@@ -1177,6 +1379,7 @@ export class Saver {
   }
 
   private later(key: string): void {
+    if (!this.entries.has(key)) return;
     const retry = this.retries.get(key) ?? { attempt: 0, timer: null };
     if (retry.timer) return;
     const wait = RETRY_MS[Math.min(retry.attempt, RETRY_MS.length - 1)];
@@ -1198,6 +1401,7 @@ export class Saver {
     e.id = fresh;
     e.create = { ...e.create!, id: fresh };
     e.onServer = 'no';
+    delete e.createSent;
     const next = boxKey(fresh);
     this.entries.set(next, e);
     this.changed(next);
@@ -1223,9 +1427,12 @@ export class Saver {
       do {
         this.persistAgain.delete(key);
         const e = this.entries.get(key);
+        const taken = this.claims.get(key) ?? [];
         try {
-          if (e) await store.put(plain(e));
-          else await store.delete(key);
+          // This tab's part only (and the closed tabs' parts it took over)
+          if (e) await store.put(this.tab, plain(e), taken);
+          else await store.delete(key, [this.tab, ...taken]);
+          if (this.claims.get(key) === taken) this.claims.delete(key);
         } catch {
           // The store can't keep it (full, or gone): say changes only last while the tab is open
           this.persistent = false;

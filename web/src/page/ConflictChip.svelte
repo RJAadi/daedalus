@@ -1,7 +1,8 @@
 <!--
   The head of a conflict copy: a box holding text typed here whose save went
   stale (the box had changed elsewhere), placed just right of the box that
-  shows the server's text. The chip says when the text was typed here; Keep
+  shows the server's text, or whose box was deleted elsewhere (it takes that
+  box's place). The chip says when the text was typed here; Keep
   this copy makes it an ordinary box (the mark goes), Delete copy deletes it
   (with Undo in the snackbar).
 -->
@@ -11,7 +12,7 @@
   import Icon from '../ui/Icon.svelte';
 
   interface Props {
-    /** When the copy was made from the text typed here (an ISO instant). */
+    /** When the text was typed here (an ISO instant; when the copy was made, where that isn't known). */
     at: string;
     onkeep: () => void;
     ondelete: () => void;

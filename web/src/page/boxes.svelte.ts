@@ -71,6 +71,8 @@ export class PageBoxes {
 
   /** Told when a box leaves (deleted here or elsewhere): selection, focus. */
   onGone: (id: Id) => void = () => {};
+  /** Told just before a box deleted elsewhere gives way to its copy (text typed here, not saved): focus can follow it. */
+  onReplaced: (from: Id, to: Id) => void = () => {};
   /** A box's width on screen, so its conflict copy goes just right of it. */
   measure: (id: Id) => number | null = () => null;
 
@@ -86,6 +88,7 @@ export class PageBoxes {
       if (this.boxes.has(id)) this.forget(id);
     }),
     rekeyed: (from, to) => this.rekeyed(from, to),
+    replaced: (from, copy) => this.whenLoaded(() => this.replaced(from, copy)),
     placeCopy: (original) => this.placeCopy(original),
   };
 
@@ -262,6 +265,21 @@ export class PageBoxes {
       op.before = op.before.map((b) => (b.id === from ? { ...b, id: to } : b));
       op.after = op.after.map((b) => (b.id === from ? { ...b, id: to } : b));
     }
+  }
+
+  /** Deleted elsewhere with text typed here unsaved: the copy holding that text takes its place, and its undo history. */
+  private replaced(from: Id, copy: Box): void {
+    const had = this.boxes.has(from);
+    if (!this.boxes.has(copy.id)) this.boxes.set(copy.id, copy);
+    for (const op of this.undoStack.ops()) {
+      op.before = op.before.map((b) => (b.id === from ? { ...b, id: copy.id } : b));
+      op.after = op.after.map((b) => (b.id === from ? { ...b, id: copy.id } : b));
+    }
+    if (had) this.onReplaced(from, copy.id);
+    this.boxes.delete(from);
+    this.server.delete(from);
+    this.drafts.delete(from);
+    this.onGone(from);
   }
 
   /** A conflict copy goes just right of the box as shown here, on top. */

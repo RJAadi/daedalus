@@ -131,7 +131,7 @@
 
   // ---- Saving ----
 
-  saver.attach({ accept: (page) => app.accept('page', page), pageVersion: (id) => app.pages.get(id)?.version });
+  saver.attach({ accept: (page) => app.accept('page', page) });
   onDestroy(app.onEvent((event) => saver.hear(event)));
 
   $effect(() => {
@@ -231,7 +231,7 @@
   });
 
   $effect(() => {
-    document.title = page ? `${page.title || 'Untitled page'} · Daedalus` : 'Daedalus';
+    document.title = page ? `${(saver.titleOf(page.id) ?? page.title) || 'Untitled page'} · Daedalus` : 'Daedalus';
   });
 
   // ---- The navigation: drawer, rail or hidden ----
