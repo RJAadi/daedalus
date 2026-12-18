@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>draw.io embed spike</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    iframe { display: block; width: 100%; height: 100%; border: 0; }
+  </style>
+</head>
+<body>
+  <iframe title="draw.io editor"></iframe>
+  <script type="module">
+    // Opens the bundled draw.io in embed mode and drives its JSON protocol.
+    // Parameters on this page's URL override or extend the editor's
+    // (e.g. host.html?ui=dark). Every message from the editor lands in
+    // window.spikeLog; window.spikePost sends one to it.
+    const params = new URLSearchParams({
+      embed: '1', proto: 'json', spin: '1', stealth: '1', plugins: '0',
+      configure: '1', saveAndExit: '1', lang: 'en', ui: 'kennedy',
+    });
+    for (const [key, value] of new URLSearchParams(location.search)) params.set(key, value);
+
+    const SPIKE_XML =
+      '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+      '<mxCell id="2" value="Spike" style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+      '<mxGeometry x="160" y="120" width="160" height="80" as="geometry"/></mxCell>' +
+      '</root></mxGraphModel>';
+
+    const frame = document.querySelector('iframe');
+    window.spikeLog = [];
+    window.spikePost = (message) => frame.contentWindow.postMessage(JSON.stringify(message), location.origin);
+
+    window.addEventListener('message', (event) => {
+      if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
+      if (typeof event.data !== 'string' || event.data === '') return;
+      const message = JSON.parse(event.data);
+      window.spikeLog.push(message);
+      if (message.event === 'configure') window.spikePost({ action: 'configure', config: {} });
+      if (message.event === 'init') window.spikePost({ action: 'load', xml: SPIKE_XML, autosave: 1 });
+    });
+
+    frame.src = `/drawio/index.html?${params}`;
+  </script>
+</body>
+</html>

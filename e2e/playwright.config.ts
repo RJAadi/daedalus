@@ -1,6 +1,6 @@
 /**
- * The end-to-end suite: Chromium at 1440×900 against the built app.
- * Task 2 will add fixtures and the full configuration.
+ * The end-to-end suite: Chromium at 1440×900. App specs run against the built
+ * app; drawio.spike.spec.ts serves the draw.io bundle with its own server.
  */
 
 import { defineConfig, devices } from '@playwright/test';
