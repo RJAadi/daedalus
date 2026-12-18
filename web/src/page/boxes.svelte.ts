@@ -10,11 +10,19 @@
  *   its document a short moment after typing stops (600 ms) and when it
  *   loses focus, its geometry when a move or resize is dropped. Geometry and
  *   document carry their own versions.
+ * - A box's versions here are those its parts are built on: a write sends
+ *   them, so a change made elsewhere meanwhile answers stale (409). A newer
+ *   part from elsewhere shows at once unless a change of that part is
+ *   waiting, under a drag or on its way here; then it shows once that write
+ *   is back (or the drag ends without a change).
  * - A stale geometry write (409) takes the server's copy. The change made
  *   here is sent again on top of it only when the fields it changed are
  *   still as they were (someone else changed something else), and only once.
  *   A stale document write takes the server's copy too (conflict copies come
  *   with the saver).
+ * - A write that failed stays due: it goes with the next change, when the
+ *   page closes, when the stream is back, and (when the failure may pass:
+ *   offline, the server's own error) by itself after a pause that doubles.
  * - Coordinates and widths are whole pixels within the server's ranges
  *   (geometry.ts), so a free (Alt) move never answers 400.
  * - Undo re-applies an op's `before`: deleted boxes are made again with the
@@ -36,6 +44,10 @@ export const DOC_DEBOUNCE_MS = 600;
 /** Arrow nudges this close together are one op to undo. */
 const NUDGE_JOIN_MS = 1000;
 
+/** The first pause before a failed write goes again by itself, and the longest. */
+export const RETRY_FIRST_MS = 2000;
+export const RETRY_MAX_MS = 30_000;
+
 export const SAVE_FAILED = 'Couldn’t save the box. Try again.';
 export const TOO_LARGE = 'This box is too large to save (5 MB limit).';
 
@@ -46,6 +58,14 @@ function geometryOf(b: Pick<Box, 'x' | 'y' | 'width' | 'z'>): Geometry {
 }
 
 const sameGeometry = (a: Geometry, b: Geometry) => GEOMETRY_KEYS.every((k) => a[k] === b[k]);
+
+/** A failure that may pass by itself (offline, a timeout, the server's own error), not a refusal of what was sent. */
+function mayPass(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status >= 500 || error.status === 408 || error.status === 429;
+}
+
+type Part = 'doc' | 'geometry';
 
 interface Dirty {
   doc?: boolean;
@@ -67,11 +87,17 @@ export class PageBoxes {
 
   readonly undoStack = new UndoStack();
 
-  /** What the server answered with last, per box (its versions, and its geometry). */
+  /** The newest of each part the server has told of, per box (answers and events, in whatever order they came). */
   private server = new Map<Id, Box>();
+  /** The server's geometry this page's copy of each box is built on (at the box's geomVersion). */
+  private baseGeometry = new Map<Id, Geometry>();
   private dirty = new Map<Id, Dirty>();
   private removing = new Set<Id>();
+  /** Boxes whose writer is going, and the part each is sending now. */
   private running = new Set<Id>();
+  private sending = new Map<Id, Part>();
+  /** Failed writes due again by themselves: the pause, and its timer while one is set. */
+  private retries = new Map<Id, { wait: number; timer: ReturnType<typeof setTimeout> | null }>();
   private docTimers = new Map<Id, ReturnType<typeof setTimeout>>();
   /** Boxes deleted from here: their delete event is ours (an undo may already have made them again). */
   private ownDeletes = new Map<Id, number>();
@@ -133,34 +159,64 @@ export class PageBoxes {
   /** A box as the server has it: new here, or newer parts of one known (geometry and document separately). */
   private take(box: Box): void {
     const known = this.boxes.get(box.id);
-    // Deleted here, and that delete's own event hasn't come yet: an older event can't bring it back
-    if (!known && (this.removing.has(box.id) || this.ownDeletes.has(box.id))) return;
-    const seen = this.server.get(box.id);
-    if (seen && seen.geomVersion >= box.geomVersion && seen.docVersion >= box.docVersion) return;
-    this.server.set(box.id, box);
     if (!known) {
+      // Deleted here, and that delete's own event hasn't come yet: an older event can't bring it back
+      if (this.removing.has(box.id) || this.ownDeletes.has(box.id)) return;
+      this.server.set(box.id, box);
+      this.baseGeometry.set(box.id, geometryOf(box));
       this.boxes.set(box.id, box);
       return;
     }
-    const dirty = this.dirty.get(box.id) ?? {};
-    let next = { ...known, conflictOf: box.conflictOf, updatedAt: box.updatedAt };
-    if (box.geomVersion > known.geomVersion) {
-      // While it is dragged or a move of ours is on its way, ours goes ahead and the write settles it
-      next = { ...next, geomVersion: box.geomVersion };
-      if (!this.held.has(box.id) && !dirty.geometry && !this.running.has(box.id)) next = { ...next, ...geometryOf(box) };
+    if (this.hear(box)) this.catchUp(box.id);
+  }
+
+  /** Keep the newest of each part the server has told of; true when something was newer. */
+  private hear(box: Box): boolean {
+    const seen = this.server.get(box.id);
+    if (!seen) {
+      this.server.set(box.id, box);
+      return true;
     }
-    if (box.docVersion > known.docVersion) {
-      next = { ...next, docVersion: box.docVersion };
-      if (!dirty.doc && !this.docTimers.has(box.id) && !this.running.has(box.id)) next = { ...next, doc: box.doc };
+    const geometry = box.geomVersion > seen.geomVersion;
+    const doc = box.docVersion > seen.docVersion;
+    if (!geometry && !doc) return false;
+    this.server.set(box.id, {
+      ...seen,
+      ...(geometry ? { ...geometryOf(box), geomVersion: box.geomVersion } : {}),
+      ...(doc ? { doc: box.doc, docVersion: box.docVersion } : {}),
+      updatedAt: box.updatedAt > seen.updatedAt ? box.updatedAt : seen.updatedAt,
+      conflictOf: box.conflictOf,
+    });
+    return true;
+  }
+
+  /** The server's newer parts, shown here: each one unless a change of that part is waiting, dragged or on its way. */
+  private catchUp(id: Id): void {
+    const now = this.boxes.get(id);
+    const theirs = this.server.get(id);
+    if (!now || !theirs || this.unsaved.has(id)) return;
+    let next = now;
+    if (theirs.geomVersion > now.geomVersion && !this.waits(id, 'geometry')) {
+      next = { ...next, ...geometryOf(theirs), geomVersion: theirs.geomVersion };
+      this.baseGeometry.set(id, geometryOf(theirs));
     }
-    this.boxes.set(box.id, next);
+    if (theirs.docVersion > now.docVersion && !this.waits(id, 'doc')) next = { ...next, doc: theirs.doc, docVersion: theirs.docVersion };
+    if (next !== now) this.boxes.set(id, { ...next, updatedAt: theirs.updatedAt, conflictOf: theirs.conflictOf });
+  }
+
+  /** A change of this part made here is waiting to be sent, under a drag, or on its way. */
+  private waits(id: Id, part: Part): boolean {
+    if (this.dirty.get(id)?.[part] || this.sending.get(id) === part) return true;
+    return part === 'doc' ? this.docTimers.has(id) : this.held.has(id);
   }
 
   /** A box gone from the server: gone here too. */
   private forget(id: Id): void {
     this.clearTimer(id);
+    this.clearRetry(id);
     this.boxes.delete(id);
     this.server.delete(id);
+    this.baseGeometry.delete(id);
     this.dirty.delete(id);
     this.unsaved.delete(id);
     this.drafts.delete(id);
@@ -224,7 +280,7 @@ export class PageBoxes {
       this.kick(id);
       return;
     }
-    if (this.unsaved.has(id)) return; // on its way: the create sends the newest document
+    // A box not made yet (its create is out, or failed) goes the same way: the create sends the newest document
     this.clearTimer(id);
     this.docTimers.set(
       id,
@@ -248,12 +304,13 @@ export class PageBoxes {
     }
   }
 
-  /** Every waiting document save, now (the page is closing). */
+  /** Every waiting save, now, and every one that failed (the page is closing). */
   flush(): void {
     for (const id of [...this.docTimers.keys()]) {
       this.clearTimer(id);
       this.mark(id, { doc: true });
     }
+    this.resend();
   }
 
   /** An empty box goes: a draft just disappears; one made already is deleted, and leaves the undo history. */
@@ -290,6 +347,8 @@ export class PageBoxes {
       const now = this.boxes.get(b.id);
       return now && !sameGeometry(geometryOf(b), geometryOf(now));
     });
+    // Dropped where they began: a move made elsewhere meanwhile shows now
+    for (const b of before) if (!changed.includes(b)) this.catchUp(b.id);
     if (!changed.length) return;
     this.push({ kind, before: changed, after: changed.map((b) => this.boxes.get(b.id)!) });
     for (const b of changed) this.mark(b.id, { geometry: true });
@@ -301,6 +360,7 @@ export class PageBoxes {
       this.held.delete(b.id);
       const now = this.boxes.get(b.id);
       if (now) this.boxes.set(b.id, { ...now, ...geometryOf(b) });
+      this.catchUp(b.id);
     }
   }
 
@@ -358,6 +418,7 @@ export class PageBoxes {
     this.drafts.delete(id);
     this.unsaved.delete(id);
     this.dirty.delete(id);
+    this.baseGeometry.delete(id);
     this.onGone(id);
     if (onServer) {
       this.removing.add(id);
@@ -446,7 +507,10 @@ export class PageBoxes {
   private kick(id: Id): void {
     if (this.running.has(id)) return;
     this.running.add(id);
-    void this.write(id).finally(() => this.running.delete(id));
+    void this.write(id).finally(() => {
+      this.running.delete(id);
+      this.catchUp(id);
+    });
   }
 
   private async write(id: Id): Promise<void> {
@@ -456,26 +520,39 @@ export class PageBoxes {
         continue;
       }
       const box = this.boxes.get(id);
-      if (!box || this.drafts.has(id)) return;
+      if (!box) return this.clearRetry(id);
+      if (this.drafts.has(id)) return;
       if (this.unsaved.has(id)) {
         if (!(await this.sendCreate(box))) return;
         continue;
       }
       const dirty = this.dirty.get(id);
+      const part: Part | null = dirty?.doc ? 'doc' : dirty?.geometry ? 'geometry' : null;
+      if (!part) {
+        this.dirty.delete(id);
+        return this.clearRetry(id);
+      }
       // Cleared before the write, so a change made while it is out sets it again; set again if it fails
-      if (dirty?.doc) {
-        dirty.doc = false;
-        if (!(await this.sendDoc(box))) return void (dirty.doc = true);
-        continue;
+      this.dirty.set(id, { ...dirty, [part]: false });
+      this.sending.set(id, part);
+      const ok = part === 'doc' ? await this.sendDoc(box) : await this.sendGeometry(box);
+      this.sending.delete(id);
+      if (!ok) {
+        // On the entry as it is now: a change made meanwhile replaced it
+        if (this.boxes.has(id)) this.dirty.set(id, { ...this.dirty.get(id), [part]: true });
+        return;
       }
-      if (dirty?.geometry) {
-        dirty.geometry = false;
-        if (!(await this.sendGeometry(box))) return void (dirty.geometry = true);
-        continue;
-      }
-      this.dirty.delete(id);
-      return;
+      this.catchUp(id);
     }
+  }
+
+  /** Send everything due: boxes not made yet, changes waiting, deletes (a failure is due again). */
+  private resend(): void {
+    for (const id of [...this.boxes.keys()]) {
+      const dirty = this.dirty.get(id);
+      if ((this.unsaved.has(id) && !this.drafts.has(id)) || dirty?.doc || dirty?.geometry) this.kick(id);
+    }
+    for (const id of [...this.removing]) this.kick(id);
   }
 
   private async sendCreate(box: Box): Promise<boolean> {
@@ -483,20 +560,24 @@ export class PageBoxes {
     try {
       const made = await app.track(api.boxes.create({ id: box.id, pageId: box.pageId, ...g, doc: box.doc, conflictOf: box.conflictOf }));
       this.unsaved.delete(box.id);
+      // Made just now: whatever was heard of this id before (a box deleted and made again) is past
       this.server.set(made.id, made);
+      this.baseGeometry.set(made.id, geometryOf(made));
       const now = this.boxes.get(box.id);
       if (now) {
         this.boxes.set(box.id, { ...now, geomVersion: made.geomVersion, docVersion: made.docVersion, createdAt: made.createdAt, updatedAt: made.updatedAt, owner: made.owner });
         // Typed or moved while the create was out (or the server already had this box, as it was): those go next
-        const dirty = { ...this.dirty.get(box.id) };
-        if (now.doc !== made.doc && JSON.stringify(now.doc) !== JSON.stringify(made.doc)) dirty.doc = true;
-        if (!sameGeometry(fromGeometry(geometryOf(now)), geometryOf(made))) dirty.geometry = true;
-        this.dirty.set(box.id, dirty);
+        this.dirty.set(box.id, {
+          ...this.dirty.get(box.id),
+          doc: now.doc !== made.doc && JSON.stringify(now.doc) !== JSON.stringify(made.doc),
+          geometry: !sameGeometry(fromGeometry(geometryOf(now)), geometryOf(made)),
+        });
       }
+      this.told = false;
       return true;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'id_in_use') return this.rekey(box);
-      this.refused(error);
+      this.refused(box.id, error);
       return false;
     }
   }
@@ -517,50 +598,67 @@ export class PageBoxes {
     return false;
   }
 
+  /** The document, sent with the version it was typed on (the box's own). */
   private async sendDoc(box: Box): Promise<boolean> {
     const sent = box.doc;
     try {
-      const saved = await app.track(api.boxes.doc(box.id, { doc: sent, docVersion: this.server.get(box.id)?.docVersion ?? box.docVersion }));
-      this.server.set(saved.id, saved);
+      const saved = await app.track(api.boxes.doc(box.id, { doc: sent, docVersion: box.docVersion }));
+      this.hear(saved);
       const now = this.boxes.get(box.id);
       if (now) this.boxes.set(box.id, { ...now, docVersion: saved.docVersion, updatedAt: saved.updatedAt });
+      this.told = false;
       return true;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'stale' && error.body.current) {
         // The server's copy wins for now (the saver keeps a conflict copy)
         const current = error.body.current as Box;
-        this.server.set(current.id, current);
+        this.hear(current);
         const now = this.boxes.get(box.id);
         if (now) this.boxes.set(box.id, { ...now, doc: current.doc, docVersion: current.docVersion });
         return true;
       }
       if (error instanceof ApiError && error.code === 'not_found') return this.goneOnServer(box.id);
-      this.refused(error);
+      this.refused(box.id, error);
       return false;
     }
   }
 
+  /** The geometry, sent with the version it was built on (the box's own). */
   private async sendGeometry(box: Box): Promise<boolean> {
     const want = fromGeometry(geometryOf(box));
-    const known = this.server.get(box.id);
-    if (known && sameGeometry(geometryOf(known), want)) return true;
+    const base = this.baseGeometry.get(box.id);
+    const theirs = this.server.get(box.id);
+    // The server has it there already (a move undone before it went, or the same one made elsewhere): nothing to send
+    if (theirs && sameGeometry(geometryOf(theirs), want)) {
+      this.builtOn(box.id, theirs);
+      return true;
+    }
+    // Back where it was built on: nothing of this page's to send (a newer copy from elsewhere shows after)
+    if (base && sameGeometry(base, want)) return true;
     try {
-      const saved = await app.track(api.boxes.geometry(box.id, { ...want, geomVersion: known?.geomVersion ?? box.geomVersion }));
-      this.server.set(saved.id, saved);
-      const now = this.boxes.get(box.id);
-      if (now) this.boxes.set(box.id, { ...now, geomVersion: saved.geomVersion, updatedAt: saved.updatedAt });
+      const saved = await app.track(api.boxes.geometry(box.id, { ...want, geomVersion: box.geomVersion }));
+      this.hear(saved);
+      this.builtOn(box.id, saved);
       const dirty = this.dirty.get(box.id);
-      if (dirty) dirty.retried = false;
+      if (dirty) this.dirty.set(box.id, { ...dirty, retried: false });
+      this.told = false;
       return true;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'stale' && error.body.current) {
-        this.staleGeometry(box.id, want, known, error.body.current as Box);
+        this.staleGeometry(box.id, want, base, error.body.current as Box);
         return true;
       }
       if (error instanceof ApiError && error.code === 'not_found') return this.goneOnServer(box.id);
-      this.refused(error);
+      this.refused(box.id, error);
       return false;
     }
+  }
+
+  /** This page's geometry is the server's at that version (what is shown stays: it may have moved on since). */
+  private builtOn(id: Id, from: Box): void {
+    this.baseGeometry.set(id, geometryOf(from));
+    const now = this.boxes.get(id);
+    if (now && now.geomVersion !== from.geomVersion) this.boxes.set(id, { ...now, geomVersion: from.geomVersion, updatedAt: from.updatedAt });
   }
 
   /**
@@ -568,13 +666,14 @@ export class PageBoxes {
    * here goes again on top of it only when those fields are still as this
    * page last knew them (another tab changed something else), and once only.
    */
-  private staleGeometry(id: Id, want: Geometry, known: Box | undefined, current: Box): void {
-    this.server.set(id, current);
+  private staleGeometry(id: Id, want: Geometry, base: Geometry | undefined, current: Box): void {
+    this.hear(current);
     const now = this.boxes.get(id);
     if (!now) return;
+    this.baseGeometry.set(id, geometryOf(current));
     const dirty = this.dirty.get(id) ?? {};
-    const mine = GEOMETRY_KEYS.filter((k) => !known || known[k] !== want[k]);
-    const untouched = !!known && mine.every((k) => current[k] === known[k]);
+    const mine = GEOMETRY_KEYS.filter((k) => !base || base[k] !== want[k]);
+    const untouched = !!base && mine.every((k) => current[k] === base[k]);
     if (untouched && !dirty.retried && mine.length) {
       const merged = { ...geometryOf(current) } as Geometry;
       for (const k of mine) (merged as Record<string, unknown>)[k] = want[k];
@@ -594,12 +693,13 @@ export class PageBoxes {
       this.ownDeletes.set(id, (this.ownDeletes.get(id) ?? 1) - 1);
       if (!this.ownDeletes.get(id)) this.ownDeletes.delete(id);
       if (!(error instanceof ApiError && error.code === 'not_found')) {
-        this.refused(error);
+        this.refused(id, error);
         return false;
       }
     }
     this.removing.delete(id);
     this.server.delete(id);
+    this.baseGeometry.delete(id);
     return true;
   }
 
@@ -609,18 +709,44 @@ export class PageBoxes {
     return false;
   }
 
-  /** A write that failed: kept here and sent again with the next change; said once (a 401 has put up Login). */
-  private refused(error: unknown): void {
+  /**
+   * A write that failed: kept here, and sent again with the next change, when
+   * the page closes or the stream is back; one that may pass goes again by
+   * itself after a pause. Said once while saves keep failing (a 401 has put
+   * up Login).
+   */
+  private refused(id: Id, error: unknown): void {
     if (error instanceof ApiError && error.status === 401) return;
-    if (this.told && snackbar.current) return;
+    const passing = mayPass(error);
+    if (passing) this.later(id);
+    if (this.told && (passing || snackbar.current)) return;
     this.told = true;
     snackbar.show({ text: error instanceof ApiError && error.code === 'too_large' ? TOO_LARGE : SAVE_FAILED });
   }
 
-  /** Send what failed before (the server is back). */
+  /** The box's writer goes again after a pause: the first, then twice the last, up to the longest. */
+  private later(id: Id): void {
+    const retry = this.retries.get(id);
+    if (retry?.timer) return;
+    const wait = retry ? Math.min(retry.wait * 2, RETRY_MAX_MS) : RETRY_FIRST_MS;
+    const timer = setTimeout(() => {
+      const due = this.retries.get(id);
+      if (due) due.timer = null;
+      this.kick(id);
+    }, wait);
+    this.retries.set(id, { wait, timer });
+  }
+
+  private clearRetry(id: Id): void {
+    const retry = this.retries.get(id);
+    if (retry?.timer) clearTimeout(retry.timer);
+    this.retries.delete(id);
+  }
+
+  /** Send what failed before, now (the server is back). */
   retry(): void {
     this.told = false;
-    for (const id of this.boxes.keys()) if (this.unsaved.has(id) || this.dirty.get(id)?.doc || this.dirty.get(id)?.geometry) this.kick(id);
-    for (const id of this.removing) this.kick(id);
+    for (const id of [...this.retries.keys()]) this.clearRetry(id);
+    this.resend();
   }
 }
