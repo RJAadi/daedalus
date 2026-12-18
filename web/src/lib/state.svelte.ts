@@ -176,6 +176,15 @@ export class AppState {
     this.retryTimer = null;
   }
 
+  /**
+   * A row a write of this tab's answered with (or a stale write's `current`),
+   * taken into the tree at once, ahead of its event; the same version rules
+   * apply (an older copy changes nothing, one with `deletedAt` leaves the tree).
+   */
+  accept(entity: 'notebook' | 'section' | 'page', row: Notebook | Section | Page): void {
+    this.applyToTree({ type: 'upsert', entity, data: row });
+  }
+
   /** Hear every server event (after the tree has taken it); returns the function that stops. */
   onEvent(listener: (event: ServerEvent) => void): () => void {
     this.listeners.add(listener);

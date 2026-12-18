@@ -2,10 +2,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { installShortcuts, isTyping, keyShortcuts, shortcutFor, shortcutLabel } from '../src/lib/keyboard.ts';
 
 describe('shortcuts', () => {
-  it('Ctrl+E searches, Ctrl+Alt+N makes a page, Ctrl+\\ cycles the navigation', () => {
+  it('Ctrl+E searches, Ctrl+Alt+N makes a page, Ctrl+\\ hides or shows the navigation', () => {
     expect(shortcutFor({ key: 'e', ctrlKey: true }, false)).toEqual({ kind: 'search' });
     expect(shortcutFor({ key: 'n', code: 'KeyN', ctrlKey: true, altKey: true }, false)).toEqual({ kind: 'newPage' });
-    expect(shortcutFor({ key: '\\', code: 'Backslash', ctrlKey: true }, false)).toEqual({ kind: 'navCycle' });
+    expect(shortcutFor({ key: '\\', code: 'Backslash', ctrlKey: true }, false)).toEqual({ kind: 'toggleNav' });
+  });
+
+  it('Ctrl+Alt+] and Ctrl+Alt+[ nest and un-nest; a bracket AltGr types from another key is typing', () => {
+    expect(shortcutFor({ key: ']', code: 'BracketRight', ctrlKey: true, altKey: true }, false)).toEqual({ kind: 'nestPage' });
+    expect(shortcutFor({ key: '[', code: 'BracketLeft', ctrlKey: true, altKey: true }, false)).toEqual({ kind: 'unnestPage' });
+    // German AltGr+9 types ]; AltGr on the bracket key types ~
+    expect(shortcutFor({ key: ']', code: 'Digit9', ctrlKey: true, altKey: true }, false)).toBeNull();
+    expect(shortcutFor({ key: '~', code: 'BracketRight', ctrlKey: true, altKey: true }, false)).toBeNull();
+    // Mac Ctrl+Option+]: Option turns the key into a quote mark, the physical key decides
+    expect(shortcutFor({ key: '‘', code: 'BracketRight', ctrlKey: true, altKey: true }, true)).toEqual({ kind: 'nestPage' });
+    expect(shortcutFor({ key: ']', code: 'BracketRight', ctrlKey: true }, false)).toBeNull();
   });
 
   it('leaves Ctrl+N to the browser and plain keys to typing', () => {
@@ -20,12 +31,13 @@ describe('shortcuts', () => {
   });
 
   it('names each shortcut as the platform writes it, and for aria-keyshortcuts', () => {
-    expect(['search', 'newPage', 'navCycle'].map((k) => shortcutLabel(k as 'search', false))).toEqual(['Ctrl+E', 'Ctrl+Alt+N', 'Ctrl+\\']);
-    expect(['search', 'newPage', 'navCycle'].map((k) => shortcutLabel(k as 'search', true))).toEqual(['⌘E', '⌃⌥N', '⌘\\']);
+    const kinds = ['search', 'newPage', 'nestPage', 'unnestPage', 'toggleNav'] as const;
+    expect(kinds.map((k) => shortcutLabel(k, false))).toEqual(['Ctrl+E', 'Ctrl+Alt+N', 'Ctrl+Alt+]', 'Ctrl+Alt+[', 'Ctrl+\\']);
+    expect(kinds.map((k) => shortcutLabel(k, true))).toEqual(['⌘E', '⌃⌥N', '⌃⌥]', '⌃⌥[', '⌘\\']);
     expect(keyShortcuts('search', false)).toBe('Control+E');
     expect(keyShortcuts('search', true)).toBe('Meta+E');
     expect(keyShortcuts('newPage', true)).toBe('Control+Alt+N');
-    expect(keyShortcuts('navCycle', false)).toBe('Control+\\');
+    expect(keyShortcuts('toggleNav', false)).toBe('Control+\\');
   });
 
   it('takes Cmd for Ctrl on a Mac', () => {
@@ -43,7 +55,7 @@ describe('shortcuts', () => {
 
   it('runs the host while installed, outside menus and dialogs', () => {
     document.body.innerHTML = '<div role="dialog"><button id="in">x</button></div><button id="out">y</button>';
-    const host = { search: vi.fn(), newPage: vi.fn(), navCycle: vi.fn() };
+    const host = { search: vi.fn(), newPage: vi.fn(), nestPage: vi.fn(), unnestPage: vi.fn(), toggleNav: vi.fn() };
     const stop = installShortcuts(host);
     const press = (id: string) => {
       const e = new KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true, cancelable: true });

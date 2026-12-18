@@ -1,11 +1,13 @@
 /**
  * App-wide shortcuts: `Ctrl+E` search, `Ctrl+Alt+N` (Mac: Ctrl+Option+N) a
- * new page, `Ctrl+\` navigation full → rail → hidden. They are chords, so they
- * work while a box is being typed in; inside a menu or dialog, which handle
- * their own keys, they are off. `Ctrl+N` stays the browser's (a new window).
+ * new page after the open one, `Ctrl+Alt+]` and `Ctrl+Alt+[` nest and un-nest
+ * the open page, `Ctrl+\` hides the navigation or shows it again as it was
+ * (the drawer or the rail). They are chords, so they work while a box is
+ * being typed in; inside a menu or dialog, which handle their own keys, they
+ * are off. `Ctrl+N` stays the browser's (a new window).
  */
 
-export type Shortcut = { kind: 'search' } | { kind: 'newPage' } | { kind: 'navCycle' };
+export type Shortcut = { kind: 'search' } | { kind: 'newPage' } | { kind: 'nestPage' } | { kind: 'unnestPage' } | { kind: 'toggleNav' };
 
 export interface KeyLike {
   key: string;
@@ -24,13 +26,17 @@ type ShortcutKind = Shortcut['kind'];
 const LABELS: Record<ShortcutKind, [pc: string, mac: string]> = {
   search: ['Ctrl+E', '⌘E'],
   newPage: ['Ctrl+Alt+N', '⌃⌥N'],
-  navCycle: ['Ctrl+\\', '⌘\\'],
+  nestPage: ['Ctrl+Alt+]', '⌃⌥]'],
+  unnestPage: ['Ctrl+Alt+[', '⌃⌥['],
+  toggleNav: ['Ctrl+\\', '⌘\\'],
 };
 
 const ARIA: Record<ShortcutKind, [pc: string, mac: string]> = {
   search: ['Control+E', 'Meta+E'],
   newPage: ['Control+Alt+N', 'Control+Alt+N'],
-  navCycle: ['Control+\\', 'Meta+\\'],
+  nestPage: ['Control+Alt+]', 'Control+Alt+]'],
+  unnestPage: ['Control+Alt+[', 'Control+Alt+['],
+  toggleNav: ['Control+\\', 'Meta+\\'],
 };
 
 /** A shortcut as the platform writes it, for hints and tooltips. */
@@ -49,13 +55,30 @@ export function shortcutFor(e: KeyLike, mac = isMac()): Shortcut | null {
   // Ctrl+Alt+N; AltGr is Ctrl+Alt on Windows, so a letter it types (ń) is typing, not the shortcut
   if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
     if (key === 'n' || key === 'N' || (e.code === 'KeyN' && !/^\p{L}$/u.test(key))) return { kind: 'newPage' };
+    const bracket = bracketOf(e, mac);
+    if (bracket === ']') return { kind: 'nestPage' };
+    if (bracket === '[') return { kind: 'unnestPage' };
     return null;
   }
   const command = mac ? e.metaKey || e.ctrlKey : e.ctrlKey && !e.metaKey;
   if (!command || e.altKey || e.shiftKey) return null;
   if (key === 'e' || key === 'E') return { kind: 'search' };
-  if (key === '\\' || e.code === 'Backslash') return { kind: 'navCycle' };
+  if (key === '\\' || e.code === 'Backslash') return { kind: 'toggleNav' };
   return null;
+}
+
+/**
+ * The bracket of a Ctrl+Alt chord. On a Mac, Option turns the key into
+ * another character, so the physical key decides. Elsewhere Ctrl+Alt is also
+ * AltGr, which types brackets from other keys on many layouts (German AltGr+9
+ * is `]`) and other characters from the bracket keys: only the bracket typed
+ * on its own key is the chord.
+ */
+function bracketOf(e: KeyLike, mac: boolean): ']' | '[' | null {
+  const byCode = e.code === 'BracketRight' ? ']' : e.code === 'BracketLeft' ? '[' : null;
+  if (mac) return byCode;
+  const key = e.key === ']' || e.key === '[' ? e.key : null;
+  return key && (e.code === undefined || byCode === key) ? key : null;
 }
 
 /** A field being typed in: any input, a textarea, a select, or editable content. */
@@ -71,7 +94,9 @@ const LAYER = '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdia
 export interface ShortcutHost {
   search(): void;
   newPage(): void;
-  navCycle(): void;
+  nestPage(): void;
+  unnestPage(): void;
+  toggleNav(): void;
 }
 
 /** Listen for the shortcuts; returns the function that stops listening. */

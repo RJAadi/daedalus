@@ -1,7 +1,8 @@
 /**
  * Types only the web app uses, shared between its parts: what language a code
  * block was detected as, box rectangles and sizes on the page, the page tree,
- * find-on-page matches and a code block's indent.
+ * find-on-page matches, a code block's indent, and where a navigation row's
+ * menu opens.
  */
 
 import type { Id, LanguageId, Page } from '@daedalus/shared';
@@ -22,3 +23,6 @@ export type Match = { boxId: Id; kind: 'text' | 'code'; from: number; to: number
 
 /** A code block's indent unit: a tab, or N spaces. */
 export type IndentInfo = { unit: string };
+
+/** Where a navigation row's menu opens: under the row (or its more button), or at the pointer. */
+export type RowMenuAt = { anchor: HTMLElement; at?: { x: number; y: number } };

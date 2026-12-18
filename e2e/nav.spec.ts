@@ -1,0 +1,386 @@
+/**
+ * The navigation cascade: notebooks, sections and pages are made, renamed
+ * and coloured in place; pages are reordered and nested by pointer drag (real
+ * mouse events) and by keyboard, moved with "Move to…", and deleted to Trash;
+ * a section opens at its last page; and the navigation collapses to a rail,
+ * hides, and keeps its column widths.
+ */
+
+import type { Locator, Page as PwPage } from '@playwright/test';
+import type { Bootstrap, Notebook, Page, Section, TrashEntry } from '@daedalus/shared';
+import { expect, openApp, snackbar, test, type Api } from './fixtures.ts';
+
+const notebooksCol = (page: PwPage) => page.getByRole('navigation', { name: 'Notebooks' });
+const sectionsCol = (page: PwPage) => page.getByRole('region', { name: 'Sections' });
+const pagesTree = (page: PwPage) => page.getByRole('tree', { name: 'Pages' });
+const pageRow = (page: PwPage, title: string) => pagesTree(page).getByRole('treeitem', { name: title, exact: true });
+const heading = (page: PwPage, title: string) => page.getByRole('heading', { level: 1, name: title, exact: true });
+
+/** The first-run notebook, section and welcome page. */
+async function firstRun(api: Api) {
+  const boot = await api.bootstrap();
+  return { boot, notebook: boot.notebooks[0], section: boot.sections[0], welcome: boot.pages[0] };
+}
+
+const newPage = (api: Api, sectionId: string, title: string, parentPageId: string | null = null) =>
+  api.post<Page>('/api/pages', { sectionId, title, parentPageId });
+
+async function pagesOf(api: Api, sectionId: string): Promise<Page[]> {
+  const { pages } = await api.bootstrap();
+  return pages.filter((p) => p.sectionId === sectionId);
+}
+
+/** A section's top-level page titles in order, as the server keeps them. */
+async function order(api: Api, sectionId: string, parentPageId: string | null = null): Promise<string[]> {
+  return (await pagesOf(api, sectionId))
+    .filter((p) => p.parentPageId === parentPageId)
+    .sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : 1))
+    .map((p) => p.title);
+}
+
+const treeTitles = (page: PwPage) => pagesTree(page).getByRole('treeitem').evaluateAll((rows) => rows.map((r) => r.getAttribute('aria-label')));
+
+/**
+ * Drag one row with the mouse: press on its middle, move a few pixels so the
+ * drag starts, then over the target row (its upper or lower quarter) with a
+ * sideways offset, and let go.
+ */
+async function drag(page: PwPage, from: Locator, to: Locator, where: 'upper' | 'lower' | 'middle', dx = 0) {
+  const a = (await from.boundingBox())!;
+  const b = (await to.boundingBox())!;
+  const x0 = a.x + a.width / 2;
+  const y0 = a.y + a.height / 2;
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x0, y0 + 8, { steps: 4 });
+  const y = where === 'upper' ? b.y + b.height * 0.25 : where === 'lower' ? b.y + b.height * 0.75 : b.y + b.height / 2;
+  await page.mouse.move(x0 + dx, y, { steps: 12 });
+  await page.mouse.up();
+}
+
+async function openMenu(row: Locator) {
+  await row.click({ button: 'right' });
+  await expect(row.page().getByRole('menu')).toBeVisible();
+}
+
+test('create, rename and colour a notebook and a section', async ({ page, api }) => {
+  await openApp(page);
+  const nbs = notebooksCol(page);
+
+  // A new notebook: its name is typed in place, and it opens
+  await nbs.getByRole('button', { name: 'New notebook' }).click();
+  const nbName = nbs.getByRole('textbox', { name: 'Notebook name' });
+  await expect(nbName).toBeFocused();
+  await nbName.fill('Work');
+  await nbName.press('Enter');
+  const work = nbs.getByRole('button', { name: 'Work', exact: true });
+  await expect(work).toHaveAttribute('aria-current', 'true');
+  await expect.poll(async () => (await api.bootstrap()).notebooks.map((n) => n.name)).toEqual(['My notebook', 'Work']);
+
+  // Rename
+  await openMenu(work);
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await expect(nbName).toHaveValue('Work');
+  await nbName.fill('Work notes');
+  await nbName.press('Enter');
+  const workNotes = nbs.getByRole('button', { name: 'Work notes', exact: true });
+  await expect(workNotes).toBeVisible();
+
+  // Colour, from the Fluent shared colours
+  await expect(workNotes).not.toHaveAttribute('data-tone', 'berry');
+  await openMenu(workNotes);
+  await page.getByRole('menuitem', { name: 'Colour' }).click();
+  await page.getByRole('dialog', { name: 'Colour' }).getByRole('radio', { name: 'Berry', exact: true }).click();
+  await expect(workNotes).toHaveAttribute('data-tone', 'berry');
+  await expect
+    .poll(async () => (await api.bootstrap()).notebooks.find((n) => n.name === 'Work notes')?.color)
+    .toBe('berry');
+
+  // A section in it, the same way
+  const secs = sectionsCol(page);
+  await secs.getByRole('button', { name: 'New section' }).first().click();
+  const secName = secs.getByRole('textbox', { name: 'Section name' });
+  await expect(secName).toBeFocused();
+  await secName.fill('Identity');
+  await secName.press('Enter');
+  const identity = secs.getByRole('button', { name: 'Identity', exact: true });
+  await expect(identity).toHaveAttribute('aria-current', 'true');
+
+  await openMenu(identity);
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await secName.fill('Identity and access');
+  await secName.press('Enter');
+  const renamed = secs.getByRole('button', { name: 'Identity and access', exact: true });
+  await expect(renamed).toBeVisible();
+
+  await openMenu(renamed);
+  await page.getByRole('menuitem', { name: 'Colour' }).click();
+  await page.getByRole('dialog', { name: 'Colour' }).getByRole('radio', { name: 'Gold', exact: true }).click();
+  await expect(renamed).toHaveAttribute('data-tone', 'gold');
+
+  const boot: Bootstrap = await api.bootstrap();
+  const nb = boot.notebooks.find((n) => n.name === 'Work notes') as Notebook;
+  const sec = boot.sections.find((s) => s.name === 'Identity and access') as Section;
+  expect(sec).toMatchObject({ notebookId: nb.id, color: 'gold' });
+
+  // Escape while naming a new one makes nothing
+  await nbs.getByRole('button', { name: 'New notebook' }).click();
+  await nbName.fill('Never mind');
+  await nbName.press('Escape');
+  await expect(nbName).toHaveCount(0);
+  expect((await api.bootstrap()).notebooks).toHaveLength(2);
+});
+
+test('drag a page to reorder and to nest under another', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  await newPage(api, section.id, 'Alpha');
+  await newPage(api, section.id, 'Beta');
+  await newPage(api, section.id, 'Gamma');
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+  await expect(pageRow(page, 'Gamma')).toBeVisible();
+
+  // Gamma up above Alpha
+  await drag(page, pageRow(page, 'Gamma'), pageRow(page, 'Alpha'), 'upper');
+  await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Gamma', 'Alpha', 'Beta']);
+  await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Gamma', 'Alpha', 'Beta']);
+
+  // Beta a step right, where it is: a subpage of Alpha
+  await drag(page, pageRow(page, 'Beta'), pageRow(page, 'Beta'), 'middle', 40);
+  await expect(pageRow(page, 'Beta')).toHaveAttribute('aria-level', '2');
+  const alpha = (await pagesOf(api, section.id)).find((p) => p.title === 'Alpha')!;
+  await expect.poll(async () => (await pagesOf(api, section.id)).find((p) => p.title === 'Beta')?.parentPageId).toBe(alpha.id);
+  await expect(pageRow(page, 'Alpha')).toHaveAttribute('aria-expanded', 'true');
+
+  // Gamma down below Beta, a step right: Alpha's second subpage
+  await drag(page, pageRow(page, 'Gamma'), pageRow(page, 'Beta'), 'lower', 40);
+  await expect(pageRow(page, 'Gamma')).toHaveAttribute('aria-level', '2');
+  await expect.poll(() => order(api, section.id, alpha.id)).toEqual(['Beta', 'Gamma']);
+
+  // And back out, a step left, below Alpha's subpages
+  await drag(page, pageRow(page, 'Gamma'), pageRow(page, 'Gamma'), 'middle', -40);
+  await expect(pageRow(page, 'Gamma')).toHaveAttribute('aria-level', '1');
+  await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Alpha', 'Gamma']);
+
+  // The click that ended each drag opened nothing: the welcome page is still the one open
+  await expect(heading(page, 'Welcome to Daedalus')).toBeVisible();
+});
+
+test('nesting beyond two levels is refused', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const alpha = await newPage(api, section.id, 'Alpha');
+  const beta = await newPage(api, section.id, 'Beta', alpha.id);
+  await newPage(api, section.id, 'Gamma', beta.id);
+  const delta = await newPage(api, section.id, 'Delta', beta.id);
+  await openApp(page, `/n/${notebook.id}/s/${section.id}/p/${delta.id}`);
+  await expect(heading(page, 'Delta')).toBeVisible();
+  await expect(pageRow(page, 'Delta')).toHaveAttribute('aria-level', '3');
+
+  // By keyboard: Delta under Gamma would be a third level
+  await page.keyboard.press('Control+Alt+BracketRight');
+  await expect(snackbar(page)).toContainText('Subpages go only two levels deep.');
+
+  // By drag: Delta a step right, and Alpha (two levels under it) under the welcome page
+  await drag(page, pageRow(page, 'Delta'), pageRow(page, 'Delta'), 'middle', 40);
+  await expect(snackbar(page)).toContainText('Subpages go only two levels deep.');
+  await drag(page, pageRow(page, 'Alpha'), pageRow(page, 'Alpha'), 'middle', 40);
+  await expect(snackbar(page)).toContainText('Subpages go only two levels deep.');
+
+  const pages = await pagesOf(api, section.id);
+  expect(pages.find((p) => p.id === delta.id)?.parentPageId).toBe(beta.id);
+  expect(pages.find((p) => p.id === alpha.id)?.parentPageId).toBeNull();
+  await expect(pageRow(page, 'Delta')).toHaveAttribute('aria-level', '3');
+  await expect(pageRow(page, 'Alpha')).toHaveAttribute('aria-level', '1');
+
+  // One level is fine: Delta out a level, by keyboard, lands right after Beta
+  await page.keyboard.press('Control+Alt+BracketLeft');
+  await expect(pageRow(page, 'Delta')).toHaveAttribute('aria-level', '2');
+  await expect.poll(() => order(api, section.id, alpha.id)).toEqual(['Beta', 'Delta']);
+  // And back in: Beta's last subpage again
+  await page.keyboard.press('Control+Alt+BracketRight');
+  await expect(pageRow(page, 'Delta')).toHaveAttribute('aria-level', '3');
+  await expect.poll(() => order(api, section.id, beta.id)).toEqual(['Gamma', 'Delta']);
+});
+
+test('Move to… another section carries subpages', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const other = await api.post<Notebook>('/api/notebooks', { name: 'Other', color: 'teal' });
+  const elsewhere = await api.post<Section>('/api/sections', { notebookId: other.id, name: 'Elsewhere', color: 'grape' });
+  const parent = await newPage(api, section.id, 'Parent');
+  const child = await newPage(api, section.id, 'Child', parent.id);
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+
+  await openMenu(pageRow(page, 'Parent'));
+  await page.getByRole('menuitem', { name: 'Move to…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Move to…' });
+  await expect(dialog).toBeVisible();
+  // The page's own section isn't a choice
+  await expect(dialog.getByRole('radio', { name: 'Quick notes' })).toBeDisabled();
+  await dialog.getByRole('radio', { name: 'Elsewhere' }).check();
+  await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(pageRow(page, 'Parent')).toHaveCount(0);
+  await expect(pageRow(page, 'Child')).toHaveCount(0);
+  await expect
+    .poll(async () => (await pagesOf(api, elsewhere.id)).map((p) => [p.title, p.parentPageId]).sort())
+    .toEqual([
+      ['Child', parent.id],
+      ['Parent', null],
+    ]);
+  expect((await pagesOf(api, section.id)).map((p) => p.title)).toEqual(['Welcome to Daedalus']);
+
+  // In the other notebook, with its subpage under it
+  await notebooksCol(page).getByRole('button', { name: 'Other', exact: true }).click();
+  await expect(sectionsCol(page).getByRole('button', { name: 'Elsewhere', exact: true })).toHaveAttribute('aria-current', 'true');
+  await expect(heading(page, 'Parent')).toBeVisible();
+  await expect(pageRow(page, 'Child')).toHaveAttribute('aria-level', '2');
+  expect(child.id).toBeTruthy();
+});
+
+test('Delete sends to Trash (gone from the list; GET /api/trash has it)', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const unwanted = await newPage(api, section.id, 'Unwanted page');
+  const old = await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Old section', color: 'brown' });
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+
+  await openMenu(pageRow(page, 'Unwanted page'));
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(pageRow(page, 'Unwanted page')).toHaveCount(0);
+  await expect(snackbar(page)).toContainText('Page moved to Trash');
+  await expect
+    .poll(async () => (await api.get<TrashEntry[]>('/api/trash')).map((t) => [t.kind, t.id]))
+    .toContainEqual(['page', unwanted.id]);
+
+  const oldRow = sectionsCol(page).getByRole('button', { name: 'Old section', exact: true });
+  await openMenu(oldRow);
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(oldRow).toHaveCount(0);
+  await expect(snackbar(page)).toContainText('Section moved to Trash');
+  await expect
+    .poll(async () => (await api.get<TrashEntry[]>('/api/trash')).map((t) => [t.kind, t.id]))
+    .toContainEqual(['section', old.id]);
+  // The section that was open stays open
+  await expect(heading(page, 'Welcome to Daedalus')).toBeVisible();
+});
+
+test('returning to a section opens its last page', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  await newPage(api, section.id, 'Alpha');
+  const beta = await newPage(api, section.id, 'Beta');
+  const second = await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Second', color: 'cyan' });
+  await newPage(api, second.id, 'Other page');
+  await openApp(page);
+  await expect(heading(page, 'Welcome to Daedalus')).toBeVisible();
+
+  await pageRow(page, 'Beta').click();
+  await expect(heading(page, 'Beta')).toBeVisible();
+  await expect(pageRow(page, 'Beta')).toHaveAttribute('aria-selected', 'true');
+
+  const secs = sectionsCol(page);
+  await secs.getByRole('button', { name: 'Second', exact: true }).click();
+  await expect(heading(page, 'Other page')).toBeVisible();
+
+  await secs.getByRole('button', { name: 'Quick notes', exact: true }).click();
+  await expect(heading(page, 'Beta')).toBeVisible();
+  await expect(page).toHaveURL(`/n/${notebook.id}/s/${section.id}/p/${beta.id}`);
+
+  // Remembered in this browser, across a reload
+  await page.reload();
+  await secs.getByRole('button', { name: 'Second', exact: true }).click();
+  await expect(heading(page, 'Other page')).toBeVisible();
+  await secs.getByRole('button', { name: 'Quick notes', exact: true }).click();
+  await expect(heading(page, 'Beta')).toBeVisible();
+});
+
+test('rail and hidden modes', async ({ page, api }) => {
+  await firstRun(api);
+  await openApp(page);
+  const shell = page.locator('.shell');
+  const width = () => notebooksCol(page).evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await expect(shell).toHaveAttribute('data-nav', 'full');
+  await expect.poll(width).toBe(192);
+
+  // The menu button collapses the drawer to a rail: the notebooks stay, as discs over short labels
+  await page.getByRole('button', { name: 'Collapse notebooks' }).click();
+  await expect(shell).toHaveAttribute('data-nav', 'rail');
+  await expect.poll(width).toBe(80);
+  await expect(notebooksCol(page).getByRole('button', { name: 'My notebook', exact: true })).toBeVisible();
+  await expect(notebooksCol(page).getByRole('button', { name: 'New notebook' })).toBeVisible();
+  await expect(sectionsCol(page).getByRole('button', { name: 'Quick notes', exact: true })).toBeVisible();
+
+  // Ctrl+\ hides all navigation; the sheet bar then says where the page is
+  await page.keyboard.press('Control+Backslash');
+  await expect(shell).toHaveAttribute('data-nav', 'hidden');
+  await expect(notebooksCol(page)).toBeHidden();
+  await expect(sectionsCol(page)).toBeHidden();
+  const trail = page.getByRole('navigation', { name: 'Location' });
+  await expect(trail.getByRole('button', { name: 'My notebook' })).toBeVisible();
+  await expect(trail.getByRole('button', { name: 'Quick notes' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Show navigation' })).toBeVisible();
+
+  // …and shows it again as it was (the rail), not the full drawer
+  await page.keyboard.press('Control+Backslash');
+  await expect(shell).toHaveAttribute('data-nav', 'rail');
+  await expect(trail).toBeHidden();
+
+  // A reload while hidden keeps it hidden, and still knows to come back as the rail
+  await page.keyboard.press('Control+Backslash');
+  await expect(shell).toHaveAttribute('data-nav', 'hidden');
+  await page.reload();
+  await expect(shell).toHaveAttribute('data-nav', 'hidden');
+  await page.keyboard.press('Control+Backslash');
+  await expect(shell).toHaveAttribute('data-nav', 'rail');
+
+  // The trail shows the navigation too; the menu button opens the drawer again
+  await page.getByRole('button', { name: 'Hide navigation' }).click();
+  await expect(shell).toHaveAttribute('data-nav', 'hidden');
+  await trail.getByRole('button', { name: 'Quick notes' }).click();
+  await expect(shell).toHaveAttribute('data-nav', 'rail');
+  await page.getByRole('button', { name: 'Expand notebooks' }).click();
+  await expect(shell).toHaveAttribute('data-nav', 'full');
+  await expect.poll(width).toBe(192);
+});
+
+test('columns resize at their edge and keep their widths', async ({ page, api }) => {
+  await firstRun(api);
+  await openApp(page);
+  const secWidth = () => sectionsCol(page).evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await expect.poll(secWidth).toBe(176);
+
+  const handle = page.getByRole('separator', { name: 'Resize sections' });
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(secWidth).toBe(216);
+
+  await page.reload();
+  await expect.poll(secWidth).toBe(216);
+
+  // The keyboard moves it in 8 px steps; a double-click puts it back
+  await handle.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(secWidth).toBe(208);
+  await handle.dblclick();
+  await expect.poll(secWidth).toBe(176);
+});
+
+test('Ctrl+Alt+N makes a page after the current one, at its level', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const alpha = await newPage(api, section.id, 'Alpha');
+  const beta = await newPage(api, section.id, 'Beta', alpha.id);
+  await newPage(api, section.id, 'Gamma', alpha.id);
+  await openApp(page, `/n/${notebook.id}/s/${section.id}/p/${beta.id}`);
+  await expect(heading(page, 'Beta')).toBeVisible();
+
+  await page.keyboard.press('Control+Alt+KeyN');
+  await expect(heading(page, 'Untitled page')).toBeVisible();
+  await expect(pageRow(page, 'Untitled page')).toHaveAttribute('aria-level', '2');
+  await expect.poll(() => order(api, section.id, alpha.id)).toEqual(['Beta', '', 'Gamma']);
+
+  // The "New page" button adds one at the end of the section
+  await page.getByRole('region', { name: 'Pages' }).getByRole('button', { name: 'New page' }).first().click();
+  await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Alpha', '']);
+  await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Alpha', 'Beta', 'Untitled page', 'Gamma', 'Untitled page']);
+});

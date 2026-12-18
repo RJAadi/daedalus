@@ -4,6 +4,9 @@
   sections and pages panel and the page sheet — kept live by the event stream
   (lib/live.ts: the stream opens first, and every open bootstraps).
 
+  The navigation (nav/NavColumns.svelte) shows full, as a rail, or hidden;
+  hidden, the sheet bar says where the page is (notebook › section).
+
   The address says what is open (/n/:notebook/s/:section/p/:page). It is
   resolved against the tree whenever either changes: an address that is out
   of date (a page gone to Trash, another browser's link) is corrected in
@@ -15,12 +18,13 @@
   import { api, ApiError } from '../lib/api.ts';
   import { formatPageDate } from '../lib/dates.ts';
   import { installShortcuts, keyShortcuts, shortcutLabel } from '../lib/keyboard.ts';
-  import { getPrefs, setPrefs, type NavMode } from '../lib/prefs.ts';
+  import { getPrefs, setPrefs, type NavMode, type NavWidths } from '../lib/prefs.ts';
   import { formatRoute, router, type Route } from '../lib/router.svelte.ts';
   import { SIGNED_OUT_ALL, session } from '../lib/session.svelte.ts';
   import { goLive } from '../lib/live.ts';
   import { app, type Current } from '../lib/state.svelte.ts';
   import { motion } from '../motion/motion.svelte.ts';
+  import NavColumns from '../nav/NavColumns.svelte';
   import { followAppearance } from '../theme/live.svelte.ts';
   import Button from '../ui/Button.svelte';
   import ConfirmHost from '../ui/ConfirmHost.svelte';
@@ -39,6 +43,7 @@
 
   const prefs = $state(getPrefs());
   const reduced = $derived(motion.reduced);
+  let nav = $state<NavColumns>();
 
   onMount(async () => {
     // With a passcode set and no session here, Login first (the one route that never refuses)
@@ -66,8 +71,10 @@
     });
     const stopShortcuts = installShortcuts({
       search: () => {},
-      newPage: () => {},
-      navCycle: () => setNavMode(NEXT_MODE[prefs.navMode]),
+      newPage: () => nav?.newPage(),
+      nestPage: () => nav?.nest(),
+      unnestPage: () => nav?.unnest(),
+      toggleNav: toggleHidden,
     });
     live = {
       stop: () => {
@@ -176,27 +183,41 @@
 
   // ---- The navigation: drawer, rail or hidden ----
 
-  const NEXT_MODE: Record<NavMode, NavMode> = { full: 'rail', rail: 'hidden', hidden: 'full' };
-
-  /** The mode the navigation was in before it was hidden, to show it again as it was. */
-  let navBefore: NavMode = untrack(() => (prefs.navMode === 'hidden' ? 'full' : prefs.navMode));
-
+  /** Set the mode; hiding keeps the mode it was in (prefs `navBefore`), so it comes back so, a reload later too. */
   function setNavMode(mode: NavMode) {
-    if (mode === 'hidden' && prefs.navMode !== 'hidden') navBefore = prefs.navMode;
+    const was = prefs.navMode;
+    if (mode === 'hidden' && was !== 'hidden') prefs.navBefore = was;
     prefs.navMode = mode;
-    setPrefs({ navMode: mode });
+    setPrefs({ navMode: mode, navBefore: prefs.navBefore });
   }
 
-  /** The menu button: the drawer collapses to a rail and opens again; hidden navigation comes back. */
+  /** The menu button: the drawer collapses to a rail and opens again; hidden navigation comes back as it was. */
   function toggleRail() {
-    setNavMode(prefs.navMode === 'full' ? 'rail' : prefs.navMode === 'rail' ? 'full' : navBefore);
+    setNavMode(prefs.navMode === 'full' ? 'rail' : prefs.navMode === 'rail' ? 'full' : prefs.navBefore);
   }
 
+  /** Ctrl+\ and the sheet bar's button: hide the navigation, or show it again as it was. */
   function toggleHidden() {
-    setNavMode(prefs.navMode === 'hidden' ? navBefore : 'hidden');
+    setNavMode(prefs.navMode === 'hidden' ? prefs.navBefore : 'hidden');
   }
 
-  // The columns' widths (resizable later), for the shell and the top bar's start alike
+  function resize(key: keyof NavWidths, width: number, save: boolean) {
+    prefs.navWidths[key] = width;
+    if (save) setPrefs({ navWidths: $state.snapshot(prefs.navWidths) });
+  }
+
+  function collapse(ids: Id[]) {
+    prefs.collapsedPages = ids;
+    setPrefs({ collapsedPages: [...ids] });
+  }
+
+  const crumbs = $derived.by(() => {
+    const nb = app.current.notebookId ? app.notebooks.get(app.current.notebookId) : undefined;
+    const section = app.current.sectionId ? app.sections.get(app.current.sectionId) : undefined;
+    return [nb, section].filter((x) => !!x).map((x) => ({ id: x.id, name: x.name, color: x.color }));
+  });
+
+  // The columns' widths, for the shell and the top bar's start alike
   $effect(() => {
     const root = document.documentElement.style;
     root.setProperty('--nb-w', `${prefs.navWidths.notebooks}px`);
@@ -224,18 +245,16 @@
   />
 
   <div class="shell" data-nav={prefs.navMode} data-live={app.online || undefined}>
-    <nav class="nb-col" aria-label="Notebooks">
-      <div class="col-head nb-head"><h2 class="col-title">Notebooks</h2></div>
-    </nav>
-
-    <div class="lists">
-      <section class="sec-col" aria-labelledby="sec-title">
-        <div class="col-head"><h2 class="col-title" id="sec-title">Sections</h2></div>
-      </section>
-      <section class="pg-col" aria-labelledby="pg-title">
-        <div class="col-head"><h2 class="col-title" id="pg-title">Pages</h2></div>
-      </section>
-    </div>
+    <NavColumns
+      bind:this={nav}
+      mode={prefs.navMode}
+      widths={prefs.navWidths}
+      collapsed={prefs.collapsedPages}
+      {reduced}
+      oncollapse={collapse}
+      onresize={resize}
+      onexpand={() => setNavMode('full')}
+    />
 
     <main class="sheet">
       <div class="sheet-bar">
@@ -245,10 +264,20 @@
           iconSize={20}
           ariaLabel={hideLabel}
           tip={hideLabel}
-          tipHint={shortcutLabel('navCycle')}
-          keyshortcuts={keyShortcuts('navCycle')}
+          tipHint={shortcutLabel('toggleNav')}
+          keyshortcuts={keyShortcuts('toggleNav')}
           onclick={toggleHidden}
         />
+        {#if hidden && crumbs.length}
+          <nav class="crumbs" aria-label="Location">
+            {#each crumbs as crumb, i (crumb.id)}
+              {#if i}<span class="cr-sep" aria-hidden="true">›</span>{/if}
+              <button type="button" class="sl" data-tone={crumb.color} onclick={toggleHidden}>
+                <span class="cr-dot" aria-hidden="true"></span>{crumb.name}
+              </button>
+            {/each}
+          </nav>
+        {/if}
       </div>
       <div class="sheet-scroll">
         {#if page}
@@ -296,76 +325,9 @@
     --lists-cur: 0px;
   }
 
-  .shell[data-nav='hidden'] .nb-col,
-  .shell[data-nav='hidden'] .lists {
-    visibility: hidden;
-  }
-
-  /* Notebooks: an M3 navigation drawer on the frame, a rail when collapsed */
-  .nb-col {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    padding: 0 8px 8px;
-    overflow: hidden;
-  }
-
-  .shell[data-nav='rail'] .nb-col {
-    padding: 0 0 8px;
-  }
-
-  .col-head {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: space-between;
-    height: 56px;
-    padding: 0 8px 0 20px;
-  }
-
-  .nb-head {
-    padding-left: 12px;
-  }
-
-  .col-title {
-    font: 500 14px/20px var(--font-ui);
-    color: var(--md-sys-color-on-surface-variant);
-    white-space: nowrap;
-  }
-
-  .shell[data-nav='rail'] .nb-head .col-title {
-    opacity: 0;
-  }
-
-  /* Sections and pages: one lighter panel, two columns */
-  .lists {
-    display: grid;
-    grid-template-columns: var(--sec-w) var(--pg-w);
-    min-width: 0;
-    margin: 0 8px 8px 0;
-    overflow: hidden;
-    border-radius: var(--shape-xl);
-    background: var(--nav-bg);
-  }
-
-  .sec-col,
-  .pg-col {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-  }
-
-  /* The rule between the two columns, inset from the panel's rounded ends */
-  .sec-col::after {
-    content: '';
-    position: absolute;
-    top: 16px;
-    right: -0.5px;
-    bottom: 16px;
-    width: 1px;
-    background: var(--md-sys-color-outline-variant);
+  /* Resizing a column: the tracks follow the pointer at once */
+  :global(html.is-resizing) .shell {
+    transition: none;
   }
 
   /* The page: one white sheet */
@@ -390,6 +352,46 @@
     gap: 8px;
     height: 56px;
     padding: 0 12px 0 8px;
+  }
+
+  /* Where the page is, while the navigation is hidden */
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    font: 500 14px/20px var(--font-ui);
+    color: var(--md-sys-color-on-surface-variant);
+    white-space: nowrap;
+  }
+
+  .crumbs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 240px;
+    height: 32px;
+    padding: 0 8px;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--shape-sm);
+    background-color: transparent;
+    font: inherit;
+    color: inherit;
+    text-overflow: ellipsis;
+  }
+
+  .cr-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--tn);
+  }
+
+  .cr-sep {
+    color: var(--md-sys-color-on-surface-3);
   }
 
   .sheet-scroll {

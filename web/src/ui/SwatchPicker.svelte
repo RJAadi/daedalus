@@ -4,10 +4,12 @@
   will on a notebook or section, in light or dark mode. The grid is a radio group: the arrow keys,
   Home and End move, Enter or Space or a click picks and closes, Escape and
   Tab close it. The trigger shows the colour and its name (`compact`: the
-  swatch alone, for a select option's row).
+  swatch alone, for a select option's row). With `anchor` there is no
+  trigger: the grid opens at once from that element (a menu's "Colour") and
+  `onclose` hears it close.
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { FLUENT_COLOR_KEYS, type FluentColorKey } from '@daedalus/shared';
   import { colourName } from '../theme/fluent.ts';
   import Icon from './Icon.svelte';
@@ -21,9 +23,12 @@
     /** What the colour is for, such as "Colour" or "Colour of Quick notes". */
     label?: string;
     compact?: boolean;
+    /** Open from this element, with no trigger of its own. */
+    anchor?: HTMLElement | null;
+    onclose?: () => void;
   }
 
-  let { value, onchange, label = 'Colour', compact = false }: Props = $props();
+  let { value, onchange, label = 'Colour', compact = false, anchor = null, onclose }: Props = $props();
 
   const COLS = 7;
   let trigger = $state<HTMLButtonElement>();
@@ -42,14 +47,28 @@
     cells()[focusIndex]?.focus({ preventScroll: true });
   }
 
-  function close() {
+  // An anchored grid keeps the element it opened from while it closes (its owner may let go of it first)
+  const fixedAnchor = untrack(() => anchor);
+  const from = $derived(fixedAnchor ?? trigger);
+
+  onMount(() => {
+    if (fixedAnchor) void show();
+  });
+
+  function closed() {
     open = false;
-    trigger?.focus({ preventScroll: true });
+    onclose?.();
+  }
+
+  function close() {
+    closed();
+    (fixedAnchor ?? trigger)?.focus({ preventScroll: true });
   }
 
   function pick(key: FluentColorKey) {
-    close();
+    // Told before it closes: an anchored grid's owner lets go of what it was for on close
     if (key !== value) onchange(key);
+    close();
   }
 
   function onkeydown(e: KeyboardEvent, i: number) {
@@ -67,6 +86,7 @@
   }
 </script>
 
+{#if !fixedAnchor}
 <button
   bind:this={trigger}
   type="button"
@@ -84,9 +104,10 @@
     <Icon name="keyboard_arrow_down" size={20} />
   {/if}
 </button>
+{/if}
 
-{#if open && trigger}
-  <Popover anchor={trigger} {label} width={COLS * 32 + (COLS - 1) * 8 + 28} autofocus={false} onclose={() => (open = false)}>
+{#if open && from}
+  <Popover anchor={from} {label} width={COLS * 32 + (COLS - 1) * 8 + 28} autofocus={false} onclose={closed}>
     <div class="sp-grid" role="radiogroup" aria-label={label} bind:this={grid}>
       {#each FLUENT_COLOR_KEYS as key, i (key)}
         {@const on = key === value}
