@@ -26,6 +26,10 @@ import * as settingsRoute from './routes/settings.ts';
 import * as authRoute from './routes/auth.ts';
 import * as securityRoute from './routes/security.ts';
 import * as aboutRoute from './routes/about.ts';
+import * as notebooksRoute from './routes/notebooks.ts';
+import * as sectionsRoute from './routes/sections.ts';
+import * as pagesRoute from './routes/pages.ts';
+import * as trashRoute from './routes/trash.ts';
 
 export interface AppDeps {
   db: DatabaseSync;
@@ -245,6 +249,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   eventsRoute.register(app, routeDeps);
   settingsRoute.register(app, routeDeps);
   aboutRoute.register(app, routeDeps);
+  notebooksRoute.register(app, routeDeps);
+  sectionsRoute.register(app, routeDeps);
+  pagesRoute.register(app, routeDeps);
+  trashRoute.register(app, routeDeps);
 
   // Static file serving (SPA and draw.io)
   const webRoot = deps.webRoot || getDefaultWebRoot();

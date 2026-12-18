@@ -94,6 +94,7 @@ export function create(db: DatabaseSync, input: PageInput, now: ISO): Page {
       title: input.title,
       pageDate: input.pageDate ?? now,
       position: endPosition(db, TABLE, 'section_id = ? AND parent_page_id IS ?', input.sectionId, parent?.id ?? null),
+      version: 0,
       createdAt: now,
       updatedAt: now,
     });

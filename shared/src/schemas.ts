@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 import type { Settings } from './types';
+import { FLUENT_COLOR_KEYS } from './types';
 
 // ULID validation regex (26 characters, Crockford's Base32)
 const ULID_REGEX = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/;
@@ -17,6 +18,11 @@ export const SESSION_DAYS = { min: 1, max: 365 } as const;
 
 // Helper to validate ULID format
 const ulidSchema = z.string().regex(ULID_REGEX, 'Must be a valid ULID');
+
+// Helper to validate Fluent color keys
+const colorSchema = z.string().refine((val) => FLUENT_COLOR_KEYS.includes(val as any), {
+  message: 'Must be a valid Fluent color key',
+});
 
 // Helper to validate coordinates
 const coordSchema = z
@@ -45,45 +51,42 @@ const docJSONSchema: z.ZodType<any> = z.object({
 // Notebook schemas
 export const NotebookCreateSchema = z.object({
   name: z.string().min(1),
-  color: z.string(),
-});
+  color: colorSchema,
+}).strict();
 
 export const NotebookPatchSchema = z.object({
   name: z.string().min(1).optional(),
-  color: z.string().optional(),
-  position: z.string().optional(),
-});
+  color: colorSchema.optional(),
+}).strict();
 
 // Section schemas
 export const SectionCreateSchema = z.object({
   notebookId: ulidSchema,
   name: z.string().min(1),
-  color: z.string(),
-});
+  color: colorSchema,
+}).strict();
 
 export const SectionPatchSchema = z.object({
   name: z.string().min(1).optional(),
-  color: z.string().optional(),
-  position: z.string().optional(),
-});
+  color: colorSchema.optional(),
+}).strict();
 
 // Page schemas
 export const PageCreateSchema = z.object({
   sectionId: ulidSchema,
   title: z.string(),
   parentPageId: ulidSchema.nullable().optional(),
-});
+}).strict();
 
 export const PagePatchSchema = z.object({
   title: z.string().optional(),
-  position: z.string().optional(),
-});
+}).strict();
 
 export const PageMoveSchema = z.object({
   sectionId: ulidSchema,
   parentPageId: ulidSchema.nullable(),
   after: ulidSchema.nullable(),
-});
+}).strict();
 
 // Box schemas
 export const BoxCreateSchema = z.object({
@@ -185,6 +188,9 @@ export const SettingsPatchSchema = z
       .optional(),
   })
   .partial();
+
+// Trash schemas
+export const TrashKindSchema = z.enum(['notebook', 'section', 'page']);
 
 // Export href validation for use in other modules
 export { hrefSchema };

@@ -32,6 +32,7 @@ export function create(db: DatabaseSync, input: SectionInput, now: ISO): Section
     name: input.name,
     color: input.color,
     position: endPosition(db, TABLE, 'notebook_id = ?', input.notebookId),
+    version: 0,
     createdAt: now,
     updatedAt: now,
   });

@@ -111,11 +111,11 @@ describe('notebooks, sections and pages', () => {
   test('stale page patch throws VersionConflictError with current', () => {
     const { s } = tree();
     const page = pages.create(db, { sectionId: s.id, title: 'Draft' }, at(0));
-    expect(page.version).toBe(1);
+    expect(page.version).toBe(0);
     expect(page.pageDate).toBe(at(0));
 
     const renamed = pages.patch(db, page.id, { title: 'Final' }, page.version, at(1));
-    expect(renamed).toMatchObject({ title: 'Final', version: 2, updatedAt: at(1) });
+    expect(renamed).toMatchObject({ title: 'Final', version: 1, updatedAt: at(1) });
 
     let error: unknown;
     try {

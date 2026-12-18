@@ -29,6 +29,7 @@ export function create(db: DatabaseSync, input: NotebookInput, now: ISO): Notebo
     name: input.name,
     color: input.color,
     position: endPosition(db, TABLE, '1 = 1'),
+    version: 0,
     createdAt: now,
     updatedAt: now,
   });
