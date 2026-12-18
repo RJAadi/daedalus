@@ -94,6 +94,8 @@ export const PageCreateSchema = z.object({
 
 export const PagePatchSchema = z.object({
   title: z.string().optional(),
+  /** The date and time shown under the title: an ISO-8601 UTC instant. */
+  pageDate: z.string().datetime().optional(),
 }).strict();
 
 export const PageMoveSchema = z.object({

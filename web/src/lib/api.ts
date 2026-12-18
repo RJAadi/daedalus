@@ -173,7 +173,9 @@ export const api = {
   pages: {
     /** 400 `too_deep` below two levels of subpages. */
     create: (body: { sectionId: Id; title: string; parentPageId?: Id | null }): Promise<Page> => send('POST', '/api/pages', body),
-    patch: (id: Id, body: { version: number; title?: string }): Promise<Page> => send('PATCH', `/api/pages/${enc(id)}`, body),
+    /** A new title, or a new date and time under it (`pageDate`, an ISO instant). */
+    patch: (id: Id, body: { version: number; title?: string; pageDate?: string }): Promise<Page> =>
+      send('PATCH', `/api/pages/${enc(id)}`, body),
     remove: (id: Id): Promise<Ok> => send('DELETE', `/api/pages/${enc(id)}`),
     /** After `after` (null: first) under `parentPageId` in `sectionId`; the pages whose place changed come back. */
     move: (id: Id, body: { sectionId: Id; parentPageId: Id | null; after: Id | null }): Promise<Page[]> =>

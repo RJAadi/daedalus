@@ -16,7 +16,6 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import type { Id } from '@daedalus/shared';
   import { api, ApiError } from '../lib/api.ts';
-  import { formatPageDate } from '../lib/dates.ts';
   import { installShortcuts, keyShortcuts, shortcutLabel } from '../lib/keyboard.ts';
   import { getPrefs, setPrefs, type NavMode, type NavWidths } from '../lib/prefs.ts';
   import { formatRoute, router, type Route } from '../lib/router.svelte.ts';
@@ -25,6 +24,8 @@
   import { app, type Current } from '../lib/state.svelte.ts';
   import { motion } from '../motion/motion.svelte.ts';
   import NavColumns from '../nav/NavColumns.svelte';
+  import InsertBar from '../page/InsertBar.svelte';
+  import PageView from '../page/PageView.svelte';
   import { followAppearance } from '../theme/live.svelte.ts';
   import Button from '../ui/Button.svelte';
   import ConfirmHost from '../ui/ConfirmHost.svelte';
@@ -44,6 +45,9 @@
   const prefs = $state(getPrefs());
   const reduced = $derived(motion.reduced);
   let nav = $state<NavColumns>();
+  let view = $state<PageView>();
+  /** The page is scrolled down: the sheet bar shows its lower edge. */
+  let scrolled = $state(false);
 
   onMount(async () => {
     // With a passcode set and no session here, Login first (the one route that never refuses)
@@ -257,7 +261,7 @@
     />
 
     <main class="sheet">
-      <div class="sheet-bar">
+      <div class="sheet-bar" class:is-scrolled={scrolled && !!page}>
         <IconButton
           size="sm"
           icon={hidden ? 'left_panel_open' : 'left_panel_close'}
@@ -278,15 +282,18 @@
             {/each}
           </nav>
         {/if}
-      </div>
-      <div class="sheet-scroll">
+        <span class="spacer"></span>
         {#if page}
-          <header class="page-head">
-            <h1 class="page-title">{page.title || 'Untitled page'}</h1>
-            <p class="page-date tnum">{formatPageDate(page.pageDate)}</p>
-          </header>
+          <InsertBar oninsert={(kind) => view?.insert(kind)} />
         {/if}
       </div>
+      {#if page}
+        {#key page.id}
+          <PageView bind:this={view} {page} onscrolled={(s) => (scrolled = s)} />
+        {/key}
+      {:else}
+        <div class="sheet-empty"></div>
+      {/if}
     </main>
   </div>
 {:else if loadError}
@@ -352,6 +359,15 @@
     gap: 8px;
     height: 56px;
     padding: 0 12px 0 8px;
+    transition: box-shadow var(--dur-short4) linear;
+  }
+
+  .sheet-bar.is-scrolled {
+    box-shadow: 0 1px 0 var(--md-sys-color-outline-variant);
+  }
+
+  .spacer {
+    flex: 1 1 auto;
   }
 
   /* Where the page is, while the navigation is hidden */
@@ -394,31 +410,8 @@
     color: var(--md-sys-color-on-surface-3);
   }
 
-  .sheet-scroll {
-    position: relative;
+  .sheet-empty {
     flex: 1 1 auto;
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-
-  .page-head {
-    flex: none;
-    height: var(--head-h);
-    padding: 12px 40px 0;
-  }
-
-  .page-title {
-    overflow: hidden;
-    font: 500 32px/40px var(--font-ui);
-    color: var(--md-sys-color-on-surface);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .page-date {
-    margin-top: 4px;
-    font: 400 14px/20px var(--font-ui);
-    color: var(--md-sys-color-on-surface-3);
   }
 
   /* ---- Loading, and a first load that failed ---- */

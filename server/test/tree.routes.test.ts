@@ -486,6 +486,35 @@ describe('tree routes', () => {
       await close();
     });
 
+    it('PATCH /api/pages/:id sets the page date (an ISO instant), and refuses one that is not', async () => {
+      const { app, db, clock, close } = makeApp();
+      await seed(db, clock);
+
+      const notebook = (await app.inject({ method: 'POST', url: '/api/notebooks', payload: { name: 'Work', color: 'blue' } })).json<Notebook>();
+      const section = (
+        await app.inject({ method: 'POST', url: '/api/sections', payload: { notebookId: notebook.id, name: 'Infra', color: 'teal' } })
+      ).json<Section>();
+      const page = (await app.inject({ method: 'POST', url: '/api/pages', payload: { sectionId: section.id, title: 'Dated' } })).json<Page>();
+
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/api/pages/${page.id}`,
+        payload: { pageDate: '2025-04-25T16:59:00.000Z', version: page.version },
+      });
+      expect(response.statusCode).toBe(200);
+      const updated = response.json<Page>();
+      expect(updated.pageDate).toBe('2025-04-25T16:59:00.000Z');
+      expect(updated.title).toBe('Dated');
+      expect(updated.version).toBe(1);
+
+      for (const pageDate of ['yesterday', '2025-04-25', 12]) {
+        const bad = await app.inject({ method: 'PATCH', url: `/api/pages/${page.id}`, payload: { pageDate, version: updated.version } });
+        expect(bad.statusCode).toBe(400);
+      }
+
+      await close();
+    });
+
     it('PATCH /api/pages/:id returns 409 on stale version', async () => {
       const { app, db, clock, close } = makeApp();
       await seed(db, clock);

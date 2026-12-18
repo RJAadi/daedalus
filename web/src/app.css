@@ -45,6 +45,9 @@
   --sec-w: 176px;
   --pg-w: 216px;
   --head-h: 112px;
+  /* A box's padding: the 16 px grip strip on top, 8 px on the other sides */
+  --box-pad-top: 16px;
+  --box-pad: 8px;
 
   /* The page's 8 px snap grid, and the backgrounds drawn on it */
   --grid: 8px;
