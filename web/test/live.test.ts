@@ -1,0 +1,83 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/svelte';
+import { api } from '../src/lib/api.ts';
+import { goLive } from '../src/lib/live.ts';
+import { AppState } from '../src/lib/state.svelte.ts';
+import SaveStatus from '../src/app/SaveStatus.svelte';
+import { bootstrap, notebook } from './fixtures/tree.ts';
+
+/** A stand-in EventSource the test opens, fails and feeds by hand. */
+class FakeSource {
+  static all: FakeSource[] = [];
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onopen: (() => void) | null = null;
+  closed = false;
+  constructor(public url: string) {
+    FakeSource.all.push(this);
+  }
+  close() {
+    this.closed = true;
+  }
+}
+const latest = () => FakeSource.all[FakeSource.all.length - 1];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  FakeSource.all = [];
+  vi.stubGlobal('EventSource', FakeSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  document.body.innerHTML = '';
+});
+
+describe('going live', () => {
+  it('the first open boots: the stream is subscribed before the bootstrap is asked for, and every open after a drop boots again', async () => {
+    const get = vi.spyOn(api, 'bootstrap').mockResolvedValue(bootstrap({ notebooks: [notebook('nb')] }));
+    const onDrop = vi.fn();
+    const app = new AppState();
+    const stop = goLive(app, { onDrop });
+    expect(FakeSource.all).toHaveLength(1);
+    expect(get).not.toHaveBeenCalled();
+    expect(app.online).toBe(false);
+
+    latest().onopen!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(app.booted).toBe(true);
+    expect(app.online).toBe(true);
+
+    // Events reach the tree
+    latest().onmessage!({ data: JSON.stringify({ type: 'upsert', entity: 'notebook', data: notebook('two', { position: 'a1' }) }) });
+    expect([...app.notebooks.keys()]).toEqual(['nb', 'two']);
+
+    // A drop: Offline, and the app asks whether it is still signed in; the next open boots again
+    latest().onerror!();
+    expect(app.online).toBe(false);
+    expect(onDrop).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    latest().onopen!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(app.online).toBe(true);
+
+    stop();
+    expect(latest().closed).toBe(true);
+    expect(app.online).toBe(false);
+  });
+});
+
+describe('the save status', () => {
+  it('says Saved, Saving… or Offline', async () => {
+    const { rerender } = render(SaveStatus, { props: { saving: 0, online: true } });
+    expect(screen.getByRole('status').textContent?.trim()).toBe('Saved');
+    await rerender({ saving: 1, online: true });
+    expect(screen.getByRole('status').textContent?.trim()).toBe('Saving…');
+    await rerender({ saving: 1, online: false });
+    expect(screen.getByRole('status').textContent?.trim()).toBe('Offline');
+  });
+});

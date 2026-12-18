@@ -1,6 +1,7 @@
 /**
  * The shell: the first run opens the welcome page, a passcode puts Login in
- * front of the app, and light or dark follows the theme setting, live.
+ * front of the app, light or dark follows the theme setting, live, and the
+ * tree stays in step with the server through a restart.
  */
 
 import { expect, mode, openApp, test } from './fixtures.ts';
@@ -85,4 +86,26 @@ test('light/dark follows the setting', async ({ page, api }) => {
   await page.reload();
   await expect.poll(() => mode(page)).toBe('dark');
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+});
+
+test('the tree stays in step: a change right after opening, and changes while the server was away', async ({ page, api, server }) => {
+  const welcome = (await api.bootstrap()).pages.find((p) => p.title === 'Welcome to Daedalus')!;
+  await openApp(page);
+  const top = page.getByRole('banner');
+  const title = page.getByRole('heading', { level: 1 });
+
+  // Straight after opening: the stream is already subscribed
+  const renamed = await api.patch<{ version: number }>(`/api/pages/${welcome.id}`, { version: welcome.version, title: 'Start here' });
+  await expect(title).toHaveText('Start here');
+  await expect(page).toHaveTitle('Start here · Daedalus');
+
+  // The server goes away: Offline
+  await server.stopServer();
+  await expect(top.getByRole('status')).toHaveText('Offline');
+
+  // Back, with a change this page never heard as an event (made before it reconnected)
+  await server.startServer();
+  await api.patch(`/api/pages/${welcome.id}`, { version: renamed.version, title: 'Changed while away' });
+  await expect(title).toHaveText('Changed while away', { timeout: 15_000 });
+  await expect(top.getByRole('status')).toHaveText('Saved');
 });

@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, type ServerEvent } from '@daedalus/shared';
+import { DEFAULT_SETTINGS, type Bootstrap, type ServerEvent } from '@daedalus/shared';
 import { AppState } from '../src/lib/state.svelte.ts';
-import { api } from '../src/lib/api.ts';
+import { api, ApiError } from '../src/lib/api.ts';
 import { bootstrap, notebook, page, section } from './fixtures/tree.ts';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 /** Work › Identity with a page, its subpage and the subpage's own subpage, and a sibling page. */
 function loaded(): AppState {
@@ -135,6 +138,129 @@ describe('state.test.ts', () => {
       app.applyEvent({ type: 'delete', entity: 'page', id: 'q1' });
       expect(app.resolve({ name: 'section', notebookId: 'nb', sectionId: 'other' })).toEqual({ notebookId: 'nb', sectionId: 'other', pageId: null });
       expect(new AppState().resolve({ name: 'home' })).toEqual({ notebookId: null, sectionId: null, pageId: null });
+    });
+  });
+
+  describe('the tree and the stream, while a bootstrap is out', () => {
+    const AT = '2026-12-18T09:41:00.000Z';
+    const tree = (pages: ReturnType<typeof page>[]) => bootstrap({ notebooks: [notebook('nb')], sections: [section('sec', 'nb')], pages });
+
+    /** A bootstrap the test answers (or fails) by hand. */
+    function held() {
+      let answer!: (b: Bootstrap) => void;
+      let fail!: (e: unknown) => void;
+      const promise = new Promise<Bootstrap>((resolve, reject) => {
+        answer = resolve;
+        fail = reject;
+      });
+      return { promise, answer, fail };
+    }
+
+    it('an event that arrives during an in-flight bootstrap survives the bootstrap', async () => {
+      const out = held();
+      vi.spyOn(api, 'bootstrap').mockReturnValueOnce(out.promise);
+      const app = new AppState();
+      const booting = app.boot();
+      // While it is out: a page is made, another goes to Trash
+      app.applyEvent({ type: 'upsert', entity: 'page', data: page('new', 'sec') });
+      app.applyEvent({ type: 'upsert', entity: 'page', data: page('p4', 'sec', { deletedAt: AT, version: 2 }) });
+      // The snapshot was taken before either
+      out.answer(tree([page('p1', 'sec'), page('p4', 'sec')]));
+      await booting;
+      expect(ids(app.pagesOf('sec')).sort()).toEqual(['new', 'p1']);
+    });
+
+    it('an older snapshot never overwrites a newer row', async () => {
+      const out = held();
+      vi.spyOn(api, 'bootstrap').mockReturnValueOnce(out.promise);
+      const app = new AppState();
+      const booting = app.boot();
+      app.applyEvent({ type: 'upsert', entity: 'page', data: page('p1', 'sec', { title: 'Renamed', version: 3 }) });
+      // Trashed and restored meanwhile: the snapshot already has it back
+      app.applyEvent({ type: 'upsert', entity: 'page', data: page('p4', 'sec', { deletedAt: AT, version: 6 }) });
+      app.applyEvent({ type: 'upsert', entity: 'page', data: page('p4', 'sec', { version: 7 }) });
+      out.answer(tree([page('p1', 'sec', { title: 'Before', version: 2 }), page('p4', 'sec', { version: 7 })]));
+      await booting;
+      expect(app.pages.get('p1')).toMatchObject({ title: 'Renamed', version: 3 });
+      expect(app.pages.get('p4')?.version).toBe(7);
+      // A late copy of the trash event doesn't take the restored page out again
+      app.applyEvent({ type: 'upsert', entity: 'page', data: page('p4', 'sec', { deletedAt: AT, version: 6 }) });
+      expect(app.pages.has('p4')).toBe(true);
+    });
+
+    it('a newer bootstrap that fails leaves an older one that answers to load', async () => {
+      const older = held();
+      vi.spyOn(api, 'bootstrap').mockReturnValueOnce(older.promise).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      const app = new AppState();
+      const one = app.boot();
+      await expect(app.boot()).rejects.toThrow('Failed to fetch');
+      older.answer(tree([page('p1', 'sec')]));
+      await one;
+      expect(app.booted).toBe(true);
+      expect(ids(app.pagesOf('sec'))).toEqual(['p1']);
+    });
+
+    it('a failed re-bootstrap retries, and the save status says Offline until it succeeds', async () => {
+      vi.useFakeTimers();
+      const get = vi
+        .spyOn(api, 'bootstrap')
+        .mockResolvedValueOnce(bootstrap({ notebooks: [notebook('old')] }))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockRejectedValueOnce(new ApiError(503, { error: 'unavailable' }))
+        .mockResolvedValueOnce(bootstrap({ notebooks: [notebook('new')] }));
+      const app = new AppState();
+      app.connected = true;
+      app.resync();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(app.online).toBe(true);
+      expect([...app.notebooks.keys()]).toEqual(['old']);
+
+      // A backup restored: the re-bootstrap fails, and again
+      app.applyEvent({ type: 'reset' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(app.online).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(get).toHaveBeenCalledTimes(3);
+      expect(app.online).toBe(false);
+      expect([...app.notebooks.keys()]).toEqual(['old']);
+
+      // Then it answers
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(get).toHaveBeenCalledTimes(4);
+      expect(app.online).toBe(true);
+      expect([...app.notebooks.keys()]).toEqual(['new']);
+    });
+
+    it('a 401 ends the session rather than retrying; a closed stream waits for its next open', async () => {
+      vi.useFakeTimers();
+      const get = vi.spyOn(api, 'bootstrap').mockRejectedValue(new ApiError(401, { error: 'unauthorized' }));
+      const app = new AppState();
+      app.connected = true;
+      app.resync();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(get).toHaveBeenCalledTimes(1);
+
+      get.mockRejectedValue(new TypeError('Failed to fetch'));
+      app.resync();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get).toHaveBeenCalledTimes(2);
+      app.connected = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+
+    it('signing out empties the tree and drops a bootstrap still out', async () => {
+      const out = held();
+      vi.spyOn(api, 'bootstrap').mockResolvedValueOnce(tree([page('p1', 'sec')])).mockReturnValueOnce(out.promise);
+      const app = new AppState();
+      await app.boot();
+      const late = app.boot();
+      app.unload();
+      expect([app.booted, app.notebooks.size, app.pages.size]).toEqual([false, 0, 0]);
+      out.answer(tree([page('p1', 'sec')]));
+      await late;
+      expect(app.booted).toBe(false);
     });
   });
 });

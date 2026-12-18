@@ -346,10 +346,14 @@ export { expect };
 
 // ---- Page helpers ----
 
-/** Open the app and wait until it has booted (the shell or Login is on screen). */
+/**
+ * Open the app and wait until it is live (the shell with its event stream
+ * open and the tree loaded, `data-live`) or Login is on screen. A change made
+ * through `api` after this reaches the page.
+ */
 export async function openApp(page: Page, path = '/'): Promise<void> {
   await page.goto(path);
-  await expect(page.locator('.shell, .login').first()).toBeVisible();
+  await expect(page.locator('.shell[data-live], .login').first()).toBeVisible();
 }
 
 /** The resolved light/dark mode on the document root. */

@@ -3,8 +3,14 @@
  * settings from the server, kept current by its events, and which notebook,
  * section and page are open.
  *
- * - `boot()` loads a bootstrap; a `reset` event (a backup restored) boots
- *   again, and a newer boot always wins over an older one still answering.
+ * - `boot()` loads a bootstrap. Events heard while it is out are applied at
+ *   once and again over its snapshot when it lands, so nothing that happened
+ *   after the snapshot was taken is lost or undone by it. A boot that answers
+ *   after a newer one has loaded, or after a reset or sign-out, is dropped.
+ * - `resync()` boots, and while that fails (short of a 401, which ends the
+ *   session) tries again with a growing backoff; the save status says
+ *   Offline meanwhile. The event stream calls it on every open (lib/live.ts),
+ *   and a `reset` event (a backup restored) calls it too.
  * - `applyEvent()` applies one server event. An upsert of a row with
  *   `deletedAt` set means it went to Trash: the row leaves the tree with
  *   everything under it (a page's subpages, a section's pages, a notebook's
@@ -17,7 +23,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { DEFAULT_SETTINGS, type Bootstrap, type Id, type Notebook, type Page, type Section, type ServerEvent, type Settings } from '@daedalus/shared';
-import { api } from './api.ts';
+import { api, ApiError } from './api.ts';
 import type { Route } from './router.svelte.ts';
 
 /** What is open: null where nothing is (an empty notebook or section, or no notebooks at all). */
@@ -37,6 +43,10 @@ function byPosition<T extends Row>(a: T, b: T): number {
 
 const NOTHING: Current = { notebookId: null, sectionId: null, pageId: null };
 
+/** The first wait before a failed bootstrap is tried again, and the longest. */
+const RETRY_MS = 1000;
+const RETRY_MAX_MS = 30_000;
+
 export class AppState {
   /** A bootstrap has been loaded. */
   booted = $state(false);
@@ -54,15 +64,28 @@ export class AppState {
 
   current = $state<Current>({ ...NOTHING });
 
-  /** Saves on their way to the server, and whether it can be reached (the top bar's save status). */
+  /** Saves on their way to the server (the top bar's save status says Saving…). */
   saving = $state(0);
-  online = $state(true);
+  /** The event stream is open. */
+  connected = $state(false);
+  /** The newest bootstrap failed and another try is coming; `syncError` says why. */
+  failing = $state(false);
+  syncError = $state<unknown>(null);
+  /** The server can be reached and the tree is in step with it; Offline otherwise. */
+  online = $derived(this.connected && !this.failing);
 
   /** The notebooks in order. */
   notebookList = $derived([...this.notebooks.values()].sort(byPosition));
 
   private listeners = new Set<(event: ServerEvent) => void>();
+  /** Boots asked for, the newest that loaded, and the newest a reset or sign-out made out of date. */
   private boots = 0;
+  private loadedBoot = 0;
+  private floor = 0;
+  /** Each boot still out, with the events heard since it asked: replayed over its snapshot. */
+  private heard = new Map<number, ServerEvent[]>();
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryMs = RETRY_MS;
 
   /** A notebook's sections, in order. */
   sectionsOf(notebookId: Id | null): Section[] {
@@ -90,14 +113,67 @@ export class AppState {
   }
 
   /**
-   * Fetch a bootstrap and load it. Rejects as the call does (a 401 has
-   * already ended the session); an older boot that answers after a newer one
-   * is dropped.
+   * Fetch a bootstrap and load it, then apply again every event heard while
+   * it was out (each keeps to the version rules, so a row the snapshot has
+   * newer stays). Rejects as the call does (a 401 has already ended the
+   * session). Dropped when a newer boot has loaded meanwhile, or a reset or
+   * sign-out came after it asked.
    */
   async boot(): Promise<void> {
     const mine = ++this.boots;
-    const bootstrap = await api.bootstrap();
-    if (mine === this.boots) this.load(bootstrap);
+    const heard: ServerEvent[] = [];
+    this.heard.set(mine, heard);
+    let bootstrap: Bootstrap;
+    try {
+      bootstrap = await api.bootstrap();
+    } finally {
+      this.heard.delete(mine);
+    }
+    if (mine <= this.loadedBoot || mine <= this.floor) return;
+    this.loadedBoot = mine;
+    this.load(bootstrap);
+    for (const event of heard) this.applyToTree(event);
+    this.failing = false;
+    this.syncError = null;
+    this.retryMs = RETRY_MS;
+  }
+
+  /** Bring the tree in step with the server, trying again while that fails (see the top of this file). */
+  resync(): void {
+    this.stopRetry();
+    const mine = this.boots + 1;
+    this.boot().catch((error: unknown) => {
+      // A newer boot decides; a 401 has put up Login
+      if (mine !== this.boots || (error instanceof ApiError && error.status === 401)) return;
+      this.failing = true;
+      this.syncError = error;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        // A closed stream boots again when it opens
+        if (this.connected) this.resync();
+      }, this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 1.5, RETRY_MAX_MS);
+    });
+  }
+
+  /** Signed out: forget the tree, and drop any bootstrap still out and any retry. */
+  unload(): void {
+    this.stopRetry();
+    this.floor = ++this.boots;
+    this.notebooks.clear();
+    this.sections.clear();
+    this.pages.clear();
+    this.current = { ...NOTHING };
+    this.booted = false;
+    this.connected = false;
+    this.failing = false;
+    this.syncError = null;
+    this.retryMs = RETRY_MS;
+  }
+
+  private stopRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
   }
 
   /** Hear every server event (after the tree has taken it); returns the function that stops. */
@@ -107,6 +183,19 @@ export class AppState {
   }
 
   applyEvent(event: ServerEvent): void {
+    for (const list of this.heard.values()) list.push(event);
+    if (event.type === 'reset') {
+      // Everything changed (a backup restored): no snapshot asked for before now may load
+      this.floor = this.boots;
+      this.resync();
+    } else {
+      this.applyToTree(event);
+    }
+    for (const listener of this.listeners) listener(event);
+  }
+
+  /** An event's change to the tree (and settings); boxes and diagrams leave it as it is. */
+  private applyToTree(event: ServerEvent): void {
     switch (event.type) {
       case 'upsert':
         if (event.entity === 'notebook') this.upsert(this.notebooks, event.data as Notebook, (id) => this.removeNotebook(id));
@@ -121,23 +210,15 @@ export class AppState {
       case 'settings':
         this.settings = event.data;
         break;
-      case 'reset':
-        // Signed out or unreachable: Login is up, or the event stream tries again and reconnects with a boot
-        this.boot().catch(() => {});
-        break;
     }
-    for (const listener of this.listeners) listener(event);
   }
 
-  /** A row from the server: into Trash (out of the tree), or added or replaced unless this copy is older. */
+  /** A row from the server, unless this copy is older than the one here: into Trash (out of the tree), or added or replaced. */
   private upsert<T extends Row>(map: SvelteMap<Id, T>, row: T, remove: (id: Id) => void): void {
-    if (row.deletedAt) {
-      remove(row.id);
-      return;
-    }
     const known = map.get(row.id);
     if (known && known.version > row.version) return;
-    map.set(row.id, row);
+    if (row.deletedAt) remove(row.id);
+    else map.set(row.id, row);
   }
 
   private removeNotebook(id: Id): void {

@@ -1,7 +1,8 @@
 <!--
   The app: Login while a passcode is set and this browser isn't signed in,
   else the shell — the top bar, and below it the notebooks drawer, the
-  sections and pages panel and the page sheet — kept live by the event stream.
+  sections and pages panel and the page sheet — kept live by the event stream
+  (lib/live.ts: the stream opens first, and every open bootstraps).
 
   The address says what is open (/n/:notebook/s/:section/p/:page). It is
   resolved against the tree whenever either changes: an address that is out
@@ -17,7 +18,7 @@
   import { getPrefs, setPrefs, type NavMode } from '../lib/prefs.ts';
   import { formatRoute, router, type Route } from '../lib/router.svelte.ts';
   import { SIGNED_OUT_ALL, session } from '../lib/session.svelte.ts';
-  import { connectEvents } from '../lib/sse.ts';
+  import { goLive } from '../lib/live.ts';
   import { app, type Current } from '../lib/state.svelte.ts';
   import { motion } from '../motion/motion.svelte.ts';
   import { followAppearance } from '../theme/live.svelte.ts';
@@ -31,10 +32,10 @@
   import Login from './Login.svelte';
   import TopBar from './TopBar.svelte';
 
-  /** Live: the stream, the appearance and the shortcuts, until sign-out. */
+  /** Live: the stream and the shortcuts, until sign-out. */
   let live = $state<{ stop: () => void } | null>(null);
-  /** Why the first load failed (anything but a 401), shown with Retry. */
-  let loadError = $state<string | null>(null);
+  /** The stream dropped or was refused since it was opened here. */
+  let dropped = $state(false);
 
   const prefs = $state(getPrefs());
   const reduced = $derived(motion.reduced);
@@ -43,7 +44,7 @@
     // With a passcode set and no session here, Login first (the one route that never refuses)
     const status = await api.auth.status().catch(() => null);
     if (status?.required && !status.authenticated) session.end('');
-    else await start();
+    else start();
   });
 
   /** What went wrong with a load, in a few words. */
@@ -52,30 +53,17 @@
     return 'The server can’t be reached.';
   }
 
-  /** Load the tree and go live. */
-  async function start() {
-    loadError = null;
-    try {
-      await app.boot();
-    } catch (error) {
-      // A 401 has already put up Login; anything else is shown with Retry
-      if (!session.signedOut) loadError = loadFailure(error);
-      return;
-    }
+  /** Go live: the stream opens, and its first open loads the tree. */
+  function start() {
     if (session.signedOut || live) return;
-
-    const disconnect = connectEvents({
-      onEvent: (event) => app.applyEvent(event),
-      // Back after a drop: a fresh bootstrap for what was missed
-      onReconnect: () => void app.boot().catch(() => {}),
+    dropped = false;
+    const disconnect = goLive(app, {
       onDrop: () => {
-        app.online = false;
+        dropped = true;
         // The stream can't say why it was refused: ask whether this browser is still signed in
         void session.check();
       },
-      onOpen: () => (app.online = true),
     });
-    const stopAppearance = followAppearance(app);
     const stopShortcuts = installShortcuts({
       search: () => {},
       newPage: () => {},
@@ -84,19 +72,37 @@
     live = {
       stop: () => {
         disconnect();
-        stopAppearance();
         stopShortcuts();
       },
     };
   }
 
-  /** Leave for Login: stop the stream and the rest; a question still open is answered Cancel. */
+  /** Leave for Login: stop the stream and the rest, forget the tree; a question still open is answered Cancel. */
   function stopLive() {
     live?.stop();
     live = null;
+    app.unload();
     confirms.current?.answer(false);
-    app.online = true;
   }
+
+  /** The first load failed: try again now (the stream and the retries keep trying anyway). */
+  function retry() {
+    if (app.connected) app.resync();
+    else {
+      stopLive();
+      start();
+    }
+  }
+
+  // Why nothing has loaded yet, once something has gone wrong: shown with Retry
+  const loadError = $derived(
+    app.booted ? null : app.syncError ? loadFailure(app.syncError) : dropped && !app.connected ? loadFailure(null) : null
+  );
+
+  // The settings' look (theme, mode, motion), once the server's settings are in; until then the theme this browser used last
+  $effect(() => {
+    if (live && app.booted) return untrack(() => followAppearance(app));
+  });
 
   $effect(() => {
     if (session.signedOut && live) untrack(stopLive);
@@ -106,7 +112,7 @@
 
   function signedIn() {
     session.begin();
-    void start();
+    start();
   }
 
   async function signOut() {
@@ -217,7 +223,7 @@
     onsignouteverywhere={() => void signOutEverywhere()}
   />
 
-  <div class="shell" data-nav={prefs.navMode}>
+  <div class="shell" data-nav={prefs.navMode} data-live={app.online || undefined}>
     <nav class="nb-col" aria-label="Notebooks">
       <div class="col-head nb-head"><h2 class="col-title">Notebooks</h2></div>
     </nav>
@@ -258,7 +264,7 @@
   <div class="loading">
     <div class="load-failed" role="alert">
       <p>Couldn’t load Daedalus. {loadError}</p>
-      <Button variant="filled" onclick={() => void start()}>Retry</Button>
+      <Button variant="filled" onclick={retry}>Retry</Button>
     </div>
   </div>
 {:else}
