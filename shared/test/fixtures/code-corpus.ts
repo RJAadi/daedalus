@@ -23,9 +23,9 @@ all:
 clean:
 	rm -f app`,
 
-  // Python with trailing spaces on 3 lines
-  `def hello():
-    print("world")
+  // Python with trailing spaces on 3 lines (1, 2, 3 spaces)
+  `def hello(): 
+    print("world")  
     return True   `,
 
   // YAML with 2-space nesting

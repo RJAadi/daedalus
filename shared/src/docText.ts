@@ -4,6 +4,7 @@
 
 import { Node } from 'prosemirror-model';
 import { schema } from './docSchema';
+import { hrefSchema } from './schemas';
 import type { DocJSON, Id } from './types';
 
 /** Error thrown when document validation fails */
@@ -39,9 +40,37 @@ export function validateDoc(input: unknown): DocJSON {
     const node = Node.fromJSON(schema, input);
     // Run the schema's validation checks
     node.check();
+
+    // Validate all link hrefs (data comes from JSON, not DOM parsing)
+    function validateLinks(nodeData: any): void {
+      if (nodeData.marks && Array.isArray(nodeData.marks)) {
+        for (const mark of nodeData.marks) {
+          if (mark.type === 'link') {
+            const href = mark.attrs?.href;
+            if (typeof href !== 'string') {
+              throw new DocError('Link mark must have an href string');
+            }
+            const result = hrefSchema.safeParse(href);
+            if (!result.success) {
+              throw new DocError(`Invalid link href: ${href}`);
+            }
+          }
+        }
+      }
+
+      if (nodeData.content && Array.isArray(nodeData.content)) {
+        nodeData.content.forEach(validateLinks);
+      }
+    }
+
+    validateLinks(input);
+
     // If successful, return the typed input
     return input as DocJSON;
   } catch (error) {
+    if (error instanceof DocError) {
+      throw error;
+    }
     throw new DocError(
       'Invalid document structure',
       error instanceof Error ? error : undefined

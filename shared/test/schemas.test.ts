@@ -5,6 +5,7 @@ import {
   NotebookCreateSchema,
   SectionCreateSchema,
   PageCreateSchema,
+  hrefSchema,
 } from '../src/schemas';
 
 describe('BoxCreateSchema', () => {
@@ -62,34 +63,33 @@ describe('BoxCreateSchema', () => {
   });
 });
 
-describe('link href validation', () => {
-  it('link href must be http(s) or mailto', () => {
-    // This test validates the zod schema for links
-    // The actual validation happens in docText's validateDoc function
-    const httpLink = 'https://example.com';
-    const httpsLink = 'http://example.com';
-    const mailtoLink = 'mailto:test@example.com';
-    const jsLink = 'javascript:alert(1)';
-    const dataLink = 'data:text/html,<script>alert(1)</script>';
+describe('hrefSchema', () => {
+  it('accepts http links', () => {
+    expect(() => hrefSchema.parse('http://example.com')).not.toThrow();
+  });
 
-    // We'll validate these in validateDoc tests in docText.test.ts
-    expect(httpLink.startsWith('http://') || httpLink.startsWith('https://')).toBe(
-      true
-    );
-    expect(
-      httpsLink.startsWith('http://') || httpsLink.startsWith('https://')
-    ).toBe(true);
-    expect(mailtoLink.startsWith('mailto:')).toBe(true);
-    expect(
-      jsLink.startsWith('http://') ||
-        jsLink.startsWith('https://') ||
-        jsLink.startsWith('mailto:')
-    ).toBe(false);
-    expect(
-      dataLink.startsWith('http://') ||
-        dataLink.startsWith('https://') ||
-        dataLink.startsWith('mailto:')
-    ).toBe(false);
+  it('accepts https links', () => {
+    expect(() => hrefSchema.parse('https://example.com')).not.toThrow();
+  });
+
+  it('accepts mailto links', () => {
+    expect(() => hrefSchema.parse('mailto:test@example.com')).not.toThrow();
+  });
+
+  it('rejects javascript: links', () => {
+    expect(() => hrefSchema.parse('javascript:alert(1)')).toThrow();
+  });
+
+  it('rejects data: links', () => {
+    expect(() => hrefSchema.parse('data:text/html,<script>alert(1)</script>')).toThrow();
+  });
+
+  it('rejects ftp: links', () => {
+    expect(() => hrefSchema.parse('ftp://example.com')).toThrow();
+  });
+
+  it('rejects relative links', () => {
+    expect(() => hrefSchema.parse('/path/to/file')).toThrow();
   });
 });
 
