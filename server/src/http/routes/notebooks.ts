@@ -4,7 +4,6 @@
 
 import type { FastifyInstance } from 'fastify';
 import type { RouteDeps } from '../app.ts';
-import type { FluentColorKey } from '@daedalus/shared';
 import { NotebookCreateSchema, NotebookPatchSchema } from '../../../../shared/src/schemas.ts';
 import * as notebooksRepo from '../../repo/notebooks.ts';
 import * as trashRepo from '../../repo/trash.ts';
@@ -14,8 +13,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
   const { db, bus, clock } = deps;
 
   app.post('/api/notebooks', async (request, reply) => {
-    const parsed = NotebookCreateSchema.parse(request.body);
-    const input = { ...parsed, color: parsed.color as FluentColorKey };
+    const input = NotebookCreateSchema.parse(request.body);
     const notebook = notebooksRepo.create(db, input, new Date(clock.now()).toISOString());
     bus.emit({ type: 'upsert', entity: 'notebook', data: notebook });
     return notebook;
@@ -33,11 +31,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
 
     // Parse the rest of the fields (excluding version)
     const { version: _, ...fields } = body;
-    const parsed = NotebookPatchSchema.parse(fields);
-    const patch: notebooksRepo.NotebookPatch = {
-      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
-      ...(parsed.color !== undefined ? { color: parsed.color as FluentColorKey } : {}),
-    };
+    const patch = NotebookPatchSchema.parse(fields);
 
     try {
       const notebook = notebooksRepo.patch(db, id, patch, version, new Date(clock.now()).toISOString());
@@ -48,7 +42,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
         return reply.status(404).send({ error: 'not_found' });
       }
       if (error instanceof VersionConflictError) {
-        return reply.status(409).send({ error: 'version_conflict', current: error.current });
+        return reply.status(409).send({ error: 'stale', current: error.current });
       }
       throw error;
     }

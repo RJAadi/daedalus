@@ -20,9 +20,7 @@ export const SESSION_DAYS = { min: 1, max: 365 } as const;
 const ulidSchema = z.string().regex(ULID_REGEX, 'Must be a valid ULID');
 
 // Helper to validate Fluent color keys
-const colorSchema = z.string().refine((val) => FLUENT_COLOR_KEYS.includes(val as any), {
-  message: 'Must be a valid Fluent color key',
-});
+const colorSchema = z.enum(FLUENT_COLOR_KEYS);
 
 // Helper to validate coordinates
 const coordSchema = z

@@ -4,7 +4,6 @@
 
 import type { FastifyInstance } from 'fastify';
 import type { RouteDeps } from '../app.ts';
-import type { FluentColorKey } from '@daedalus/shared';
 import { SectionCreateSchema, SectionPatchSchema } from '../../../../shared/src/schemas.ts';
 import * as sectionsRepo from '../../repo/sections.ts';
 import * as trashRepo from '../../repo/trash.ts';
@@ -15,8 +14,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
 
   app.post('/api/sections', async (request, reply) => {
     try {
-      const parsed = SectionCreateSchema.parse(request.body);
-      const input = { ...parsed, color: parsed.color as FluentColorKey };
+      const input = SectionCreateSchema.parse(request.body);
       const section = sectionsRepo.create(db, input, new Date(clock.now()).toISOString());
       bus.emit({ type: 'upsert', entity: 'section', data: section });
       return section;
@@ -40,11 +38,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
 
     // Parse the rest of the fields (excluding version)
     const { version: _, ...fields } = body;
-    const parsed = SectionPatchSchema.parse(fields);
-    const patch: sectionsRepo.SectionPatch = {
-      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
-      ...(parsed.color !== undefined ? { color: parsed.color as FluentColorKey } : {}),
-    };
+    const patch = SectionPatchSchema.parse(fields);
 
     try {
       const section = sectionsRepo.patch(db, id, patch, version, new Date(clock.now()).toISOString());
@@ -55,7 +49,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
         return reply.status(404).send({ error: 'not_found' });
       }
       if (error instanceof VersionConflictError) {
-        return reply.status(409).send({ error: 'version_conflict', current: error.current });
+        return reply.status(409).send({ error: 'stale', current: error.current });
       }
       throw error;
     }

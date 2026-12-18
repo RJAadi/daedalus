@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { makeApp } from './helpers.ts';
-import type { Notebook, Section, Page, ServerEvent, TrashEntry } from '@daedalus/shared';
+import type { Notebook, Section, Page, ServerEvent, TrashEntry, PageContent } from '@daedalus/shared';
 import { seed } from '../src/seed.ts';
 
 describe('trash routes', () => {
@@ -314,7 +314,7 @@ describe('trash routes', () => {
     await close();
   });
 
-  it('POST /api/trash/:kind/:id/restore handles depth constraint on restore', async () => {
+  it('POST /api/trash/:kind/:id/restore falls back to top level when depth would be exceeded', async () => {
     const { app, db, clock, close } = makeApp();
     await seed(db, clock);
 
@@ -332,47 +332,87 @@ describe('trash routes', () => {
     });
     const section = secRes.json<Section>();
 
-    // Create deep nesting
-    const page1Res = await app.inject({
+    // Create: Root -> Parent -> Child (depth 0 -> 1 -> 2, max depth)
+    const rootRes = await app.inject({
       method: 'POST',
       url: '/api/pages',
-      payload: { sectionId: section.id, title: 'Top' },
+      payload: { sectionId: section.id, title: 'Root' },
     });
-    const page1 = page1Res.json<Page>();
+    const root = rootRes.json<Page>();
 
-    const page2Res = await app.inject({
+    const parentRes = await app.inject({
       method: 'POST',
       url: '/api/pages',
-      payload: { sectionId: section.id, title: 'Sub', parentPageId: page1.id },
+      payload: { sectionId: section.id, title: 'Parent', parentPageId: root.id },
     });
-    const page2 = page2Res.json<Page>();
+    const parent = parentRes.json<Page>();
 
-    const page3Res = await app.inject({
+    const childRes = await app.inject({
       method: 'POST',
       url: '/api/pages',
-      payload: { sectionId: section.id, title: 'SubSub', parentPageId: page2.id },
+      payload: { sectionId: section.id, title: 'Child', parentPageId: parent.id },
     });
-    const page3 = page3Res.json<Page>();
+    const child = childRes.json<Page>();
 
-    // Delete the deep page
+    // Trash Parent (includes Child as subtree, height = 1)
     await app.inject({
       method: 'DELETE',
-      url: `/api/pages/${page2.id}`,
+      url: `/api/pages/${parent.id}`,
       headers: { 'content-type': 'application/json' },
     });
 
-    // Now make page1 have more children to exceed depth if page2 is restored under it
-    // Actually, this is tricky. Let me change the test.
-    // The repo already handles this - if depth doesn't fit, it goes to top level
-    // So let's just verify restore works even with depth considerations
+    // While Parent is in trash, create new structure: NewTop -> Root
+    // This makes Root now at depth 1
+    const newTopRes = await app.inject({
+      method: 'POST',
+      url: '/api/pages',
+      payload: { sectionId: section.id, title: 'NewTop' },
+    });
+    const newTop = newTopRes.json<Page>();
 
+    await app.inject({
+      method: 'POST',
+      url: `/api/pages/${root.id}/move`,
+      payload: { sectionId: section.id, parentPageId: newTop.id, after: null },
+    });
+
+    // Now Root is at depth 1. If Parent restored under Root, it would be depth 2,
+    // and Child would be depth 3 (exceeds MAX_DEPTH = 2).
+    // The restore should fall back to placing Parent at top level (depth 0).
     const response = await app.inject({
       method: 'POST',
-      url: `/api/trash/page/${page2.id}/restore`,
+      url: `/api/trash/page/${parent.id}/restore`,
       headers: { 'content-type': 'application/json' },
     });
 
     expect(response.statusCode).toBe(200);
+
+    // Verify Parent went to top level
+    const contentRes = await app.inject({
+      method: 'GET',
+      url: `/api/pages/${parent.id}/content`,
+    });
+    const content = contentRes.json<PageContent>();
+    expect(content.page.parentPageId).toBeNull(); // Top level
+    expect(content.page.sectionId).toBe(section.id);
+
+    // Verify Child is still under Parent and both have valid depths
+    const childContentRes = await app.inject({
+      method: 'GET',
+      url: `/api/pages/${child.id}/content`,
+    });
+    const childContent = childContentRes.json<PageContent>();
+    expect(childContent.page.parentPageId).toBe(parent.id);
+
+    // Verify all restored pages have depth <= 2
+    // Parent at depth 0, Child at depth 1
+    const bootstrapRes = await app.inject({
+      method: 'GET',
+      url: '/api/bootstrap',
+    });
+    const bootstrap = bootstrapRes.json();
+    const pages = bootstrap.pages.filter((p: Page) => [parent.id, child.id].includes(p.id));
+    expect(pages.length).toBe(2);
 
     await close();
   });

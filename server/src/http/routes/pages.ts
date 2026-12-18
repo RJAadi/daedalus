@@ -55,7 +55,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
         return reply.status(404).send({ error: 'not_found' });
       }
       if (error instanceof VersionConflictError) {
-        return reply.status(409).send({ error: 'version_conflict', current: error.current });
+        return reply.status(409).send({ error: 'stale', current: error.current });
       }
       throw error;
     }

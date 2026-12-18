@@ -156,7 +156,7 @@ describe('tree routes', () => {
 
       expect(response.statusCode).toBe(409);
       const error = response.json();
-      expect(error.error).toBe('version_conflict');
+      expect(error.error).toBe('stale');
       expect(error.current).toBeDefined();
       expect(error.current.name).toBe('Work Updated');
       expect(error.current.version).toBe(1);
@@ -349,7 +349,7 @@ describe('tree routes', () => {
       });
 
       expect(response.statusCode).toBe(409);
-      expect(response.json().error).toBe('version_conflict');
+      expect(response.json().error).toBe('stale');
 
       await close();
     });
@@ -526,7 +526,7 @@ describe('tree routes', () => {
       });
 
       expect(response.statusCode).toBe(409);
-      expect(response.json().error).toBe('version_conflict');
+      expect(response.json().error).toBe('stale');
 
       await close();
     });
