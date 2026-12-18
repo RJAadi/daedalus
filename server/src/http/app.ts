@@ -2,11 +2,12 @@
  * Fastify app builder
  */
 
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { errorCodes, type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import { ZodError } from 'zod';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { UPLOAD_HEADER } from '@daedalus/shared';
 import type { DatabaseSync } from '../db/db.ts';
 import type { EventBus } from '../events.ts';
 import type { Config, TrustProxy, Clock } from '../config.ts';
@@ -30,6 +31,9 @@ import * as notebooksRoute from './routes/notebooks.ts';
 import * as sectionsRoute from './routes/sections.ts';
 import * as pagesRoute from './routes/pages.ts';
 import * as trashRoute from './routes/trash.ts';
+import * as boxesRoute from './routes/boxes.ts';
+import * as diagramsRoute from './routes/diagrams.ts';
+import * as assetsRoute from './routes/assets.ts';
 
 export interface AppDeps {
   db: DatabaseSync;
@@ -73,6 +77,15 @@ function fastifyTrustProxy(trust: TrustProxy): boolean | string[] | ((address: s
   }
   return trust.addresses;
 }
+
+/**
+ * The only mutations whose body isn't JSON, as `METHOD /route`. Each must carry
+ * UPLOAD_HEADER: 1 instead (a cross-site page can't send a custom header without
+ * a CORS preflight, which this server never grants). The route itself checks
+ * its body type. Backup restore (`POST /api/restore`, a zip body) belongs here
+ * when that route exists.
+ */
+const RAW_BODY_ROUTES = new Set(['POST /api/assets']);
 
 /** How many validation issues a 400 echoes; a huge bad array would otherwise come back issue for issue. */
 export const MAX_ISSUES = 20;
@@ -178,12 +191,20 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       request.session = cookie;
     });
 
-    // CSRF guard: mutations require application/json content-type (always)
+    // CSRF guard: mutations require application/json content-type (always),
+    // except the raw-body routes, which require the upload header instead
     app.addHook('onRequest', async (request, reply) => {
       const method = request.method;
       const isMutation = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
 
       if (!isMutation) return;
+
+      if (request.routeOptions.url !== undefined && RAW_BODY_ROUTES.has(`${method} ${request.routeOptions.url}`)) {
+        if (request.headers[UPLOAD_HEADER.toLowerCase()] !== '1') {
+          return reply.status(403).send({ error: 'upload_header_required' });
+        }
+        return;
+      }
 
       // Check content-type for mutations (exact match)
       const contentType = request.headers['content-type'];
@@ -204,6 +225,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       reply.status(404).send({ error: 'not_found', message: error.message });
     } else if (error instanceof VersionConflictError) {
       reply.status(409).send({ error: 'stale', current: error.current });
+    } else if (error instanceof errorCodes.FST_ERR_CTP_BODY_TOO_LARGE) {
+      // Over the route's request limit: the same answer as a document or file over its own limit
+      reply.status(413).send({ error: 'too_large' });
     } else if (error instanceof ZodError) {
       reply.status(400).send({ error: 'invalid', ...cappedIssues(error.issues) });
     } else if (
@@ -253,6 +277,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   sectionsRoute.register(app, routeDeps);
   pagesRoute.register(app, routeDeps);
   trashRoute.register(app, routeDeps);
+  boxesRoute.register(app, routeDeps);
+  diagramsRoute.register(app, routeDeps);
+  assetsRoute.register(app, routeDeps);
 
   // Static file serving (SPA and draw.io)
   const webRoot = deps.webRoot || getDefaultWebRoot();

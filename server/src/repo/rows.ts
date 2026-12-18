@@ -20,6 +20,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** A client-chosen id is already taken by a different item (a box id reused on another page). */
+export class IdInUseError extends Error {
+  constructor(entity: string, id: Id) {
+    super(`${entity} id already in use: ${id}`);
+    this.name = 'IdInUseError';
+  }
+}
+
 /** A page would nest deeper than two levels below a top-level page, or under itself. */
 export class DepthError extends Error {
   constructor(message = 'Pages nest at most two levels below a top-level page') {

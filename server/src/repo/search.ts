@@ -9,7 +9,6 @@
  */
 import { tx, type DatabaseSync } from '../db/db.ts';
 import type { Id } from '@daedalus/shared';
-import { labelsFromXml } from '../diagrams/labels.ts';
 
 /**
  * The FROM clause for search queries: index rows of live pages only, joined to
@@ -30,7 +29,10 @@ export function indexPage(db: DatabaseSync, pageId: Id): void {
   );
 }
 
-/** Write (or rewrite) the row of a box from its stored text and box_ref. */
+/**
+ * Write (or rewrite) the row of a box from its stored text and box_ref. Diagram
+ * labels come from `diagram.labels`, computed when the diagram was written.
+ */
 export function indexBox(db: DatabaseSync, boxId: Id): void {
   unindexBox(db, boxId);
   insertBoxRow(db, boxId);
@@ -43,10 +45,10 @@ function insertBoxRow(db: DatabaseSync, boxId: Id): void {
   if (!box) return;
   const diagrams = db
     .prepare(
-      "SELECT d.xml FROM box_ref r JOIN diagram d ON d.id = r.ref_id WHERE r.box_id = ? AND r.kind = 'diagram' ORDER BY r.ref_id"
+      "SELECT d.labels FROM box_ref r JOIN diagram d ON d.id = r.ref_id WHERE r.box_id = ? AND r.kind = 'diagram' ORDER BY r.ref_id"
     )
-    .all(boxId) as Array<{ xml: string }>;
-  const body = [box.text, ...diagrams.flatMap((d) => labelsFromXml(d.xml))].filter(Boolean).join('\n');
+    .all(boxId) as Array<{ labels: string }>;
+  const body = [box.text, ...diagrams.map((d) => d.labels)].filter(Boolean).join('\n');
   db.prepare("INSERT INTO search (title, body, page_id, box_id) VALUES ('', ?, ?, ?)").run(body, box.page_id, boxId);
 }
 

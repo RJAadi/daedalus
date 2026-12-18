@@ -2,7 +2,7 @@ import { tx, type DatabaseSync } from '../db/db.ts';
 import { docRefs, docText, validateDoc, type Box, type DocJSON, type Geometry, type Id, type ISO } from '@daedalus/shared';
 import * as pages from './pages.ts';
 import { indexBox, unindexBox } from './search.ts';
-import { insertRow, NotFoundError, rowToObject, updateRow, VersionConflictError, type Row } from './rows.ts';
+import { IdInUseError, insertRow, NotFoundError, rowToObject, updateRow, VersionConflictError, type Row } from './rows.ts';
 
 const TABLE = 'box';
 
@@ -32,14 +32,18 @@ function writeDocDerived(db: DatabaseSync, id: Id, doc: DocJSON): void {
 }
 
 /**
- * Create a box with the client's id. Idempotent: if the id exists, the stored
- * box comes back unchanged. The page may be in Trash. Throws DocError for an
- * invalid document.
+ * Create a box with the client's id. Idempotent: if the id exists on the same
+ * page, the stored box comes back unchanged; on another page it throws
+ * IdInUseError (returning that box would put it on the wrong page). The page
+ * may be in Trash. Throws DocError for an invalid document.
  */
 export function create(db: DatabaseSync, input: BoxInput, now: ISO): Box {
   return tx(db, () => {
     const existing = db.prepare('SELECT * FROM box WHERE id = ?').get(input.id) as Row | undefined;
-    if (existing) return rowToObject<Box>(TABLE, existing);
+    if (existing) {
+      if (existing.page_id !== input.pageId) throw new IdInUseError('Box', input.id);
+      return rowToObject<Box>(TABLE, existing);
+    }
     const doc = validateDoc(input.doc);
     pages.get(db, input.pageId);
     insertRow(db, TABLE, {

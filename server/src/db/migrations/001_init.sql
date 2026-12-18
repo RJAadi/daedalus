@@ -87,6 +87,7 @@ CREATE TABLE diagram (
   xml TEXT NOT NULL, -- draw.io source of truth
   svg TEXT NOT NULL, -- preview
   draft_xml TEXT, -- autosave from an open editor
+  labels TEXT NOT NULL DEFAULT '', -- labelsFromXml(xml), one per line, for search
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

@@ -12,7 +12,7 @@ import * as boxes from '../src/repo/boxes.ts';
 import * as diagrams from '../src/repo/diagrams.ts';
 import * as assets from '../src/repo/assets.ts';
 import * as search from '../src/repo/search.ts';
-import { VersionConflictError } from '../src/repo/rows.ts';
+import { IdInUseError, VersionConflictError } from '../src/repo/rows.ts';
 import { DocError, type Box, type DocJSON } from '@daedalus/shared';
 
 const PLAIN_DRAWIO = readFileSync(new URL('./fixtures/plain.drawio', import.meta.url), 'utf8');
@@ -46,6 +46,16 @@ describe('boxes', () => {
     expect(again).toEqual(first);
     expect(boxes.listByPage(db, pageId)).toEqual([first]);
     expect(findLive(db, 'first')).toEqual([{ pageId, boxId: id }]);
+  });
+
+  test('create with an id already used on another page throws IdInUseError and writes nothing', () => {
+    const box = newBox(textDoc('original'));
+    const otherPage = pages.create(db, { sectionId: pages.get(db, pageId).sectionId, title: 'Other' }, at(1)).id;
+    expect(() =>
+      boxes.create(db, { id: box.id, pageId: otherPage, x: 0, y: 0, width: null, z: 0, doc: textDoc('moved') }, at(2))
+    ).toThrow(IdInUseError);
+    expect(boxes.get(db, box.id)).toEqual(box);
+    expect(boxes.listByPage(db, otherPage)).toEqual([]);
   });
 
   test('setGeometry and setDoc version independently (a geometry write never makes a doc write stale)', () => {

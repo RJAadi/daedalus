@@ -143,11 +143,21 @@ export interface DiagramFull extends DiagramMeta {
   draftXml: string | null;
 }
 
+/** The image types an upload may be (SVG is not one: it can carry script). */
+export const ASSET_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+
+/**
+ * The header a non-JSON upload (`POST /api/assets`) must carry, with the value
+ * `1`. A page on another site can't send a custom header without a CORS
+ * preflight, which the server never grants, so it shows the request came from the app.
+ */
+export const UPLOAD_HEADER = 'X-Daedalus-Upload';
+
 // Asset (uploaded image)
 export interface Asset {
   id: Id;
   sha256: string;
-  mime: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  mime: (typeof ASSET_MIMES)[number];
   size: number;
   filename: string;
   createdAt: ISO;

@@ -6,6 +6,9 @@ import {
   MIN_WIDTH,
   COORD_MAX,
   CONFLICT_GAP,
+  DOC_MAX_BYTES,
+  DIAGRAM_MAX_BYTES,
+  IMAGE_MAX_BYTES,
   snap,
   clampCoord,
 } from '../src/geometry';
@@ -18,6 +21,12 @@ describe('geometry constants', () => {
     expect(MIN_WIDTH).toBe(120);
     expect(COORD_MAX).toBe(100000);
     expect(CONFLICT_GAP).toBe(24);
+  });
+
+  it('has the Global Constraints limits: doc 5 MB, diagram 10 MB, image 25 MB', () => {
+    expect(DOC_MAX_BYTES).toBe(5 * 1024 * 1024);
+    expect(DIAGRAM_MAX_BYTES).toBe(10 * 1024 * 1024);
+    expect(IMAGE_MAX_BYTES).toBe(25 * 1024 * 1024);
   });
 });
 

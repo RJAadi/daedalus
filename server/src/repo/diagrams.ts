@@ -1,5 +1,6 @@
 import { tx, type DatabaseSync } from '../db/db.ts';
 import type { DiagramFull, DiagramMeta, Id, ISO } from '@daedalus/shared';
+import { labelsFromXml } from '../diagrams/labels.ts';
 import { reindexDiagram } from './search.ts';
 import { NotFoundError, VersionConflictError, type Row } from './rows.ts';
 
@@ -22,6 +23,15 @@ function meta(db: DatabaseSync, id: Id): DiagramMeta {
 }
 
 /**
+ * The search text of a diagram: its labels, one per line. Parsing a large
+ * diagram takes a while (hundreds of ms at 10 MB), so it runs when the XML is
+ * written and is stored in `diagram.labels`; box reindexing reads that column.
+ */
+function labelText(xml: string): string {
+  return labelsFromXml(xml).join('\n');
+}
+
+/**
  * Create a diagram with the client's id. Idempotent: if the id exists, its
  * stored metadata comes back unchanged. Boxes that already reference the id
  * are reindexed with its labels.
@@ -30,10 +40,11 @@ export function create(db: DatabaseSync, input: { id: Id; xml: string; svg: stri
   return tx(db, () => {
     const exists = db.prepare('SELECT 1 FROM diagram WHERE id = ?').get(input.id);
     if (!exists) {
-      db.prepare('INSERT INTO diagram (id, xml, svg, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+      db.prepare('INSERT INTO diagram (id, xml, svg, labels, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
         input.id,
         input.xml,
         input.svg,
+        labelText(input.xml),
         now,
         now
       );
@@ -55,8 +66,8 @@ export function save(db: DatabaseSync, id: Id, xml: string, svg: string, version
     const current = meta(db, id);
     if (current.version !== version) throw new VersionConflictError(current);
     db.prepare(
-      'UPDATE diagram SET xml = ?, svg = ?, draft_xml = NULL, version = version + 1, updated_at = ? WHERE id = ?'
-    ).run(xml, svg, now, id);
+      'UPDATE diagram SET xml = ?, svg = ?, labels = ?, draft_xml = NULL, version = version + 1, updated_at = ? WHERE id = ?'
+    ).run(xml, svg, labelText(xml), now, id);
     reindexDiagram(db, id);
     return meta(db, id);
   });

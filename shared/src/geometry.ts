@@ -20,6 +20,17 @@ export const COORD_MAX = 100000;
 /** Gap for conflict copies (pixels to the right) */
 export const CONFLICT_GAP = 24;
 
+const MB = 1024 * 1024;
+
+/** Largest box document, as JSON (bytes) */
+export const DOC_MAX_BYTES = 5 * MB;
+
+/** Largest diagram XML, and largest diagram SVG preview (bytes, each) */
+export const DIAGRAM_MAX_BYTES = 10 * MB;
+
+/** Largest image upload (bytes) */
+export const IMAGE_MAX_BYTES = 25 * MB;
+
 /**
  * Snap a number to the grid if snapping is enabled.
  * Rounds to the nearest grid multiple, with exact midpoints rounding down.
