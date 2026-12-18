@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeApp, at } from './helpers.ts';
+import { makeApp } from './helpers.ts';
 import * as secretsRepo from '../src/repo/secrets.ts';
 import { hashPasscode } from '../src/security/passcode.ts';
 
@@ -107,6 +107,74 @@ describe('auth routes', () => {
 
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({ error: 'unauthorized' });
+
+    await close();
+  });
+
+  it('DELETE /api/security/passcode with wrong current returns 401 and passcode unchanged', async () => {
+    const { app, db, close } = makeApp();
+    const hash = await hashPasscode('test1234');
+    secretsRepo.set(db, 'passcode_hash', hash);
+    secretsRepo.set(db, 'server_secret', 'test-secret');
+    secretsRepo.set(db, 'session_epoch', '0');
+
+    // Login first to get a session
+    const loginResponse = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      payload: { passcode: 'test1234' },
+    });
+    expect(loginResponse.statusCode).toBe(200);
+    const cookie = loginResponse.headers['set-cookie'];
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: '/api/security/passcode',
+      headers: { 'content-type': 'application/json', cookie },
+      payload: { current: 'wrong' },
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toEqual({ error: 'invalid_current' });
+
+    // Passcode should still be set
+    const stillExists = secretsRepo.get(db, 'passcode_hash');
+    expect(stillExists).toBe(hash);
+
+    await close();
+  });
+
+  it('DELETE /api/security/passcode with correct current removes passcode', async () => {
+    const { app, db, close } = makeApp();
+    const hash = await hashPasscode('test1234');
+    secretsRepo.set(db, 'passcode_hash', hash);
+    secretsRepo.set(db, 'server_secret', 'test-secret');
+    secretsRepo.set(db, 'session_epoch', '0');
+
+    // Login first to get a session
+    const loginResponse = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      payload: { passcode: 'test1234' },
+    });
+    expect(loginResponse.statusCode).toBe(200);
+    const cookie = loginResponse.headers['set-cookie'];
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: '/api/security/passcode',
+      headers: { 'content-type': 'application/json', cookie },
+      payload: { current: 'test1234' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ ok: true });
+
+    // Passcode should be removed
+    const stillExists = secretsRepo.get(db, 'passcode_hash');
+    expect(stillExists).toBeNull();
 
     await close();
   });

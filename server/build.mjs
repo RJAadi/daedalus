@@ -5,6 +5,9 @@ import { cpSync, mkdirSync, readFileSync } from 'node:fs';
 // The app version, inlined so the bundle doesn't read package.json at run time (server/src/version.ts).
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
+// The draw.io version, inlined so the bundle doesn't read scripts/drawio.json at run time
+const { version: drawioVersion } = JSON.parse(readFileSync(new URL('../scripts/drawio.json', import.meta.url), 'utf8'));
+
 await build({
   entryPoints: ['server/src/main.ts'],
   bundle: true,
@@ -12,7 +15,10 @@ await build({
   target: 'node22',
   format: 'esm',
   outfile: 'server/dist/main.js',
-  define: { __DAEDALUS_VERSION__: JSON.stringify(version) },
+  define: {
+    __DAEDALUS_VERSION__: JSON.stringify(version),
+    __DRAWIO_VERSION__: JSON.stringify(drawioVersion),
+  },
   plugins: [
     {
       name: 'externalize-deps',

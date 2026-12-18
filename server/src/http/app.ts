@@ -33,7 +33,7 @@ export interface AppDeps {
   config: Config;
   clock: Clock;
   webRoot?: string;
-  /** The server zone, for when Settings has no time zone. */
+  /** The server zone (TZ, else the host's). */
   tz?: string;
 }
 
@@ -41,7 +41,7 @@ export interface AppDeps {
 export interface RouteDeps extends AppDeps {
   /** The app's open event streams (created here, one per app). */
   eventStreams: EventStreamRegistry;
-  /** The server zone (TZ, else the host's), for when Settings has no time zone. */
+  /** The server zone (TZ, else the host's). */
   tz: string;
 }
 

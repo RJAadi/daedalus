@@ -8,55 +8,68 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import fastifyStatic from '@fastify/static';
 
+declare const __DRAWIO_VERSION__: string | undefined;
+
+/** The draw.io version: inlined at build time, read from scripts/drawio.json in dev/tests */
+function getDrawioVersion(): string {
+  if (typeof __DRAWIO_VERSION__ === 'string') return __DRAWIO_VERSION__;
+
+  // Dev/test: read from scripts/drawio.json
+  const thisFile = fileURLToPath(import.meta.url);
+  const repoRoot = join(dirname(thisFile), '..', '..', '..');
+  const drawioJsonPath = join(repoRoot, 'scripts', 'drawio.json');
+  const drawioConfig = JSON.parse(readFileSync(drawioJsonPath, 'utf8'));
+  return drawioConfig.version;
+}
+
+/** The draw.io version (computed once at startup) */
+export const DRAWIO_VERSION = getDrawioVersion();
+
 /**
- * Resolves the draw.io version and vendor directory path.
- * Reads from scripts/drawio.json relative to the repo root.
+ * Resolves the vendor directory path for draw.io files.
+ * In dev: app/server/vendor/drawio/<version>/
+ * In bundle: app/server/vendor/drawio/<version>/ (beside server/dist/)
  */
-function getDrawioConfig(): { version: string; vendorDir: string } {
+function getDrawioVendorDir(): string {
   // In dev (tsx): server/src/http/static.ts is at app/server/src/http/static.ts
-  //   -> ../../../scripts/drawio.json is at app/scripts/drawio.json ✓
+  //   -> ../../../vendor/drawio/<version> is at app/server/vendor/drawio/<version> ✓
   // In bundle: server/dist/main.js is at app/server/dist/main.js
-  //   -> ../../scripts/drawio.json is at app/scripts/drawio.json ✓
+  //   -> ../vendor/drawio/<version> is at app/server/vendor/drawio/<version> ✓
   const thisFile = fileURLToPath(import.meta.url);
   const thisDir = dirname(thisFile);
-  // From dist/main.js: .. -> dist, .. -> server, .. -> app
-  // From src/http/static.ts: .. -> http, .. -> src, .. -> server, .. -> app
-  // So we need to go up until we find scripts/drawio.json
-  let repoRoot = join(thisDir, '..', '..');
-  let drawioJsonPath = join(repoRoot, 'scripts', 'drawio.json');
 
-  // If not found, try one more level up (for src/http/static.ts case)
-  if (!existsSync(drawioJsonPath)) {
-    repoRoot = join(thisDir, '..', '..', '..');
-    drawioJsonPath = join(repoRoot, 'scripts', 'drawio.json');
-  }
+  // Try bundle path first (server/dist/main.js -> ../vendor/drawio/<version>)
+  let vendorDir = join(thisDir, '..', 'vendor', 'drawio', DRAWIO_VERSION);
+  if (existsSync(vendorDir)) return vendorDir;
 
-  if (!existsSync(drawioJsonPath)) {
-    throw new Error(`drawio.json not found at ${drawioJsonPath}`);
-  }
+  // Try dev path (server/src/http/static.ts -> ../../../vendor/drawio/<version>)
+  vendorDir = join(thisDir, '..', '..', '..', 'vendor', 'drawio', DRAWIO_VERSION);
+  if (existsSync(vendorDir)) return vendorDir;
 
-  const drawioConfig = JSON.parse(readFileSync(drawioJsonPath, 'utf8'));
-  const version = drawioConfig.version;
-  const vendorDir = join(repoRoot, 'server', 'vendor', 'drawio', version);
-
-  return { version, vendorDir };
+  // Not found - provide clear error
+  throw new Error(
+    `Draw.io vendor directory not found at ${vendorDir}. ` +
+    `Run 'npm run fetch:drawio' to download draw.io v${DRAWIO_VERSION}.`
+  );
 }
+
+/** The draw.io vendor directory (computed once at startup, fails early if missing) */
+export const DRAWIO_VENDOR_DIR = getDrawioVendorDir();
 
 /**
  * Registers static file serving for:
- * - /drawio/* from server/vendor/drawio/<version>/
+ * - /drawio/* from DRAWIO_VENDOR_DIR
  * - SPA from webRoot (if it exists)
  */
 export function registerStatic(app: FastifyInstance, webRoot?: string): void {
-  const { vendorDir } = getDrawioConfig();
-
   // Serve draw.io files from vendor directory
   app.register(fastifyStatic, {
-    root: vendorDir,
+    root: DRAWIO_VENDOR_DIR,
     prefix: '/drawio/',
     decorateReply: false,
     setHeaders: (reply: FastifyReply, _path: string) => {
       reply.header('Content-Security-Policy', "frame-ancestors 'self'");
+      reply.header('X-Frame-Options', 'SAMEORIGIN');
       reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Cache-Control', 'public, max-age=86400');
     },
@@ -69,13 +82,23 @@ export function registerStatic(app: FastifyInstance, webRoot?: string): void {
       prefix: '/',
     });
 
-    // SPA fallback: serve index.html for non-API routes
+    // SPA fallback: serve index.html for non-API, non-drawio GET/HEAD routes
     app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
-      if (!isApiPath(request.url)) {
-        reply.sendFile('index.html');
-      } else {
-        reply.status(404).send({ error: 'not_found' });
+      const path = request.url.split('?')[0];
+      const method = request.method;
+
+      // /api/* and /drawio/* always return JSON 404
+      if (isApiPath(path) || path.startsWith('/drawio')) {
+        return reply.status(404).send({ error: 'not_found' });
       }
+
+      // SPA fallback only for GET/HEAD
+      if (method === 'GET' || method === 'HEAD') {
+        return reply.sendFile('index.html');
+      }
+
+      // Other methods → 404
+      reply.status(404).send({ error: 'not_found' });
     });
   } else {
     // No static files, just handle API 404s
@@ -83,7 +106,8 @@ export function registerStatic(app: FastifyInstance, webRoot?: string): void {
       reply.status(404).send({ error: 'not_found' });
     });
 
-    if (webRoot) {
+    // Only warn if webRoot was explicitly configured (not the default guess)
+    if (webRoot && webRoot !== getDefaultWebRoot()) {
       console.log(`Static web root not found: ${webRoot}, skipping static file serving`);
     }
   }
@@ -94,18 +118,21 @@ export function registerStatic(app: FastifyInstance, webRoot?: string): void {
  * matches it, so `/%61pi/…` counts. A path that doesn't decode counts too.
  */
 function isApiPath(url: string): boolean {
-  const path = url.split('?')[0];
   try {
-    return decodeURIComponent(path).startsWith('/api');
+    return decodeURIComponent(url).startsWith('/api');
   } catch {
     return true;
   }
 }
 
 /**
- * Returns the draw.io version from scripts/drawio.json
+ * The built web app beside the server directory. From the bundle in
+ * server/dist that is server/public, where the build puts it. Under tsx (npm
+ * run dev) this file is in server/src/http, so it is server/src/public, which
+ * doesn't exist: static serving is skipped, and Vite's dev server serves the app.
  */
-export function getDrawioVersion(): string {
-  const { version } = getDrawioConfig();
-  return version;
+function getDefaultWebRoot(): string {
+  const thisFile = fileURLToPath(import.meta.url);
+  const thisDir = dirname(thisFile);
+  return join(thisDir, '..', 'public');
 }

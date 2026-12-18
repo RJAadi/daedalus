@@ -83,7 +83,20 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
   });
 
   app.delete('/api/security/passcode', async (request, reply) => {
-    // This is the same as PUT with next: null, just for convenience
+    const body = z.object({ current: z.string() }).parse(request.body);
+
+    const existingHash = secretsRepo.get(db, 'passcode_hash');
+    if (!existingHash) {
+      return reply.status(404).send({ error: 'not_found' });
+    }
+
+    // Verify current passcode
+    const valid = await verifyPasscode(body.current, existingHash);
+    if (!valid) {
+      return reply.status(401).send({ error: 'invalid_current' });
+    }
+
+    // Remove passcode
     bumpSessionEpoch(() => secretsRepo.remove(db, 'passcode_hash'));
     reply.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(request.protocol === 'https'));
     return { ok: true };

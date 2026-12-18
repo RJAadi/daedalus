@@ -109,18 +109,69 @@ describe('seed', () => {
     const clock = createTestClock();
 
     await seed(db, clock);
-    const notebooksAfterFirst = notebooksRepo.list(db);
-    const sectionsAfterFirst = sectionsRepo.list(db);
-    const pagesAfterFirst = pagesRepo.list(db);
+
+    // Get all rows including trashed
+    const notebooksAfterFirst = db.prepare('SELECT * FROM notebook ORDER BY id').all();
+    const sectionsAfterFirst = db.prepare('SELECT * FROM section ORDER BY id').all();
+    const pagesAfterFirst = db.prepare('SELECT * FROM page ORDER BY id').all();
+    const boxesAfterFirst = db.prepare('SELECT * FROM box ORDER BY id').all();
+    const diagramsAfterFirst = db.prepare('SELECT * FROM diagram ORDER BY id').all();
 
     await seed(db, clock);
-    const notebooksAfterSecond = notebooksRepo.list(db);
-    const sectionsAfterSecond = sectionsRepo.list(db);
-    const pagesAfterSecond = pagesRepo.list(db);
+
+    // All rows should be identical
+    const notebooksAfterSecond = db.prepare('SELECT * FROM notebook ORDER BY id').all();
+    const sectionsAfterSecond = db.prepare('SELECT * FROM section ORDER BY id').all();
+    const pagesAfterSecond = db.prepare('SELECT * FROM page ORDER BY id').all();
+    const boxesAfterSecond = db.prepare('SELECT * FROM box ORDER BY id').all();
+    const diagramsAfterSecond = db.prepare('SELECT * FROM diagram ORDER BY id').all();
 
     expect(notebooksAfterSecond).toEqual(notebooksAfterFirst);
     expect(sectionsAfterSecond).toEqual(sectionsAfterFirst);
     expect(pagesAfterSecond).toEqual(pagesAfterFirst);
+    expect(boxesAfterSecond).toEqual(boxesAfterFirst);
+    expect(diagramsAfterSecond).toEqual(diagramsAfterFirst);
+
+    db.close();
+  });
+
+  it('trash every notebook, restart (seed again) → nothing added, server_secret unchanged', async () => {
+    const db = createTestDb();
+    const clock = createTestClock();
+
+    await seed(db, clock);
+
+    const serverSecretBefore = secretsRepo.get(db, 'server_secret');
+    expect(serverSecretBefore).toBeTruthy();
+
+    // Trash all notebooks
+    const notebooks = db.prepare('SELECT id FROM notebook').all() as Array<{ id: string }>;
+    const now = new Date(clock.now()).toISOString();
+    for (const nb of notebooks) {
+      db.prepare('UPDATE notebook SET deleted_at = ?, deleted_root = id WHERE id = ?').run(now, nb.id);
+    }
+
+    // Verify no live notebooks
+    const liveNotebooks = notebooksRepo.list(db);
+    expect(liveNotebooks).toHaveLength(0);
+
+    // Run seed again
+    await seed(db, clock);
+
+    // server_secret should be unchanged
+    const serverSecretAfter = secretsRepo.get(db, 'server_secret');
+    expect(serverSecretAfter).toBe(serverSecretBefore);
+
+    // No new notebooks, sections, pages, or boxes should have been created
+    const allNotebooks = db.prepare('SELECT * FROM notebook ORDER BY id').all();
+    const allSections = db.prepare('SELECT * FROM section ORDER BY id').all();
+    const allPages = db.prepare('SELECT * FROM page ORDER BY id').all();
+    const allBoxes = db.prepare('SELECT * FROM box ORDER BY id').all();
+
+    expect(allNotebooks).toHaveLength(notebooks.length); // Only the original (trashed) ones
+    expect(allSections).toHaveLength(1); // Only the original
+    expect(allPages).toHaveLength(1); // Only the original
+    expect(allBoxes).toHaveLength(3); // Only the original 3
 
     db.close();
   });

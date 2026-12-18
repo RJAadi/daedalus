@@ -11,7 +11,7 @@ import * as pagesRepo from '../../repo/pages.ts';
 import * as settingsRepo from '../../repo/settings.ts';
 import * as secretsRepo from '../../repo/secrets.ts';
 import { isLoopbackBind } from '../hostCheck.ts';
-import { getDrawioVersion } from '../static.ts';
+import { DRAWIO_VERSION } from '../static.ts';
 
 export function register(app: FastifyInstance, deps: RouteDeps): void {
   app.get('/api/bootstrap', async () => {
@@ -32,7 +32,7 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
     const bootstrap: Bootstrap = {
       serverTime: new Date(clock.now()).toISOString(),
       version: deps.config.version,
-      drawioVersion: getDrawioVersion(),
+      drawioVersion: DRAWIO_VERSION,
       notebooks,
       sections,
       pages,

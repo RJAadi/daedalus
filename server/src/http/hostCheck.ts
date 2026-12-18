@@ -4,7 +4,6 @@
  * Host, so refusing unexpected names keeps it away from the API.
  */
 
-import { isIP } from 'node:net';
 import type { Config } from '../config.ts';
 
 /** HOST values that listen on this machine only, as the exposed-without-passcode banner counts them. */
@@ -24,8 +23,6 @@ function hostnameOf(header: string | undefined): string | null {
   }
 }
 
-const isAddress = (hostname: string) => isIP(hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
-
 /**
  * The check for a Host header, or null when every Host is answered.
  * - Loopback bind: localhost, 127.0.0.1 and [::1] on any port.
@@ -38,7 +35,6 @@ export function hostCheck(config: Pick<Config, 'host'>): ((header: string | unde
   return (header) => {
     const hostname = hostnameOf(header);
     if (hostname === null) return false;
-    if (LOOPBACK_NAMES.has(hostname)) return true;
-    return !loopback && isAddress(hostname);
+    return LOOPBACK_NAMES.has(hostname);
   };
 }

@@ -28,8 +28,9 @@ import { hashPasscode } from './security/passcode.ts';
  * seeds again, rather than a notebook with no server secret.
  */
 export async function seed(db: DatabaseSync, clock: Clock, envPasscode?: string | null): Promise<void> {
-  const notebooks = notebooksRepo.list(db);
-  if (notebooks.length > 0) {
+  // Check if database has ever been seeded by looking for server_secret
+  const serverSecret = secretsRepo.get(db, 'server_secret');
+  if (serverSecret) {
     // Already seeded, but still check for env passcode
     if (envPasscode) {
       await seedEnvPasscode(db, envPasscode);
@@ -61,7 +62,6 @@ function seedFirstRun(db: DatabaseSync, now: string, passcodeHash: string | null
   diagramsRepo.create(db, { id: diagramId, xml: diagramXml, svg: diagramSvg }, now);
 
   // Create three boxes on 8px grid
-  const grid = 8;
   const startX = 16;
   let currentY = 16;
 
