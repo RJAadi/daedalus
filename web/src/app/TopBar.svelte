@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
   import type { NavMode } from '../lib/prefs.ts';
+  import type { SaveState } from '../sync/saver.svelte.ts';
   import { keyShortcuts, shortcutLabel } from '../lib/keyboard.ts';
   import BrandMark from '../ui/BrandMark.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -15,8 +16,9 @@
 
   interface Props {
     navMode: NavMode;
-    saving: number;
-    online: boolean;
+    /** The save status, and whether changes outlive this tab (its tooltip). */
+    status: SaveState;
+    persistent: boolean;
     /** A passcode is set: the session menu shows. */
     passcode: boolean;
     reduced?: boolean;
@@ -33,8 +35,8 @@
 
   let {
     navMode,
-    saving,
-    online,
+    status,
+    persistent,
     passcode,
     reduced = false,
     ontogglerail,
@@ -82,7 +84,7 @@
 
   <span class="spacer"></span>
 
-  <SaveStatus {saving} {online} />
+  <SaveStatus {status} {persistent} />
 
   <IconButton icon="settings" ariaLabel="Settings" tip="Settings" ariaHaspopup="dialog" bind:el={settingsEl} onclick={() => onsettings?.()} />
 

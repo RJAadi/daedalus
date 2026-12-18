@@ -16,6 +16,10 @@
  *   everything under it (a page's subpages, a section's pages, a notebook's
  *   sections). Box and diagram events only reach the `onEvent` listeners
  *   (the open page keeps its own boxes).
+ * - The open page gone to Trash from another tab or device (itself, or what
+ *   holds it) stays open as `openTrashed`, with its banner, until it is
+ *   restored, emptied from Trash or left; one this tab puts in Trash
+ *   (`markLeaving()` while the request is out) is left as usual.
  * - `resolve(route)` says what a route opens: the page it names, or else its
  *   section's last opened page or first page, or else the first notebook's
  *   first section.
@@ -74,6 +78,9 @@ export class AppState {
   /** The server can be reached and the tree is in step with it; Offline otherwise. */
   online = $derived(this.connected && !this.failing);
 
+  /** The open page, gone to Trash elsewhere: still open (see the top of this file). */
+  openTrashed = $state<Page | null>(null);
+
   /** The notebooks in order. */
   notebookList = $derived([...this.notebooks.values()].sort(byPosition));
 
@@ -86,6 +93,10 @@ export class AppState {
   private heard = new Map<number, ServerEvent[]>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryMs = RETRY_MS;
+  /** The held page's notebook (its route, and a notebook emptied from Trash). */
+  private trashedNotebook: Id | null = null;
+  /** Rows this tab is putting in Trash: the open page under them isn't held. */
+  private leaving = new Set<Id>();
 
   /** A notebook's sections, in order. */
   sectionsOf(notebookId: Id | null): Section[] {
@@ -109,6 +120,9 @@ export class AppState {
     fill(this.notebooks, bootstrap.notebooks.filter((n) => !n.deletedAt));
     fill(this.sections, bootstrap.sections.filter((s) => !s.deletedAt));
     fill(this.pages, bootstrap.pages.filter((p) => !p.deletedAt));
+    const held = this.openTrashed && bootstrap.pages.find((p) => p.id === this.openTrashed?.id);
+    if (held?.deletedAt) this.openTrashed = held;
+    this.letGoIfLive();
     this.booted = true;
   }
 
@@ -164,6 +178,8 @@ export class AppState {
     this.sections.clear();
     this.pages.clear();
     this.current = { ...NOTHING };
+    this.openTrashed = null;
+    this.leaving.clear();
     this.booted = false;
     this.connected = false;
     this.failing = false;
@@ -182,7 +198,9 @@ export class AppState {
    * apply (an older copy changes nothing, one with `deletedAt` leaves the tree).
    */
   accept(entity: 'notebook' | 'section' | 'page', row: Notebook | Section | Page): void {
-    this.applyToTree({ type: 'upsert', entity, data: row });
+    const event: ServerEvent = { type: 'upsert', entity, data: row };
+    this.applyToTree(event);
+    this.heldHears(event);
   }
 
   /** Hear every server event (after the tree has taken it); returns the function that stops. */
@@ -198,9 +216,63 @@ export class AppState {
       this.floor = this.boots;
       this.resync();
     } else {
+      const id = this.current.pageId;
+      const open = id ? this.pages.get(id) : undefined;
+      const holders = open ? this.holders(open) : [];
+      const notebookId = open ? (this.sections.get(open.sectionId)?.notebookId ?? null) : null;
       this.applyToTree(event);
+      if (open && !this.pages.has(open.id) && event.type === 'upsert' && (event.data as Row).deletedAt) {
+        if (!holders.some((h) => this.leaving.has(h))) {
+          const own = event.entity === 'page' && (event.data as Page).id === open.id;
+          this.openTrashed = own ? (event.data as Page) : { ...open, deletedAt: (event.data as Row).deletedAt };
+          this.trashedNotebook = notebookId;
+        }
+      } else {
+        this.heldHears(event);
+      }
     }
     for (const listener of this.listeners) listener(event);
+  }
+
+  /** Put in Trash from this tab: the open page under it is left, not held. */
+  markLeaving(id: Id): void {
+    this.leaving.add(id);
+  }
+
+  unmark(id: Id): void {
+    this.leaving.delete(id);
+  }
+
+  /** The held page was left (another page opened). */
+  dropTrashed(): void {
+    this.openTrashed = null;
+  }
+
+  /** A page and what holds it: the pages above it, its section and notebook. */
+  private holders(page: Page): Id[] {
+    const ids = [page.id];
+    for (let up = page.parentPageId; up && !ids.includes(up); up = this.pages.get(up)?.parentPageId ?? null) ids.push(up);
+    ids.push(page.sectionId);
+    const notebookId = this.sections.get(page.sectionId)?.notebookId;
+    if (notebookId) ids.push(notebookId);
+    return ids;
+  }
+
+  /** The held page hears an event: its newer trashed row, or restored or emptied from Trash (let go). */
+  private heldHears(event: ServerEvent): void {
+    const held = this.openTrashed;
+    if (!held) return;
+    if (event.type === 'upsert' && event.entity === 'page' && (event.data as Page).id === held.id) {
+      const row = event.data as Page;
+      if (row.deletedAt && row.version >= held.version) this.openTrashed = row;
+    } else if (event.type === 'delete' && (event.id === held.id || event.id === held.sectionId || event.id === this.trashedNotebook)) {
+      this.openTrashed = null;
+    }
+    this.letGoIfLive();
+  }
+
+  private letGoIfLive(): void {
+    if (this.openTrashed && this.pages.has(this.openTrashed.id)) this.openTrashed = null;
   }
 
   /** An event's change to the tree (and settings); boxes and diagrams leave it as it is. */
@@ -263,6 +335,10 @@ export class AppState {
    * top-level page, or with none when it is empty.
    */
   resolve(route: Route, lastPageBySection: Record<Id, Id> = {}): Current {
+    const held = this.openTrashed;
+    if (route.name === 'page' && held?.id === route.pageId) {
+      return { notebookId: this.trashedNotebook ?? route.notebookId, sectionId: held.sectionId, pageId: held.id };
+    }
     if (route.name === 'page') {
       const page = this.pages.get(route.pageId);
       const section = page && this.sections.get(page.sectionId);

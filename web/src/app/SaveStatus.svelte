@@ -1,24 +1,27 @@
 <!--
   The top bar's quiet save status: Saved, Saving… while changes are on their
   way to the server (the icon turns), or Offline while the server can't be
-  reached (changes wait in this browser and go when it is back). A polite
-  status, so a screen reader hears it change; the tooltip says what it means.
+  reached (changes wait and go when it is back: in this browser, or only in
+  this tab when the browser can't keep them). A polite status, so a screen
+  reader hears it change; the tooltip says what it means.
 -->
 <script lang="ts">
+  import type { SaveState } from '../sync/saver.svelte.ts';
   import Icon from '../ui/Icon.svelte';
 
-  let { saving, online }: { saving: number; online: boolean } = $props();
+  let { status, persistent }: { status: SaveState; persistent: boolean } = $props();
 
-  const state = $derived(!online ? 'offline' : saving > 0 ? 'saving' : 'saved');
   const SHOWN = {
     saved: { icon: 'cloud_done', text: 'Saved', tip: 'All changes are saved on the server' },
     saving: { icon: 'sync', text: 'Saving…', tip: 'Saving your changes to the server' },
-    offline: { icon: 'cloud_off', text: 'Offline', tip: 'Can’t reach the server: changes are kept here and sent when it’s back' },
+    offline: { icon: 'cloud_off', text: 'Offline', tip: 'Can’t reach the server: changes are kept in this browser and sent when it’s back' },
   } as const;
-  const shown = $derived(SHOWN[state]);
+  const OFFLINE_THIS_TAB = 'Can’t reach the server: changes are sent when it’s back, as long as this tab stays open';
+  const shown = $derived(SHOWN[status]);
+  const tip = $derived(status === 'offline' && !persistent ? OFFLINE_THIS_TAB : shown.tip);
 </script>
 
-<span class="save-status" data-state={state} role="status" data-tip={shown.tip}>
+<span class="save-status" data-state={status} role="status" data-tip={tip}>
   <Icon name={shown.icon} size={18} />
   <span>{shown.text}</span>
 </span>

@@ -6,14 +6,22 @@
   Height always follows the content. A box without a set width grows with
   its text up to 640 px (1000 px when it holds a code block or diagram).
 
+  A conflict copy carries the conflict chip above its text (Keep this copy,
+  Delete copy). A box too large to save is marked with the same ring, without
+  the chip; its text stays here until it is made smaller.
+
   The page above owns geometry, selection and saving; this frame reports
-  presses, the editor's changes and focus, and its rendered size.
+  presses, the editor's changes and focus, and its rendered size. A newer
+  document from the server goes into the editor keeping its caret; the page
+  only hands one down when nothing typed here is waiting to be saved.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { WIDE_AUTO_MAX, type Box, type DocJSON, type Settings } from '@daedalus/shared';
   import { createBoxEditor, type BoxEditorHandle, type EditorServices } from '../editor/createBoxEditor.ts';
+  import { TOO_LARGE } from '../sync/saver.svelte.ts';
   import Icon from '../ui/Icon.svelte';
+  import ConflictChip from './ConflictChip.svelte';
   import { autoMaxWidth } from './geometry.ts';
   import type { Size } from '../types.ts';
 
@@ -25,6 +33,8 @@
     /** Its place in the stack (the focused and dragged boxes go on top). */
     layer: number;
     menuOpen: boolean;
+    /** Over the 5 MB limit: kept here, not saved. */
+    tooLarge: boolean;
     settings: Settings;
     services: EditorServices;
     onready: (editor: BoxEditorHandle | null) => void;
@@ -35,9 +45,29 @@
     /** The box menu: from its button, or at the pointer (a right click on the grip). */
     onmenu: (anchor: HTMLElement, at?: { x: number; y: number }) => void;
     onsize: (size: Size) => void;
+    /** A conflict copy's two actions. */
+    onkeep: () => void;
+    ondeletecopy: () => void;
   }
 
-  let { box, selected, dragging, layer, menuOpen, settings, services, onready, onchange, onfocus, onpress, onmenu, onsize }: Props = $props();
+  let {
+    box,
+    selected,
+    dragging,
+    layer,
+    menuOpen,
+    tooLarge,
+    settings,
+    services,
+    onready,
+    onchange,
+    onfocus,
+    onpress,
+    onmenu,
+    onsize,
+    onkeep,
+    ondeletecopy,
+  }: Props = $props();
 
   let frame: HTMLDivElement;
   let mount: HTMLDivElement;
@@ -85,7 +115,7 @@
   /** A press on the box's padding, around the text: the caret goes to the nearest place. */
   function pressBody(e: PointerEvent) {
     if (e.button !== 0) return;
-    if ((e.target as Element).closest('.grip, .rz, .ProseMirror')) return;
+    if ((e.target as Element).closest('.grip, .rz, .ProseMirror, .conflict')) return;
     editor?.focusAt(e.clientX, e.clientY);
   }
 
@@ -113,10 +143,11 @@
   class:has-w={box.width !== null}
   class:is-sel={selected || dragging}
   class:is-drag={dragging}
-  class:is-conflict={!!box.conflictOf}
+  class:is-conflict={!!box.conflictOf || tooLarge}
   data-id={box.id}
   role="group"
-  aria-label="Box"
+  aria-label={box.conflictOf ? 'Conflicting copy' : 'Box'}
+  aria-describedby={tooLarge ? `too-large-${box.id}` : undefined}
   tabindex="-1"
   style:left="{box.x}px"
   style:top="{box.y}px"
@@ -142,6 +173,12 @@
       <Icon name="more_horiz" size={16} />
     </button>
   </div>
+  {#if box.conflictOf}
+    <ConflictChip at={box.createdAt} {onkeep} ondelete={ondeletecopy} />
+  {/if}
+  {#if tooLarge}
+    <span id="too-large-{box.id}" class="said">{TOO_LARGE}</span>
+  {/if}
   <div class="box-body" bind:this={mount}></div>
   <span class="rz" aria-hidden="true" onpointerdown={(e) => onpress(e, 'resize')}></span>
 </div>
@@ -270,6 +307,16 @@
 
   .box.is-conflict > .grip {
     background: var(--warn-bg);
+  }
+
+  /* Read out, not shown */
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* ---- The right edge: drag it to set a width ---- */

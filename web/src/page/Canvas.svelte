@@ -41,6 +41,9 @@
     onmenu: (id: Id, anchor: HTMLElement, at?: { x: number; y: number }) => void;
     /** A press on a box's grip or edge: the box itself takes focus (out of its text). */
     onframe: (id: Id) => void;
+    /** A conflict copy's Keep this copy and Delete copy. */
+    onkeep: (id: Id) => void;
+    ondeletecopy: (id: Id) => void;
   }
 
   let {
@@ -59,6 +62,8 @@
     onfocus,
     onmenu,
     onframe,
+    onkeep,
+    ondeletecopy,
   }: Props = $props();
 
   /** How far the pointer goes before a press on the grip becomes a drag. */
@@ -268,6 +273,7 @@
       dragging={dragging.has(box.id)}
       layer={layers.get(box.id) ?? 1}
       menuOpen={menuFor === box.id}
+      tooLarge={model.saver.tooLarge.has(box.id)}
       {settings}
       {services}
       onready={(editor) => onready(box.id, editor)}
@@ -276,6 +282,8 @@
       onpress={(e, mode) => press(e, box.id, mode)}
       onmenu={(anchor, at) => onmenu(box.id, anchor, at)}
       onsize={(size) => sizes.set(box.id, size)}
+      onkeep={() => onkeep(box.id)}
+      ondeletecopy={() => ondeletecopy(box.id)}
     />
   {/each}
 

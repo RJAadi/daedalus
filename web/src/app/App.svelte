@@ -10,7 +10,13 @@
   The address says what is open (/n/:notebook/s/:section/p/:page). It is
   resolved against the tree whenever either changes: an address that is out
   of date (a page gone to Trash, another browser's link) is corrected in
-  place, and a section opens at the page last opened there.
+  place, and a section opens at the page last opened there. The open page
+  put in Trash elsewhere stays open (with its banner) until another opens.
+
+  Box, title and date writes go through the saver (sync/saver.svelte.ts): it
+  hears every server event, sends again what waits when the stream is back,
+  and gets what an earlier visit left in the pending store before the shell
+  shows. Leaving with changes that can't outlive the tab asks first.
 -->
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -23,6 +29,7 @@
   import { goLive } from '../lib/live.ts';
   import { app, type Current } from '../lib/state.svelte.ts';
   import { motion } from '../motion/motion.svelte.ts';
+  import { saveState, saver, warnOnLeave } from '../sync/saver.svelte.ts';
   import NavColumns from '../nav/NavColumns.svelte';
   import InsertBar from '../page/InsertBar.svelte';
   import PageView from '../page/PageView.svelte';
@@ -50,6 +57,7 @@
   let scrolled = $state(false);
 
   onMount(async () => {
+    void saver.restore();
     // With a passcode set and no session here, Login first (the one route that never refuses)
     const status = await api.auth.status().catch(() => null);
     if (status?.required && !status.authenticated) session.end('');
@@ -121,6 +129,42 @@
 
   onDestroy(stopLive);
 
+  // ---- Saving ----
+
+  saver.attach({ accept: (page) => app.accept('page', page), pageVersion: (id) => app.pages.get(id)?.version });
+  onDestroy(app.onEvent((event) => saver.hear(event)));
+
+  $effect(() => {
+    const online = app.online;
+    untrack(() => saver.setLink(online));
+  });
+
+  const status = $derived(saveState(saver.status, { online: app.online, saving: app.saving }));
+
+  /** Closing or reloading with changes only this tab holds: the browser asks first. */
+  function beforeUnload(e: BeforeUnloadEvent) {
+    if (!warnOnLeave(saver)) return;
+    e.preventDefault();
+    e.returnValue = '';
+  }
+
+  /** The tab hidden or going: what waits for a typing pause goes now. */
+  function tabHidden() {
+    if (document.visibilityState === 'hidden') void saver.flush();
+  }
+
+  onMount(() => {
+    const flush = () => void saver.flush();
+    window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', tabHidden);
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', tabHidden);
+    };
+  });
+
   function signedIn() {
     session.begin();
     start();
@@ -167,6 +211,7 @@
     untrack(() => {
       const now = app.current;
       if (now.notebookId !== next.notebookId || now.sectionId !== next.sectionId || now.pageId !== next.pageId) app.current = next;
+      if (app.openTrashed && app.openTrashed.id !== next.pageId) app.dropTrashed();
       const want = routeOf(next);
       if (formatRoute(want) !== formatRoute(route)) router.go(want, { replace: true });
       if (next.sectionId && next.pageId) remember(next.sectionId, next.pageId);
@@ -179,7 +224,11 @@
     setPrefs({ lastPageBySection: $state.snapshot(prefs.lastPageBySection) });
   }
 
-  const page = $derived(app.current.pageId ? (app.pages.get(app.current.pageId) ?? null) : null);
+  const page = $derived.by(() => {
+    const id = app.current.pageId;
+    if (!id) return null;
+    return app.pages.get(id) ?? (app.openTrashed?.id === id ? app.openTrashed : null);
+  });
 
   $effect(() => {
     document.title = page ? `${page.title || 'Untitled page'} · Daedalus` : 'Daedalus';
@@ -235,11 +284,11 @@
 
 {#if session.signedOut}
   <Login note={session.note || null} onsignedin={signedIn} />
-{:else if live && app.booted}
+{:else if live && app.booted && saver.restored}
   <TopBar
     navMode={prefs.navMode}
-    saving={app.saving}
-    online={app.online}
+    {status}
+    persistent={saver.persistent}
     passcode={app.auth.required}
     {reduced}
     ontogglerail={toggleRail}

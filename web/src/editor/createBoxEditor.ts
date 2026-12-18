@@ -9,8 +9,11 @@
  *
  * - `onChange` hears every change to the document (not selection moves).
  * - `onFocus` hears the editor gaining and losing focus.
- * - `setDoc` replaces the document (a newer copy from the server); its undo
- *   history starts again.
+ * - `setDoc` shows a newer copy of the document (from the server). Only the
+ *   part that differs is replaced, so the caret and selection stay where
+ *   they were (mapped past the change) and the box keeps its focus and its
+ *   undo history; the change is not reported to `onChange` (it isn't an edit
+ *   made here) and can't be undone here.
  * - `focusAt` puts the caret at a point on screen, or at the end when the
  *   point is not over text.
  */
@@ -19,7 +22,7 @@ import { baseKeymap } from 'prosemirror-commands';
 import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import type { Node as PmNode } from 'prosemirror-model';
-import { EditorState, Selection, TextSelection, type Plugin } from 'prosemirror-state';
+import { EditorState, Selection, TextSelection, type Plugin, type Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import 'prosemirror-view/style/prosemirror.css';
 import { schema, type Asset, type DocJSON, type Id, type Settings } from '@daedalus/shared';
@@ -66,6 +69,9 @@ function toNode(doc: DocJSON): PmNode {
   }
 }
 
+/** A transaction that applies the server's copy, not an edit made here. */
+const REMOTE = 'daedalus-remote';
+
 /** Nothing in it: no text, and nothing but empty paragraphs. */
 export function isEmptyDoc(doc: PmNode): boolean {
   let empty = true;
@@ -73,6 +79,43 @@ export function isEmptyDoc(doc: PmNode): boolean {
     if (block.type.name !== 'paragraph' || block.content.size > 0) empty = false;
   });
   return empty;
+}
+
+/** The same as `isEmptyDoc`, for a document as JSON. */
+export function docIsEmpty(doc: DocJSON): boolean {
+  return (doc.content ?? []).every((block) => {
+    const b = block as { type?: string; content?: unknown[] };
+    return b.type === 'paragraph' && !b.content?.length;
+  });
+}
+
+/**
+ * A transaction that turns `state`'s document into `next` by replacing only
+ * the range where they differ, so positions outside it (the caret, the
+ * selection) map through unchanged; the whole document when that can't be done.
+ */
+function replaceDoc(state: EditorState, next: PmNode): Transaction {
+  const from = state.doc;
+  const start = from.content.findDiffStart(next.content);
+  if (start === null) return state.tr;
+  const end = from.content.findDiffEnd(next.content);
+  if (end) {
+    let { a: endA, b: endB } = end;
+    const overlap = start - Math.min(endA, endB);
+    if (overlap > 0) {
+      endA += overlap;
+      endB += overlap;
+    }
+    try {
+      const tr = state.tr.replace(start, endA, next.slice(start, endB));
+      if (tr.doc.eq(next)) return tr;
+    } catch {
+      // Not a slice that fits there: the whole document below
+    }
+  }
+  const head = state.selection.head;
+  const tr = state.tr.replaceWith(0, from.content.size, next.content);
+  return tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(head, tr.doc.content.size))));
 }
 
 function plugins(): Plugin[] {
@@ -99,7 +142,7 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
-      if (tr.docChanged) onChange(next.doc.toJSON() as DocJSON);
+      if (tr.docChanged && !tr.getMeta(REMOTE)) onChange(next.doc.toJSON() as DocJSON);
     },
     handleDOMEvents: {
       focus: () => {
@@ -116,7 +159,9 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
   return {
     view,
     setDoc(doc) {
-      view.updateState(stateFor(doc));
+      const next = toNode(doc);
+      if (next.eq(view.state.doc)) return;
+      view.dispatch(replaceDoc(view.state, next).setMeta(REMOTE, true).setMeta('addToHistory', false));
     },
     focusAt(clientX, clientY) {
       let pos: number | null = null;

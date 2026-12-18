@@ -263,4 +263,53 @@ describe('state.test.ts', () => {
       expect(app.booted).toBe(false);
     });
   });
+  describe('the open page gone to Trash', () => {
+    const at = '2026-12-18T10:00:00.000Z';
+    const open = (app: AppState, pageId: string) => (app.current = { notebookId: 'nb', sectionId: 'sec', pageId });
+
+    it('trashed elsewhere, it stays open (its route too) until it is restored, purged or left', () => {
+      const app = loaded();
+      open(app, 'p2');
+      const p2 = app.pages.get('p2')!;
+      // Its parent goes to Trash in another tab: the page leaves the tree, but stays open
+      app.applyEvent({ type: 'upsert', entity: 'page', data: { ...app.pages.get('p1')!, deletedAt: at, version: 2 } });
+      expect(app.pages.has('p2')).toBe(false);
+      expect(app.openTrashed).toMatchObject({ id: 'p2', deletedAt: at });
+      expect(app.resolve({ name: 'page', notebookId: 'nb', sectionId: 'sec', pageId: 'p2' })).toEqual({ notebookId: 'nb', sectionId: 'sec', pageId: 'p2' });
+      // Its own trashed row (renamed meanwhile) replaces the guess
+      app.applyEvent({ type: 'upsert', entity: 'page', data: { ...p2, title: 'Renamed', deletedAt: at, version: 4 } });
+      expect(app.openTrashed).toMatchObject({ title: 'Renamed', version: 4 });
+      // Restored: back in the tree, no longer held
+      app.applyEvent({ type: 'upsert', entity: 'page', data: { ...app.pages.get('p1') ?? page('p1', 'sec'), deletedAt: null, version: 3 } });
+      app.applyEvent({ type: 'upsert', entity: 'page', data: { ...p2, title: 'Renamed', deletedAt: null, version: 5 } });
+      expect(app.openTrashed).toBeNull();
+      expect(app.pages.get('p2')?.title).toBe('Renamed');
+
+      // A section in Trash elsewhere, then emptied from Trash: gone
+      app.applyEvent({ type: 'upsert', entity: 'section', data: { ...app.sections.get('sec')!, deletedAt: at, version: 2 } });
+      expect(app.openTrashed?.id).toBe('p2');
+      app.applyEvent({ type: 'delete', entity: 'section', id: 'sec' });
+      expect(app.openTrashed).toBeNull();
+    });
+
+    it('trashed from this tab (the page or what holds it), it is not held, whichever comes first', () => {
+      const app = loaded();
+      open(app, 'p3');
+      app.markLeaving('sec');
+      // The stream can bring the page's own row before its section's
+      app.applyEvent({ type: 'upsert', entity: 'page', data: { ...app.pages.get('p3')!, deletedAt: at, version: 2 } });
+      app.applyEvent({ type: 'upsert', entity: 'section', data: { ...app.sections.get('sec')!, deletedAt: at, version: 2 } });
+      app.unmark('sec');
+      expect(app.openTrashed).toBeNull();
+
+      const other = loaded();
+      open(other, 'p4');
+      other.applyEvent({ type: 'upsert', entity: 'page', data: { ...other.pages.get('p4')!, deletedAt: at, version: 2 } });
+      expect(other.openTrashed?.id).toBe('p4');
+      other.dropTrashed();
+      expect(other.openTrashed).toBeNull();
+      other.applyEvent({ type: 'upsert', entity: 'page', data: { ...other.pages.get('p1')!, deletedAt: at, version: 2 } });
+      expect(other.openTrashed).toBeNull();
+    });
+  });
 });

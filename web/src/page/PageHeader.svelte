@@ -10,18 +10,19 @@
     it is being typed in here, such a rename doesn't touch the field; when
     it is left, the field shows the title as the server has it (the rename,
     if nothing was typed meanwhile).
-  - Title and date are written one at a time with the page's version; a
-    stale write takes the server's copy (names are cheap to redo).
+  - Title and date go through the saver, in one write with the page's
+    version: a write that can't reach the server is kept and sent again, and
+    the field keeps showing it until then. A stale write takes the server's
+    copy (names are cheap to redo).
 -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { Page } from '@daedalus/shared';
-  import { api, ApiError } from '../lib/api.ts';
   import { formatPageDate } from '../lib/dates.ts';
   import { app } from '../lib/state.svelte.ts';
+  import { saver } from '../sync/saver.svelte.ts';
   import DateTimePicker from '../ui/DateTimePicker.svelte';
   import Popover from '../ui/Popover.svelte';
-  import { snackbar } from '../ui/snackbar.svelte.ts';
 
   interface Props {
     page: Page;
@@ -29,9 +30,6 @@
   }
 
   let { page, spellcheck }: Props = $props();
-
-  /** A pause this long in typing saves the title. */
-  const TITLE_DEBOUNCE_MS = 300;
 
   let titleEl: HTMLHeadingElement;
   let dateButton = $state<HTMLButtonElement>();
@@ -41,54 +39,24 @@
   let text = $state('');
   let editing = $state(false);
 
-  /** Fields waiting to be written, and whether a write is out. */
-  let pending: { title?: string; pageDate?: string } = {};
-  let writing = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const dateText = $derived(formatPageDate(page.pageDate));
+  /** The date set here until it is saved, else the server's. */
+  const pageDate = $derived(saver.dateOf(page.id) ?? page.pageDate);
+  const dateText = $derived(formatPageDate(pageDate));
 
-  /** The field shows the title as the server has it: unless it is being typed in, or a write of it is still to settle. */
-  function show() {
-    if (editing || writing || pending.title !== undefined) return;
-    if (titleEl.textContent !== page.title) titleEl.textContent = page.title;
-    text = page.title;
+  /** The field shows the title typed here until it is saved, else the server's; not while it is being typed in. */
+  function show(title: string) {
+    if (editing) return;
+    if (titleEl.textContent !== title) titleEl.textContent = title;
+    text = title;
   }
 
   $effect(() => {
-    void page.title;
-    show();
+    show(saver.titleOf(page.id) ?? page.title);
   });
 
-  function queue(fields: { title?: string; pageDate?: string }, wait: number) {
-    pending = { ...pending, ...fields };
-    if (timer) clearTimeout(timer);
-    timer = wait ? setTimeout(write, wait) : null;
-    if (!wait) void write();
-  }
-
-  async function write() {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (writing || (pending.title === undefined && pending.pageDate === undefined)) return;
-    const body = pending;
-    pending = {};
-    writing = true;
-    const row = app.pages.get(page.id) ?? page;
-    try {
-      app.accept('page', await app.track(api.pages.patch(page.id, { version: row.version, ...body })));
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'stale' && error.body.current) app.accept('page', error.body.current as Page);
-      else if (!(error instanceof ApiError && error.status === 401)) {
-        snackbar.show({ text: body.pageDate ? 'Couldn’t change the page date. Try again.' : 'Couldn’t save the title. Try again.' });
-      }
-    } finally {
-      writing = false;
-    }
-    if (pending.title !== undefined || pending.pageDate !== undefined) void write();
-    else show();
-  }
+  /** The newest row the tree has (its version), else the one handed down. */
+  const row = () => app.pages.get(page.id) ?? page;
 
   // ---- The title ----
 
@@ -97,7 +65,7 @@
     if (!titleEl.textContent && titleEl.childNodes.length) titleEl.replaceChildren();
     const value = (titleEl.textContent ?? '').replace(/\s*[\r\n]+\s*/g, ' ');
     text = value;
-    queue({ title: value }, TITLE_DEBOUNCE_MS);
+    saver.queueTitle(row(), value);
   }
 
   function beforeinput(e: InputEvent) {
@@ -123,8 +91,8 @@
 
   function left() {
     editing = false;
-    if (pending.title !== undefined) void write();
-    else show();
+    show(saver.titleOf(page.id) ?? page.title);
+    void saver.flushTitle(page.id);
   }
 
   // ---- The date ----
@@ -132,12 +100,10 @@
   function dated(at: number | null) {
     if (at === null) return;
     const iso = new Date(at).toISOString();
-    if (iso !== page.pageDate) queue({ pageDate: iso }, 0);
+    if (iso !== pageDate) saver.queueDate(row(), iso);
   }
 
-  onDestroy(() => {
-    if (pending.title !== undefined || pending.pageDate !== undefined) void write();
-  });
+  onDestroy(() => void saver.flushTitle(page.id));
 </script>
 
 <header class="page-head">
@@ -171,7 +137,7 @@
 
 {#if dateOpen && dateButton}
   <Popover anchor={dateButton} label="Page date" width={320} onclose={() => (dateOpen = false)}>
-    <DateTimePicker value={Date.parse(page.pageDate)} {tz} now={Date.now()} future={false} label="Page date" onchange={dated} />
+    <DateTimePicker value={Date.parse(pageDate)} {tz} now={Date.now()} future={false} label="Page date" onchange={dated} />
   </Popover>
 {/if}
 

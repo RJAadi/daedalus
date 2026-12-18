@@ -12,6 +12,13 @@
   Inside a box, Escape leaves it (it stays selected), and Ctrl+Z is the
   text's own undo. The app's chords (Ctrl+Alt+N, Ctrl+\, Ctrl+E, …) are not
   taken here.
+
+  A page that went to Trash while open here stays open with "This page is in
+  Trash." and Restore above its head; its boxes still save (the page can be
+  restored). Where changes can't be kept in this browser (no IndexedDB), a
+  note says so. The notes stay above the scrolling view (the page's keys
+  don't reach them), with the scrolled edge under them. When the page closes, a box left empty goes and everything
+  waiting is sent (the saver keeps sending what fails).
 -->
 <script lang="ts" module>
   import type { BoxEditorHandle } from '../editor/createBoxEditor.ts';
@@ -31,10 +38,13 @@
   import { onMount, tick, untrack } from 'svelte';
   import type { Page } from '@daedalus/shared';
   import type { EditorServices } from '../editor/createBoxEditor.ts';
-  import { api } from '../lib/api.ts';
+  import { api, ApiError } from '../lib/api.ts';
   import { isMac } from '../lib/keyboard.ts';
   import { app } from '../lib/state.svelte.ts';
   import { motion } from '../motion/motion.svelte.ts';
+  import { saver } from '../sync/saver.svelte.ts';
+  import Button from '../ui/Button.svelte';
+  import Icon from '../ui/Icon.svelte';
   import Menu, { type MenuEntry } from '../ui/Menu.svelte';
   import { snackbar } from '../ui/snackbar.svelte.ts';
   import Canvas from './Canvas.svelte';
@@ -58,6 +68,8 @@
 
   let scroller = $state<HTMLDivElement | null>(null);
   let canvasEl = $state<HTMLDivElement>();
+  let canvas = $state<Canvas>();
+  let restoring = $state(false);
   let viewport = $state({ w: 0, h: 0 });
   let fade = $state({ left: false, right: false });
   /** The box being typed in. */
@@ -75,6 +87,8 @@
     if (focusedId === id) focusedId = null;
     if (menu?.id === id) menu = null;
   };
+  // A conflict copy goes just right of its box as drawn
+  model.measure = (id) => canvas?.sizeOf(id)?.w ?? null;
 
   const services: EditorServices = {
     uploadImage: (file) => api.assets.upload(file, file.name),
@@ -85,9 +99,9 @@
 
   onMount(() => {
     void model.load();
+    // Box events come through the saver; a restored backup means loading again
     const stop = app.onEvent((event) => {
       if (event.type === 'reset') void model.load();
-      else model.apply(event);
     });
     const observer = new ResizeObserver(measure);
     if (scroller) observer.observe(scroller);
@@ -95,19 +109,46 @@
     return () => {
       stop();
       observer.disconnect();
-      model.flush();
+      model.close(focusedId);
     };
   });
 
-  // Back after the stream dropped: what changed meanwhile, and what didn't save
+  // Back after the stream dropped: what changed meanwhile (the saver sends what didn't save)
   let wasConnected = untrack(() => app.connected);
   $effect(() => {
     const connected = app.connected;
     untrack(() => {
-      if (connected && !wasConnected) void model.load().then(() => model.retry());
+      if (connected && !wasConnected) void model.load();
       wasConnected = connected;
     });
   });
+
+  // ---- In Trash ----
+
+  /**
+   * Restore: the page, or (gone to Trash with its section, notebook or the
+   * page above it) what was deleted with it, which brings it back too.
+   */
+  async function restore() {
+    if (restoring || !page.deletedAt) return;
+    restoring = true;
+    try {
+      try {
+        await app.track(api.trash.restore('page', page.id));
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+        const batch = (await app.track(api.trash.list())).filter((e) => e.deletedAt === page.deletedAt);
+        const root =
+          batch.find((e) => (e.kind === 'page' && e.id === page.parentPageId) || (e.kind === 'section' && e.id === page.sectionId)) ?? batch[0];
+        if (!root) throw error;
+        await app.track(api.trash.restore(root.kind, root.id));
+      }
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) snackbar.show({ text: 'Couldn’t restore the page. Try again.' });
+    } finally {
+      restoring = false;
+    }
+  }
 
   // ---- The view ----
 
@@ -126,9 +167,15 @@
     if (left !== fade.left || right !== fade.right) fade = { left, right };
   }
 
+  /** Scrolled down: the edge shows under the notes when there are any, else under the sheet bar. */
+  let down = $state(false);
+  const notes = $derived(!!page.deletedAt || !saver.persistent);
+
+  $effect(() => onscrolled?.(down && !notes));
+
   function scrolled() {
     edges();
-    onscrolled?.((scroller?.scrollTop ?? 0) > 0);
+    down = (scroller?.scrollTop ?? 0) > 0;
   }
 
   const frameOf = (id: Id) => canvasEl?.querySelector<HTMLElement>(`.box[data-id="${CSS.escape(id)}"]`) ?? null;
@@ -311,6 +358,24 @@
   }
 </script>
 
+{#if notes}
+  <div class="page-notes" class:is-scrolled={down}>
+    {#if page.deletedAt}
+      <div class="page-note" role="status">
+        <Icon name="delete" size={20} />
+        <p>This page is in Trash.</p>
+        <Button variant="tonal" small icon="restore_from_trash" disabled={restoring} onclick={() => void restore()}>Restore</Button>
+      </div>
+    {/if}
+    {#if !saver.persistent}
+      <div class="page-note" role="note">
+        <Icon name="info" size={20} />
+        <p>Changes can’t be kept if this tab closes.</p>
+      </div>
+    {/if}
+  </div>
+{/if}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   bind:this={scroller}
@@ -323,6 +388,7 @@
   <div class="page">
     <PageHeader {page} spellcheck={app.settings.editor.spellcheck} />
     <Canvas
+      bind:this={canvas}
       bind:el={canvasEl}
       {model}
       {selection}
@@ -338,6 +404,8 @@
       onfocus={focusChange}
       onmenu={openMenu}
       onframe={focusFrame}
+      onkeep={(id) => model.keep(id)}
+      ondeletecopy={(id) => deleteBoxes([id])}
     />
   </div>
 </div>
@@ -374,6 +442,39 @@
 
   .sheet-scroll.more-l.more-r {
     mask-image: linear-gradient(to right, transparent 4px, #000 48px, #000 calc(100% - 48px), transparent calc(100% - 4px));
+  }
+
+  .page-notes {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    flex: none;
+    gap: 8px;
+    padding: 8px 32px;
+    transition: box-shadow var(--dur-short4) linear;
+  }
+
+  .page-notes.is-scrolled {
+    box-shadow: 0 1px 0 var(--md-sys-color-outline-variant);
+  }
+
+  .page-note {
+    display: flex;
+    max-width: 960px;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    padding: 4px 8px 4px 16px;
+    border-radius: var(--shape-md);
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .page-note p {
+    flex: 1 1 auto;
+    margin: 0;
+    font: 400 14px/20px var(--font-ui);
+    color: var(--md-sys-color-on-surface);
   }
 
   .page {

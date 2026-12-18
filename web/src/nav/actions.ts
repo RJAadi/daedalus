@@ -112,17 +112,23 @@ const TRASHED: Record<Entity, string> = {
 /** To Trash with everything under it; the tree lets go of it at once, and Undo restores it. */
 export async function trash(entity: Entity, row: Row): Promise<boolean> {
   const remove = entity === 'notebook' ? api.notebooks.remove : entity === 'section' ? api.sections.remove : api.pages.remove;
+  // Its events are this tab's own: the open page under it closes rather than staying open as trashed
+  app.markLeaving(row.id);
   try {
-    await app.track(remove(row.id));
-  } catch (error) {
-    if (!(error instanceof ApiError && error.status === 404)) {
-      refused(entity, error, `Couldn’t move the ${NOUN[entity]} to Trash. Try again.`);
-      return false;
+    try {
+      await app.track(remove(row.id));
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        refused(entity, error, `Couldn’t move the ${NOUN[entity]} to Trash. Try again.`);
+        return false;
+      }
     }
+    // The newest copy here, so an older one can't keep it in the tree
+    const latest = (entity === 'notebook' ? app.notebooks : entity === 'section' ? app.sections : app.pages).get(row.id) ?? row;
+    app.accept(entity, { ...latest, deletedAt: new Date().toISOString() });
+  } finally {
+    app.unmark(row.id);
   }
-  // The newest copy here, so an older one can't keep it in the tree
-  const latest = (entity === 'notebook' ? app.notebooks : entity === 'section' ? app.sections : app.pages).get(row.id) ?? row;
-  app.accept(entity, { ...latest, deletedAt: new Date().toISOString() });
   snackbar.show({
     text: TRASHED[entity],
     action: { label: 'Undo', run: () => void restore(entity, row.id) },

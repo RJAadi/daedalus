@@ -31,3 +31,18 @@ export function formatPageDate(iso: string, tz?: string): string {
   const part = Object.fromEntries(format(tz).formatToParts(at).map((p) => [p.type, p.value]));
   return `${part.weekday} ${part.day} ${part.month} ${part.year} · ${part.hour}:${part.minute}`;
 }
+
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
+/** The time of day of an ISO instant, "14:02" (24-hour), or '' when it can't be read. */
+export function formatClock(iso: string, tz?: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const key = tz ?? '';
+  let f = clocks.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    clocks.set(key, f);
+  }
+  return f.format(at);
+}
