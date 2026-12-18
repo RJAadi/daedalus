@@ -839,3 +839,282 @@ describe('the saver, tabs and boxes gone elsewhere', () => {
     expect(appSaver.titleOf(PAGE)).toBeUndefined();
   });
 });
+
+/** Web Locks as a browser keeps them across its tabs: one holder per name, `ifAvailable`, and a tab's lock let go when it closes. */
+class FakeLocks {
+  private held = new Set<string>();
+  private waiting = new Map<string, Array<() => void>>();
+
+  async request(name: string, a: unknown, b?: unknown): Promise<unknown> {
+    const options = (typeof a === 'function' ? {} : a) as { ifAvailable?: boolean };
+    const cb = (typeof a === 'function' ? a : b) as (lock: { name: string } | null) => unknown;
+    if (this.held.has(name)) {
+      if (options.ifAvailable) return cb(null);
+      await new Promise<void>((resolve) => this.waiting.set(name, [...(this.waiting.get(name) ?? []), resolve]));
+    }
+    this.held.add(name);
+    try {
+      return await cb({ name });
+    } finally {
+      this.release(name);
+    }
+  }
+
+  async query() {
+    return { held: [...this.held].map((name) => ({ name })) };
+  }
+
+  /** The tab holding it closed. */
+  close(tab: string): void {
+    this.release(`daedalus:tab:${tab}`);
+  }
+
+  private release(name: string): void {
+    const next = this.waiting.get(name)?.shift();
+    if (next) next();
+    else this.held.delete(name);
+  }
+}
+
+describe('the saver, hardened', () => {
+  let locks: FakeLocks;
+  const withLocks = () => {
+    locks = new FakeLocks();
+    vi.stubGlobal('navigator', { locks });
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  const partsIn = async (factory: IDBFactory) =>
+    (await (await openPendingStore(factory)).all()).map((p) => [p.key, p.tab, (p.record as { doc?: unknown }).doc ?? null]);
+  const notFound = () => new ApiError(404, { error: 'not_found' });
+  /** A tab that closes next: its writes are refused without a retry (a retry would go on in a test, not in a closed tab). */
+  const closing = () => new ApiError(401, { error: 'unauthorized' });
+  /** Boot a saver as its tab opens (the wait for a busy tab id runs on fake time). */
+  async function boot(...savers: InstanceType<typeof Saver>[]) {
+    const booted = Promise.all(savers.map((s) => s.restore()));
+    await vi.advanceTimersByTimeAsync(1000);
+    await booted;
+  }
+
+  it('a duplicated tab (its session copied, tab id and all) takes a new id: its changes never replace the original tab’s; a reload keeps its id', async () => {
+    fakeTimers();
+    withLocks();
+    const factory = new IDBFactory();
+    const a = new Saver({ store: await openPendingStore(factory), tab: 'T' });
+    const b = new Saver({ store: await openPendingStore(factory), tab: 'T' });
+    await boot(a, b);
+    expect(a.tab).toBe('T');
+    expect(b.tab).not.toBe('T');
+    expect(sessionStorage.getItem('daedalus:tab')).toBe(b.tab);
+
+    // Both offline: A types in the box, B moves it; two parts
+    calls.doc.mockRejectedValue(closing());
+    calls.geometry.mockRejectedValue(offline());
+    a.queueDoc(box('x'), para('typed in A'));
+    b.queueGeometry(box('x'), at(64));
+    await vi.advanceTimersByTimeAsync(0);
+    await Promise.all([a.persisted(), b.persisted()]);
+    expect((await partsIn(factory)).sort()).toEqual(
+      [
+        ['box:x', 'T', para('typed in A')],
+        ['box:x', b.tab, null],
+      ].sort()
+    );
+
+    // A closes; B's move saves: A's text is still there, for the next tab to send
+    locks.close('T');
+    calls.geometry.mockReset().mockImplementation(savedGeometry);
+    b.retryAll();
+    await vi.advanceTimersByTimeAsync(0);
+    await b.persisted();
+    expect(await partsIn(factory)).toEqual([['box:x', 'T', para('typed in A')]]);
+    calls.doc.mockReset().mockImplementation(savedDoc);
+    // (Its id free, the next tab doesn't wait: no time passes, A's typing pause never ends)
+    const c = new Saver({ store: await openPendingStore(factory), tab: 'C' });
+    await c.restore();
+    await c.flush();
+    expect(calls.doc.mock.calls).toEqual([['x', { doc: para('typed in A'), docVersion: 0 }]]);
+
+    // A reload: the session's id is free again, and kept
+    sessionStorage.setItem('daedalus:tab', 'R');
+    const reloaded = new Saver({ store: memoryStore() });
+    await reloaded.restore();
+    expect(reloaded.tab).toBe('R');
+  });
+
+  it('without Web Locks every page load is a new tab: a copied session id is never shared', async () => {
+    vi.stubGlobal('navigator', {});
+    sessionStorage.setItem('daedalus:tab', 'copied');
+    const one = new Saver({ store: memoryStore() });
+    const two = new Saver({ store: memoryStore() });
+    await Promise.all([one.restore(), two.restore()]);
+    expect(one.tab).not.toBe('copied');
+    expect(two.tab).not.toBe('copied');
+    expect(one.tab).not.toBe(two.tab);
+  });
+
+  it('two tabs closed while the server was down, text typed in one and the box deleted later in the other: the delete goes, the text stays as a copy in its place', async () => {
+    fakeTimers();
+    const factory = new IDBFactory();
+    for (const fn of Object.values(calls)) fn.mockRejectedValue(offline());
+    const a = new Saver({ store: await openPendingStore(factory), tab: 'A' });
+    const b = new Saver({ store: await openPendingStore(factory), tab: 'B' });
+    a.queueDoc(box('x', { x: 40, y: 80, width: 200, z: 2 }), para('typed in A'));
+    // Typed and then deleted in one tab: deleted on purpose, nothing kept
+    a.queueDoc(box('y'), para('typed, then deleted'));
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS + 1000);
+    a.removeBox(box('y'));
+    b.removeBox(box('x', { x: 40, y: 80, width: 200, z: 2 }));
+    await vi.advanceTimersByTimeAsync(0);
+    await Promise.all([a.persisted(), b.persisted()]);
+
+    for (const fn of Object.values(calls)) fn.mockReset();
+    calls.remove.mockResolvedValue({ ok: true });
+    calls.create.mockImplementation(made);
+    const c = new Saver({ store: await openPendingStore(factory), tab: 'C' });
+    await c.restore();
+    await c.flush();
+    expect(calls.remove.mock.calls.map((call) => call[0]).sort()).toEqual(['x', 'y']);
+    expect(calls.create.mock.calls.map((call) => call[0])).toEqual([
+      expect.objectContaining({ x: 40, y: 80, width: 200, z: 2, doc: para('typed in A'), conflictOf: 'x' }),
+    ]);
+    expect(calls.doc).not.toHaveBeenCalled();
+  });
+
+  it('two closed tabs’ different texts for one box: the newest goes to the box, the other is a copy 24 px right of it; a create the server already had is no copy', async () => {
+    fakeTimers();
+    const factory = new IDBFactory();
+    const where = { x: 100, y: 40, width: 300, z: 2 };
+    for (const fn of Object.values(calls)) fn.mockRejectedValue(offline());
+    const a = new Saver({ store: await openPendingStore(factory), tab: 'A' });
+    const b = new Saver({ store: await openPendingStore(factory), tab: 'B' });
+    a.queueDoc(box('x', where), para('from A'));
+    // A made a box; its create went out (its answer lost); B saw it made and moved it
+    a.createBox({ id: 'n', pageId: PAGE, x: 8, y: 8, width: null, z: 0, doc: para('made in A') });
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS + 1000);
+    b.queueDoc(box('x', where), para('from B'));
+    b.queueGeometry(box('n', { x: 8, y: 8, doc: para('made in A'), docVersion: 1, geomVersion: 1 }), at(200, 8));
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS);
+    await Promise.all([a.persisted(), b.persisted()]);
+    expect(calls.create).toHaveBeenCalled();
+
+    for (const fn of Object.values(calls)) fn.mockReset();
+    calls.create.mockImplementation(made);
+    calls.doc.mockImplementation(savedDoc);
+    calls.geometry.mockImplementation(savedGeometry);
+    const c = new Saver({ store: await openPendingStore(factory), tab: 'C' });
+    await c.restore();
+    await c.flush();
+    expect(calls.doc.mock.calls).toEqual([['x', { doc: para('from B'), docVersion: 0 }]]);
+    expect(calls.geometry.mock.calls).toEqual([['n', { ...at(200, 8), geomVersion: 1 }]]);
+    expect(calls.create.mock.calls.map((call) => call[0])).toEqual([
+      expect.objectContaining({ x: 100 + 300 + 24, y: 40, width: 300, z: 3, doc: para('from A'), conflictOf: 'x' }),
+    ]);
+  });
+
+  it('two tabs booting at once take a closed tab’s part once: a box deleted meanwhile comes back as one copy, not two', async () => {
+    fakeTimers();
+    withLocks();
+    const factory = new IDBFactory();
+    calls.doc.mockRejectedValue(closing());
+    const closed = new Saver({ store: await openPendingStore(factory), tab: 'closed' });
+    await boot(closed);
+    closed.queueDoc(box('x'), para('typed before closing'));
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS);
+    await closed.persisted();
+    locks.close('closed');
+
+    calls.doc.mockReset().mockRejectedValue(notFound());
+    calls.create.mockImplementation(made);
+    const a = new Saver({ store: await openPendingStore(factory), tab: 'A' });
+    const b = new Saver({ store: await openPendingStore(factory), tab: 'B' });
+    await boot(a, b);
+    await Promise.all([a.flush(), b.flush()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.doc).toHaveBeenCalledTimes(1);
+    expect(calls.create.mock.calls.map((call) => call[0])).toEqual([expect.objectContaining({ doc: para('typed before closing'), conflictOf: 'x' })]);
+  });
+
+  it('a title waiting while this browser moved the page (its version moved, its title didn’t) goes again on the new version; one renamed elsewhere loses; the date the same', async () => {
+    fakeTimers();
+    const { saver } = await fresh();
+    const accepted: Page[] = [];
+    saver.attach({ accept: (p) => accepted.push(p) });
+    const D1 = '2026-12-01T09:00:00.000Z';
+    const D2 = '2026-12-02T09:00:00.000Z';
+    const answer = async (id: string, body: { version: number }) => pageRow({ id, ...body, version: body.version + 1 });
+
+    // Moved here meanwhile: version 5, the title as it was
+    calls.patchPage.mockRejectedValueOnce(stale(pageRow({ version: 5, sectionId: 'moved' }))).mockImplementation(answer);
+    saver.queueTitle(pageRow({ version: 2 }), 'Mine');
+    await saver.flushTitle(PAGE);
+    expect(calls.patchPage.mock.calls).toEqual([
+      [PAGE, { version: 2, title: 'Mine' }],
+      [PAGE, { version: 5, title: 'Mine' }],
+    ]);
+    expect(accepted.at(-1)).toMatchObject({ title: 'Mine', version: 6 });
+    expect(saver.titleOf(PAGE)).toBeUndefined();
+
+    // A date, the page renamed elsewhere meanwhile (not its date): the date still goes
+    calls.patchPage.mockReset().mockRejectedValueOnce(stale(pageRow({ version: 8, title: 'Renamed elsewhere' }))).mockImplementation(answer);
+    saver.queueDate(pageRow({ version: 6, pageDate: T }), D1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.patchPage.mock.calls).toEqual([
+      [PAGE, { version: 6, pageDate: D1 }],
+      [PAGE, { version: 8, pageDate: D1 }],
+    ]);
+    expect(saver.hasAnyPending()).toBe(false);
+
+    // Title and date waiting; the title changed elsewhere, the date didn't: theirs for the title, the date goes
+    calls.patchPage.mockReset().mockRejectedValueOnce(stale(pageRow({ version: 12, title: 'Theirs', pageDate: T }))).mockImplementation(answer);
+    saver.queueTitle(pageRow({ version: 9, title: 'A page', pageDate: T }), 'Also mine');
+    saver.queueDate(pageRow({ version: 9, title: 'A page', pageDate: T }), D2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.patchPage.mock.calls).toEqual([
+      [PAGE, { version: 9, title: 'Also mine', pageDate: D2 }],
+      [PAGE, { version: 12, pageDate: D2 }],
+    ]);
+    expect(accepted.some((p) => p.title === 'Theirs')).toBe(true);
+    expect(saver.titleOf(PAGE)).toBeUndefined();
+
+    // The date changed elsewhere too: the server's copy wins, nothing goes again
+    calls.patchPage.mockReset().mockRejectedValueOnce(stale(pageRow({ version: 20, pageDate: D1 }))).mockImplementation(answer);
+    saver.queueDate(pageRow({ version: 13, pageDate: T }), D2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.patchPage).toHaveBeenCalledTimes(1);
+    expect(accepted.at(-1)).toMatchObject({ version: 20, pageDate: D1 });
+    expect(saver.hasAnyPending()).toBe(false);
+  });
+
+  it('a conflict copy says when its text was typed, not when its box was last moved', async () => {
+    fakeTimers();
+    const { saver } = await fresh();
+    calls.doc.mockRejectedValue(offline());
+    calls.geometry.mockImplementation(savedGeometry);
+    calls.create.mockImplementation(made);
+    saver.queueDoc(box('a'), para('mine'));
+    const typedAt = new Date(Date.now()).toISOString();
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS + 60_000);
+    saver.queueGeometry(box('a'), at(64));
+    await vi.advanceTimersByTimeAsync(60_000);
+    // And one deleted elsewhere, moved after its text was typed
+    saver.queueDoc(box('b'), para('mine too'));
+    const typedB = new Date(Date.now()).toISOString();
+    await vi.advanceTimersByTimeAsync(DOC_DEBOUNCE_MS + 60_000);
+    saver.queueGeometry(box('b'), at(96));
+    await vi.advanceTimersByTimeAsync(0);
+
+    calls.doc.mockReset().mockImplementation(async (id: string) => {
+      throw id === 'a' ? stale(box('a', { docVersion: 3, doc: para('theirs') })) : offline();
+    });
+    saver.retryAll();
+    await vi.advanceTimersByTimeAsync(0);
+    saver.hear({ type: 'delete', entity: 'box', id: 'b' });
+    await vi.advanceTimersByTimeAsync(0);
+    const copies = calls.create.mock.calls.map((call) => call[0] as BoxCreate);
+    expect(copies.map((c) => [c.conflictOf, saver.copyEditedAt(c.id)]).sort()).toEqual([
+      ['a', typedAt],
+      ['b', typedB],
+    ]);
+  });
+});

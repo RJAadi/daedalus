@@ -2,8 +2,9 @@
  * Saving under strain: a reload and a server restart in the middle of an
  * edit lose nothing; two tabs typing in one box end with a conflict copy that
  * keeps both texts, while a move in one tab and typing in the other never
- * conflict; a box deleted elsewhere while typing here keeps the text as a
- * copy; a box the server refuses says why; and a page put in Trash elsewhere
+ * conflict; a duplicated tab gets its own id, so neither tab's change
+ * replaces the other's; a box deleted elsewhere while typing here keeps the
+ * text as a copy; a box the server refuses says why; and a page put in Trash elsewhere
  * stays open and keeps saving. Every check of what was kept reads it back
  * from the server.
  */
@@ -85,6 +86,41 @@ async function holdDocWrites(page: PwPage) {
   });
   return { release, sent: () => sent };
 }
+
+/** Drag a box by its grip; where it lands, on the 8 px grid. */
+async function dragBox(page: PwPage, boxId: string, dx: number, dy: number) {
+  const frame = boxById(page, boxId);
+  await frame.hover();
+  const grip = frame.locator('.grip');
+  await expect(grip).toHaveCSS('opacity', '1');
+  const r = (await grip.boundingBox())!;
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width / 2 + dx, r.y + r.height / 2 + dy, { steps: 8 });
+  await page.mouse.up();
+}
+
+/** This tab's id, as its session keeps it. */
+const tabOf = (page: PwPage) => page.evaluate(() => sessionStorage.getItem('daedalus:tab'));
+
+/** The tabs holding a part of a pending record, read in the page. */
+const partsOf = (page: PwPage, key: string) =>
+  page.evaluate(
+    (key) =>
+      new Promise<string[]>((resolve, reject) => {
+        const req = indexedDB.open('daedalus');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const get = db.transaction('pending').objectStore('pending').get(key);
+          get.onsuccess = () => {
+            resolve(Object.keys((get.result as { parts?: object } | undefined)?.parts ?? {}).sort());
+            db.close();
+          };
+        };
+      }),
+    key
+  );
 
 /** Every box write (create, move, text, delete). */
 const boxWrites = (url: URL) => url.pathname.startsWith('/api/boxes');
@@ -203,15 +239,7 @@ test('moving in one tab while typing in another → no conflict copy', async ({ 
   await typeAtEnd(b.page, box.id, ' typed');
   await expect.poll(held.sent).toBe(1);
 
-  const frame = boxById(page, box.id);
-  await frame.hover();
-  const grip = frame.locator('.grip');
-  await expect(grip).toHaveCSS('opacity', '1');
-  const r = (await grip.boundingBox())!;
-  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(r.x + r.width / 2 + 100, r.y + r.height / 2 + 80, { steps: 8 });
-  await page.mouse.up();
+  await dragBox(page, box.id, 100, 80);
   // Dropped on the 8 px grid: 40 + 100 → 136, 40 + 80 → 120
   const [x, y] = [snap(40 + 100, true), snap(40 + 80, true)];
   await expect.poll(async () => (await serverBoxes(api, p.id))[0]?.x).toBe(x);
@@ -230,6 +258,38 @@ test('moving in one tab while typing in another → no conflict copy', async ({ 
   }
   await expect.poll(async () => (await boxById(b.page, box.id).evaluate((el) => (el as HTMLElement).style.left))).toBe(`${x}px`);
   await b.close();
+});
+
+test('a duplicated tab gets its own id: text typed in one and a move in the other, both offline, both kept', async ({ page, api, context }) => {
+  const { page: p, box, path } = await seedPage(api, 'Duplicated', 'Twice');
+  await open(page, path, 'Twice');
+  const original = await tabOf(page);
+  expect(original).toBeTruthy();
+
+  // Duplicate tab: the new tab starts with a copy of the session, the tab id in it
+  const dup = await context.newPage();
+  await dup.addInitScript((id) => {
+    if (!sessionStorage.getItem('daedalus:tab')) sessionStorage.setItem('daedalus:tab', id);
+  }, original!);
+  await open(dup, path, 'Twice');
+  await expect.poll(() => tabOf(dup)).not.toBe(original);
+  const own = (await tabOf(dup))!;
+
+  // The server out of reach for both: text typed in one, the box moved in the other; each keeps its own part
+  await context.route(boxWrites, (route) => route.abort());
+  await typeAtEnd(page, box.id, ' typed');
+  await dragBox(dup, box.id, 100, 80);
+  await expect.poll(() => partsOf(dup, `box:${box.id}`)).toEqual([original, own].sort());
+
+  // The typing tab closes first; the server is back, the other tab reloads: both changes arrive
+  await page.close();
+  await context.unroute(boxWrites);
+  await dup.reload();
+  await expect.poll(async () => textOf((await serverBoxes(api, p.id))[0])).toBe('Twice typed');
+  const [x, y] = [snap(40 + 100, true), snap(40 + 80, true)];
+  await expect.poll(async () => (await serverBoxes(api, p.id)).map((b) => [b.x, b.y])).toEqual([[x, y]]);
+  await expect(status(dup)).toHaveText('Saved');
+  await expect.poll(() => pendingCount(dup)).toBe(0);
 });
 
 test('box deleted in another tab while typing here keeps the text as a copy', async ({ page, api }) => {

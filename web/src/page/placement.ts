@@ -11,7 +11,7 @@ import type { Size } from '../types.ts';
 const coord = (n: number) => Math.round(clampCoord(n));
 
 /** A conflict copy: 24 px right of the original's right edge (as measured on screen), on the same line. */
-export function conflictPlacement(original: Box, measuredWidth: number): { x: number; y: number } {
+export function conflictPlacement(original: Pick<Box, 'x' | 'y'>, measuredWidth: number): { x: number; y: number } {
   return { x: coord(original.x + measuredWidth + CONFLICT_GAP), y: coord(original.y) };
 }
 

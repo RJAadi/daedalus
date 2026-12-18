@@ -152,8 +152,10 @@ export interface BoxRecord {
   place?: Geometry | null;
   /** The document every create try so far sent ('mixed' when they differed): what the server may have. */
   createSent?: DocJSON | 'mixed';
-  /** When it last changed here (ms). */
+  /** When it last changed here (ms): a move, the text, a delete. */
   editedAt: number;
+  /** When its text last changed here (ms): what a conflict copy of that text says. */
+  typedAt?: number;
 }
 
 /** A page's title or date not confirmed yet (`page:${id}`): both go in one write. */
@@ -163,8 +165,11 @@ export interface PageRecord {
   tab: string;
   title?: string;
   pageDate?: string;
-  /** The page's version it was changed on (the newest heard is used if higher). */
+  /** The page's version the change was made on: a write goes with it, so a change elsewhere since answers stale. */
   version: number;
+  /** The title and date at that version: a stale answer whose title (date) is still that changed only something else. */
+  baseTitle?: string;
+  baseDate?: string;
   editedAt: number;
 }
 
@@ -207,7 +212,7 @@ export interface PageHooks {
 export interface SaverOptions {
   /** The pending store (default: IndexedDB, else memory). */
   store?: PendingStore | Promise<PendingStore>;
-  /** This tab's id (default: kept for the tab's session, so a reload is the same tab). */
+  /** This tab's id, as the session would have kept it (default: the session's, unless another open tab has it). */
   tab?: string;
   /** Where conflict copies' edit times are kept (default: localStorage). */
   times?: Storage | null;
@@ -220,29 +225,69 @@ const pageKey = (id: Id) => pendingKey('page', id);
 
 const TAB_KEY = 'daedalus:tab';
 const TAB_LOCK = 'daedalus:tab:';
+/** Held while a tab takes over closed tabs' parts: two tabs booting together never both take (and send) one. */
+const RESTORE_LOCK = 'daedalus:restore';
+/** How long a tab taking over waits for its store writes before letting the next tab look. */
+const TAKE_OVER_WRITE_MS = 3000;
+/** Tries for the session's tab id: a reloaded tab's old lock can linger a moment, a duplicated tab's original keeps it. */
+const TAB_TRIES_MS = [0, 150, 350] as const;
 
-function sessionTab(): string {
+type Lock = { name?: string } | null;
+type Locks = {
+  request?: (name: string, options: { ifAvailable?: boolean }, cb: (lock: Lock) => unknown) => Promise<unknown>;
+  query?: () => Promise<{ held?: { name?: string }[] }>;
+};
+const locks = (): Locks | undefined => (globalThis.navigator as (Navigator & { locks?: Locks }) | undefined)?.locks;
+
+/** The tab id the session kept (a reload's); a duplicated tab's session is a copy, so it may be another open tab's. */
+function sessionHint(): string | null {
   try {
-    const known = sessionStorage.getItem(TAB_KEY);
-    if (known) return known;
-    const made = ulid();
-    sessionStorage.setItem(TAB_KEY, made);
-    return made;
+    return sessionStorage.getItem(TAB_KEY);
   } catch {
-    return ulid();
+    return null;
   }
 }
 
-type Locks = { request?: (name: string, cb: () => Promise<void>) => Promise<unknown>; query?: () => Promise<{ held?: { name?: string }[] }> };
-const locks = (): Locks | undefined => (globalThis.navigator as (Navigator & { locks?: Locks }) | undefined)?.locks;
-const heldLocks = new Set<string>();
+/** A new tab id, kept for the session. */
+function newTab(): string {
+  const made = ulid();
+  try {
+    sessionStorage.setItem(TAB_KEY, made);
+  } catch {
+    // Not kept: a reload is then a new tab, and takes this one's parts as a closed tab's
+  }
+  return made;
+}
 
-/** Hold the tab's lock while it is open, so another tab can tell its pending changes are still being sent. */
-function holdTab(tab: string): void {
+/** Take a tab's lock if no open tab holds it; it is then held while this tab is open. */
+function tryLock(l: Locks, tab: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    l.request!(TAB_LOCK + tab, { ifAvailable: true }, (lock) => {
+      resolve(!!lock);
+      return lock ? new Promise<void>(() => {}) : undefined;
+    }).catch(() => resolve(true));
+  });
+}
+
+/**
+ * This tab's id, its lock held: the session's when no open tab holds it (a
+ * reload), else a new one (a duplicated tab copies the session, id and all;
+ * sharing it, two tabs would write over each other's parts). Without Web
+ * Locks a tab can't tell, so each page load is a new tab, and what an earlier
+ * load left is a closed tab's.
+ */
+async function claimTab(hint: string | null, fixed: boolean): Promise<string> {
   const l = locks();
-  if (!l?.request || heldLocks.has(tab)) return;
-  heldLocks.add(tab);
-  void l.request(TAB_LOCK + tab, () => new Promise<void>(() => {})).catch(() => {});
+  if (!l?.request) return fixed && hint ? hint : ulid();
+  if (hint) {
+    for (const wait of TAB_TRIES_MS) {
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (await tryLock(l, hint)) return hint;
+    }
+  }
+  let made = newTab();
+  for (let i = 0; i < 3 && !(await tryLock(l, made)); i++) made = newTab();
+  return made;
 }
 
 /** The other tabs open now. */
@@ -335,7 +380,13 @@ export class Saver {
   persistent = $state(true);
   /** `restore()` has run: what an earlier visit left is back in. */
   restored = $state(false);
-  readonly tab: string;
+  /** This tab's id: its parts of the store's records are kept under it. */
+  get tab(): string {
+    return this.tabId;
+  }
+  private tabId: string;
+  /** This tab's id is settled and its lock held (before the store is used). */
+  private readonly tabClaimed: Promise<void>;
 
   /** Boxes the server refused (or over the limit): kept here, marked, not saved until changed. */
   private readonly refusals = new SvelteMap<Id, Refusal>();
@@ -378,8 +429,11 @@ export class Saver {
   private pages: PageHooks = { accept: () => {} };
 
   constructor(private readonly options: SaverOptions = {}) {
-    this.tab = options.tab ?? sessionTab();
-    holdTab(this.tab);
+    const hint = options.tab ?? sessionHint();
+    this.tabId = hint ?? '';
+    this.tabClaimed = claimTab(hint, options.tab !== undefined).then((tab) => {
+      this.tabId = tab;
+    });
     this.times = options.times === undefined ? defaultTimes() : options.times;
     this.copyTimes = new SvelteMap(readTimes(this.times));
   }
@@ -527,10 +581,12 @@ export class Saver {
       e = newBox(body.id, body.pageId, this.tab, 'no');
       e.create = body;
       e.place = geometryOf(body);
+      e.typedAt = e.editedAt;
       this.entries.set(key, e);
     } else {
       e.place = geometryOf(body);
       e.editedAt = Date.now();
+      if (!docEqual(body.doc, e.doc ?? e.create?.doc ?? body.doc)) e.typedAt = e.editedAt;
       e.refused = null;
       if (e.remove && !e.removeSent) {
         // Undone before its delete went: it is still there, with what was waiting
@@ -559,6 +615,7 @@ export class Saver {
     }
     if (e.remove) return;
     e.editedAt = Date.now();
+    e.typedAt = e.editedAt;
     e.refused = null;
     if (!e.geometry) e.place = geometryOf(box);
     if (e.create && this.sending.get(key) !== 'create') {
@@ -661,7 +718,15 @@ export class Saver {
   private pageEntry(page: Page): { key: string; e: PageRecord } {
     const key = pageKey(page.id);
     // Built on the version the first change not yet saved was made on: a newer rename elsewhere answers stale, and wins
-    const e = (this.entries.get(key) as PageRecord | undefined) ?? { kind: 'page', id: page.id, tab: this.tab, version: page.version, editedAt: 0 };
+    const e = (this.entries.get(key) as PageRecord | undefined) ?? {
+      kind: 'page',
+      id: page.id,
+      tab: this.tab,
+      version: page.version,
+      baseTitle: page.title,
+      baseDate: page.pageDate,
+      editedAt: 0,
+    };
     e.editedAt = Date.now();
     this.entries.set(key, e);
     return { key, e };
@@ -763,7 +828,7 @@ export class Saver {
   // ---- Boot ----
 
   private store(): Promise<PendingStore> {
-    this.storePromise ??= Promise.resolve(this.options.store ?? openPendingStore()).then((store) => {
+    this.storePromise ??= Promise.all([this.options.store ?? openPendingStore(), this.tabClaimed]).then(([store]) => {
       this.persistent = store.persistent;
       return store;
     });
@@ -778,6 +843,27 @@ export class Saver {
    */
   async restore(): Promise<void> {
     const store = await this.store();
+    // One tab at a time: what it takes over is in the store as its own before the next tab looks
+    const l = locks();
+    let took = false;
+    const takeOver = async () => {
+      took = true;
+      await this.takeOver(store);
+    };
+    if (l?.request) {
+      try {
+        await l.request(RESTORE_LOCK, {}, takeOver);
+      } catch {
+        // Refused: taken over without it below
+      }
+    }
+    if (!took) await takeOver();
+    this.restored = true;
+    for (const key of [...this.entries.keys()]) this.kick(key);
+  }
+
+  /** This tab's parts and closed tabs' parts in, and written back as this tab's (the closed tabs' dropped in the same write). */
+  private async takeOver(store: PendingStore): Promise<void> {
     let parts: PendingPart[] = [];
     try {
       parts = await store.all();
@@ -805,11 +891,19 @@ export class Saver {
       else if (e.refused) this.refusals.set(e.id, e.refused);
       this.changed(key);
     }
-    this.restored = true;
-    for (const key of [...this.entries.keys()]) this.kick(key);
+    // Written before the next tab looks (a store that hangs doesn't hold every other tab's boot)
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.persisted(), new Promise((resolve) => (timer = setTimeout(resolve, TAKE_OVER_WRITE_MS)))]);
+    clearTimeout(timer);
   }
 
-  /** An older part of the same record (another closed tab's) into the newest: what it lacks, and its other text as a copy. */
+  /**
+   * An older part of the same record (another closed tab's) into the newest:
+   * what it lacks, and never its unsaved text. That goes to the box when the
+   * newest has none, else it becomes a conflict copy: beside the box, or in
+   * its place when the newest deletes it. (Text typed and then deleted in
+   * one tab is one part, holding the delete only.)
+   */
   private merge(e: Entry, older: Entry): void {
     if (e.kind === 'page' || older.kind === 'page') {
       if (e.kind === 'page' && older.kind === 'page') {
@@ -818,18 +912,23 @@ export class Saver {
       }
       return;
     }
-    if (e.remove) return;
+    const theirs = this.unsavedText(older);
+    const was = older.geometry ?? older.place ?? (older.create ? geometryOf(older.create) : null);
+    if (e.remove) {
+      if (theirs) this.copyOf(older, theirs, was ?? SOMEWHERE);
+      return;
+    }
     const mine = e.doc ?? e.create?.doc ?? null;
-    const theirs = older.doc ?? older.create?.doc ?? null;
-    if (theirs && (!mine || !docEqual(mine, theirs))) {
+    if (theirs && !(mine && docEqual(mine, theirs))) {
       if (!mine && !e.create) {
         e.doc = theirs;
         e.docBase = older.docBase;
+        e.typedAt = older.typedAt ?? older.editedAt;
       } else {
-        const at = older.geometry ?? older.place ?? (older.create ? geometryOf(older.create) : SOMEWHERE);
-        const body: BoxCreate = { id: ulid(), pageId: older.pageId, ...fromGeometry(at), doc: theirs, conflictOf: older.id };
-        this.createBox(body);
-        this.noteCopy(body.id, older.editedAt);
+        // Beside the box as the newest part has it, on top
+        const box = e.geometry ?? e.place ?? (e.create ? geometryOf(e.create) : null) ?? was ?? SOMEWHERE;
+        const width = box.width ?? autoMaxWidth(mine ?? theirs);
+        this.copyOf(older, theirs, { ...conflictPlacement(box, width), width: box.width, z: box.z + 1 });
       }
     }
     if (!e.geometry && older.geometry && !e.create) {
@@ -838,6 +937,15 @@ export class Saver {
       e.geomFrom = older.geomFrom;
     }
     e.keep ||= older.keep;
+  }
+
+  /** A conflict copy of a box's text, here: made like any box, its chip saying when the text was typed. */
+  private copyOf(e: BoxRecord, doc: DocJSON, at: Geometry): Box {
+    const body: BoxCreate = { id: ulid(), pageId: e.pageId, ...fromGeometry(at), doc, conflictOf: e.id };
+    this.createBox(body);
+    this.noteCopy(body.id, e.typedAt ?? e.editedAt);
+    const now = new Date().toISOString();
+    return { ...body, owner: '', createdAt: now, updatedAt: now, geomVersion: 0, docVersion: 0, conflictOf: e.id };
   }
 
   // ---- The writer ----
@@ -1150,7 +1258,7 @@ export class Saver {
       fromGeometry({ ...conflictPlacement(current, current.width ?? autoMaxWidth(current.doc)), width: current.width, z: current.z + 1 });
     const body: BoxCreate = { id: ulid(), pageId: e.pageId, ...at, doc, conflictOf: current.id };
     this.createBox(body);
-    this.noteCopy(body.id, e.editedAt);
+    this.noteCopy(body.id, e.typedAt ?? e.editedAt);
     const now = new Date().toISOString();
     const box: Box = { ...body, owner: current.owner, createdAt: now, updatedAt: now, geomVersion: 0, docVersion: 0, conflictOf: current.id };
     this.each(e.pageId, (sink) => sink.added(box));
@@ -1243,11 +1351,8 @@ export class Saver {
     } catch (error) {
       if (this.entries.get(key) !== e) return false;
       if (error instanceof ApiError && error.code === 'stale' && error.body.current) {
-        // Names and dates are cheap to redo: the server's copy wins
         this.succeeded(key);
-        this.pages.accept(error.body.current as Page);
-        this.finish(key);
-        return false;
+        return this.stalePage(key, e, sent, error.body.current as Page);
       }
       if (error instanceof ApiError && !mayPass(error) && error.status !== 401) {
         this.say(pageFailed(sent));
@@ -1267,10 +1372,45 @@ export class Saver {
       this.finish(key);
       return false;
     }
-    e.version = saved.version;
+    this.rebase(e, saved);
     this.shown(e);
     this.changed(key);
     return true;
+  }
+
+  /**
+   * A title or date write answered stale. A field changed elsewhere since
+   * (the server's differs from what it was here) is theirs: the server's
+   * copy wins (§7.8). One that is still as it was (only something else
+   * changed: a move, Trash and back) goes again on the server's version.
+   */
+  private stalePage(key: string, e: PageRecord, sent: { title?: string; pageDate?: string }, current: Page): boolean {
+    const settle = (mine: string | undefined, base: string | undefined, theirs: string, went: string | undefined) => {
+      if (mine === undefined) return undefined;
+      // An earlier try of this very value landed: nothing more to send for it
+      if (theirs === went && mine === went) return undefined;
+      return theirs === base || theirs === went ? mine : undefined;
+    };
+    e.title = settle(e.title, e.baseTitle, current.title, sent.title);
+    e.pageDate = settle(e.pageDate, e.baseDate, current.pageDate, sent.pageDate);
+    if (e.title === undefined) delete e.title;
+    if (e.pageDate === undefined) delete e.pageDate;
+    this.pages.accept(current);
+    if ((e.title === undefined && e.pageDate === undefined) || current.version <= e.version) {
+      this.finish(key);
+      return false;
+    }
+    this.rebase(e, current);
+    this.shown(e);
+    this.changed(key);
+    return true;
+  }
+
+  /** What is still to send is now built on this copy of the page. */
+  private rebase(e: PageRecord, page: Page): void {
+    e.version = page.version;
+    e.baseTitle = page.title;
+    e.baseDate = page.pageDate;
   }
 
   // ---- Outcomes ----
@@ -1334,11 +1474,7 @@ export class Saver {
       this.each(null, (sink) => sink.deleted(e.id));
       return false;
     }
-    const body: BoxCreate = { id: ulid(), pageId: e.pageId, ...fromGeometry(at), doc: text, conflictOf: e.id };
-    this.createBox(body);
-    this.noteCopy(body.id, e.editedAt);
-    const now = new Date().toISOString();
-    const copy: Box = { ...body, owner: '', createdAt: now, updatedAt: now, geomVersion: 0, docVersion: 0, conflictOf: e.id };
+    const copy = this.copyOf(e, text, at);
     this.each(e.pageId, (sink) => sink.replaced(e.id, copy));
     return false;
   }
@@ -1430,8 +1566,10 @@ export class Saver {
         const taken = this.claims.get(key) ?? [];
         try {
           // This tab's part only (and the closed tabs' parts it took over)
-          if (e) await store.put(this.tab, plain(e), taken);
-          else await store.delete(key, [this.tab, ...taken]);
+          if (e) {
+            const record: Entry = { ...plain(e), tab: this.tab };
+            await store.put(this.tab, record, taken);
+          } else await store.delete(key, [this.tab, ...taken]);
           if (this.claims.get(key) === taken) this.claims.delete(key);
         } catch {
           // The store can't keep it (full, or gone): say changes only last while the tab is open
