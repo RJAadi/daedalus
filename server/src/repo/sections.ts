@@ -1,0 +1,46 @@
+import { ulid } from 'ulid';
+import type { DatabaseSync } from '../db/db.ts';
+import type { FluentColorKey, Id, ISO, Section } from '@daedalus/shared';
+import * as notebooks from './notebooks.ts';
+import { defined, endPosition, insertRow, NotFoundError, rowToObject, updateRow, VersionConflictError, type Row } from './rows.ts';
+
+const TABLE = 'section';
+
+export type SectionInput = { notebookId: Id; name: string; color: FluentColorKey };
+export type SectionPatch = { name?: string; color?: FluentColorKey; position?: string };
+
+/** Live sections of every notebook, in list order. */
+export function list(db: DatabaseSync): Section[] {
+  const rows = db.prepare('SELECT * FROM section WHERE deleted_at IS NULL ORDER BY position, id').all() as Row[];
+  return rows.map((row) => rowToObject<Section>(TABLE, row));
+}
+
+/** A section, live or in Trash. */
+export function get(db: DatabaseSync, id: Id): Section {
+  const row = db.prepare('SELECT * FROM section WHERE id = ?').get(id) as Row | undefined;
+  if (!row) throw new NotFoundError('Section', id);
+  return rowToObject<Section>(TABLE, row);
+}
+
+/** A new section at the end of a live notebook. */
+export function create(db: DatabaseSync, input: SectionInput, now: ISO): Section {
+  if (notebooks.get(db, input.notebookId).deletedAt !== null) throw new NotFoundError('Notebook', input.notebookId);
+  const id = ulid();
+  insertRow(db, TABLE, {
+    id,
+    notebookId: input.notebookId,
+    name: input.name,
+    color: input.color,
+    position: endPosition(db, TABLE, 'notebook_id = ?', input.notebookId),
+    createdAt: now,
+    updatedAt: now,
+  });
+  return get(db, id);
+}
+
+export function patch(db: DatabaseSync, id: Id, fields: SectionPatch, version: number, now: ISO): Section {
+  const current = get(db, id);
+  if (current.version !== version) throw new VersionConflictError(current);
+  updateRow(db, TABLE, id, { ...defined(fields), updatedAt: now, version: version + 1 });
+  return get(db, id);
+}
