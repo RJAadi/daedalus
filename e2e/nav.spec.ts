@@ -432,3 +432,28 @@ test('Ctrl+Alt+N makes a page after the current one, at its level', async ({ pag
   await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Alpha', '']);
   await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Alpha', 'Beta', 'Untitled page', 'Gamma', 'Untitled page']);
 });
+
+test('keyboard page moves keep focus on the page moved', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  await newPage(api, section.id, 'Alpha');
+  await newPage(api, section.id, 'Beta');
+  await newPage(api, section.id, 'Gamma');
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+  await expect(pageRow(page, 'Gamma')).toBeVisible();
+
+  await pageRow(page, 'Alpha').focus();
+  await page.keyboard.press('Alt+Shift+ArrowDown');
+  await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Beta', 'Alpha', 'Gamma']);
+  await expect(pageRow(page, 'Alpha')).toBeFocused();
+  await page.keyboard.press('Alt+Shift+ArrowDown');
+  await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Beta', 'Gamma', 'Alpha']);
+  await expect(pageRow(page, 'Alpha')).toBeFocused();
+  await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Beta', 'Gamma', 'Alpha']);
+
+  // The tree's tab stop stays on it, and it keeps focus going back up
+  await expect(pageRow(page, 'Alpha')).toHaveAttribute('tabindex', '0');
+  await page.keyboard.press('Alt+Shift+ArrowUp');
+  await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Beta', 'Alpha', 'Gamma']);
+  await expect(pageRow(page, 'Alpha')).toBeFocused();
+  await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Beta', 'Alpha', 'Gamma']);
+});

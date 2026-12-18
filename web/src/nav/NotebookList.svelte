@@ -18,6 +18,7 @@
   import Icon from '../ui/Icon.svelte';
   import { dragReorder, type DragReorderOptions } from './dragReorder.ts';
   import InlineName from './InlineName.svelte';
+  import { rowKeys } from './rowKeys.ts';
 
   interface Props {
     notebooks: Notebook[];
@@ -51,21 +52,7 @@
   let list: HTMLUListElement;
 
   function onrowkey(e: KeyboardEvent, nb: Notebook) {
-    const row = e.currentTarget as HTMLElement;
-    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      e.preventDefault();
-      onstep(nb, e.key === 'ArrowUp' ? -1 : 1);
-    } else if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
-      e.preventDefault();
-      onmenu(nb, { anchor: row });
-    } else if (e.key === 'F2') {
-      e.preventDefault();
-      onrename(nb);
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const rows = Array.from(list.querySelectorAll<HTMLElement>('.nb-item[data-id]'));
-      rows[rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
-    }
+    rowKeys(e, list, '.nb-item[data-id]', { step: (step) => onstep(nb, step), menu: (anchor) => onmenu(nb, { anchor }), rename: () => onrename(nb) });
   }
 </script>
 

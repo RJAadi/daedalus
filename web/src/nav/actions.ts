@@ -77,20 +77,28 @@ export async function createSection(notebookId: Id, name: string): Promise<Secti
   return section;
 }
 
-export function renameNotebook(nb: Notebook, name: string) {
-  return write('notebook', () => api.notebooks.patch(nb.id, { version: nb.version, name }), 'Couldn’t rename the notebook. Try again.');
+/** A notebook or a section: the rows of the two flat lists, named and coloured alike. */
+export type ListKind = 'notebook' | 'section';
+export type ListRow = Notebook | Section;
+
+const CLIENT = { notebook: api.notebooks, section: api.sections };
+
+/** The tree's copy of a notebook or section. */
+export function latestOf(kind: ListKind, id: Id): ListRow | undefined {
+  return kind === 'notebook' ? app.notebooks.get(id) : app.sections.get(id);
 }
 
-export function colourNotebook(nb: Notebook, color: FluentColorKey) {
-  return write('notebook', () => api.notebooks.patch(nb.id, { version: nb.version, color }), 'Couldn’t change the colour. Try again.');
+/** The list a row sits in: every notebook, or the sections of its notebook. */
+export function siblingsOf(kind: ListKind, row: ListRow): ListRow[] {
+  return kind === 'notebook' ? app.notebookList : app.sectionsOf((row as Section).notebookId);
 }
 
-export function renameSection(section: Section, name: string) {
-  return write('section', () => api.sections.patch(section.id, { version: section.version, name }), 'Couldn’t rename the section. Try again.');
+export function rename(kind: ListKind, row: ListRow, name: string) {
+  return write(kind, () => CLIENT[kind].patch(row.id, { version: row.version, name }), `Couldn’t rename the ${NOUN[kind]}. Try again.`);
 }
 
-export function colourSection(section: Section, color: FluentColorKey) {
-  return write('section', () => api.sections.patch(section.id, { version: section.version, color }), 'Couldn’t change the colour. Try again.');
+export function colour(kind: ListKind, row: ListRow, color: FluentColorKey) {
+  return write(kind, () => CLIENT[kind].patch(row.id, { version: row.version, color }), 'Couldn’t change the colour. Try again.');
 }
 
 // ---- Trash ----
@@ -195,37 +203,24 @@ export async function movePage(page: Page, to: { sectionId: Id } & Omit<Placemen
   }
 }
 
-/** Shown at once among its siblings; the server's answer settles it, or it goes back. */
-async function reorder<T extends Notebook | Section>(
-  entity: 'notebook' | 'section',
-  before: T,
-  siblings: T[],
-  after: Id | null,
-  call: () => Promise<T>
-): Promise<boolean> {
+/**
+ * A notebook, or a section within its notebook, right after `after` (null:
+ * first). Only `after` is sent; the server works out the place. Shown at once
+ * among its siblings; the server's answer settles it, or it goes back.
+ */
+export async function reorder(kind: ListKind, row: ListRow, after: Id | null): Promise<boolean> {
+  const before = latestOf(kind, row.id) ?? row;
   const position = shownPosition(
-    siblings.filter((s) => s.id !== before.id),
+    siblingsOf(kind, before).filter((s) => s.id !== before.id),
     after
   );
-  if (position) app.accept(entity, { ...before, position });
+  if (position) app.accept(kind, { ...before, position });
   try {
-    app.accept(entity, await app.track(call()));
+    app.accept(kind, await app.track(CLIENT[kind].move(row.id, { after })));
     return true;
   } catch (error) {
-    app.accept(entity, before);
-    refused(entity, error, `Couldn’t move the ${NOUN[entity]}. Try again.`);
+    app.accept(kind, before);
+    refused(kind, error, `Couldn’t move the ${NOUN[kind]}. Try again.`);
     return false;
   }
-}
-
-/** A notebook right after `after` (null: first). Only `after` is sent; the server works out the place. */
-export function reorderNotebook(nb: Notebook, after: Id | null): Promise<boolean> {
-  const before = app.notebooks.get(nb.id) ?? nb;
-  return reorder('notebook', before, app.notebookList, after, () => api.notebooks.move(nb.id, { after }));
-}
-
-/** A section right after `after` in its notebook (null: first). */
-export function reorderSection(section: Section, after: Id | null): Promise<boolean> {
-  const before = app.sections.get(section.id) ?? section;
-  return reorder('section', before, app.sectionsOf(before.notebookId), after, () => api.sections.move(section.id, { after }));
 }

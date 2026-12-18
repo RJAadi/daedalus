@@ -5,9 +5,8 @@ import {
   defined,
   endPosition,
   insertRow,
-  NotASiblingError,
+  moveAmong,
   NotFoundError,
-  positionAfter,
   rowToObject,
   updateRow,
   VersionConflictError,
@@ -57,13 +56,7 @@ export function patch(db: DatabaseSync, id: Id, fields: NotebookPatch, version: 
 /** Put a live notebook right after the live notebook `after` (null: first). The position is worked out here. */
 export function move(db: DatabaseSync, id: Id, after: Id | null, now: ISO): Notebook {
   return tx(db, () => {
-    const current = get(db, id);
-    if (current.deletedAt !== null) throw new NotFoundError('Notebook', id);
-    const siblings = db
-      .prepare('SELECT id, position FROM notebook WHERE id != ? AND deleted_at IS NULL ORDER BY position, id')
-      .all(id) as Array<{ id: Id; position: string }>;
-    if (after !== null && !siblings.some((s) => s.id === after)) throw new NotASiblingError('Notebook', after);
-    updateRow(db, TABLE, id, { position: positionAfter(siblings, after, 'Notebook'), updatedAt: now, version: current.version + 1 });
+    moveAmong(db, TABLE, 'Notebook', id, after, now, '1 = 1');
     return get(db, id);
   });
 }

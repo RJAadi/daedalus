@@ -1,6 +1,6 @@
 import { generateKeyBetween } from 'fractional-indexing';
 import type { DatabaseSync } from '../db/db.ts';
-import type { Id } from '@daedalus/shared';
+import type { Id, ISO } from '@daedalus/shared';
 
 /** A write carried a stale version. `current` is the row as it is now, for the 409 body. */
 export class VersionConflictError<T = unknown> extends Error {
@@ -164,6 +164,34 @@ export function positionAfter(siblings: Array<{ id: Id; position: string }>, aft
   if (!anchor) throw new NotFoundError(entity, after);
   const next = siblings.find((s) => s.position > anchor.position);
   return generateKeyBetween(anchor.position, next?.position ?? null);
+}
+
+/**
+ * Move the live row `id` of `table` right after its live sibling `after`
+ * (null: first), and bump its version. Its siblings are the live rows `where`
+ * picks (with `params`), the row itself left out; the position is worked out
+ * from theirs. A missing or trashed row throws NotFoundError; an `after` that
+ * isn't one of its siblings, NotASiblingError.
+ */
+export function moveAmong(
+  db: DatabaseSync,
+  table: string,
+  entity: string,
+  id: Id,
+  after: Id | null,
+  now: ISO,
+  where: string,
+  ...params: unknown[]
+): void {
+  const row = db.prepare(`SELECT version, deleted_at FROM ${table} WHERE id = ?`).get(id) as
+    | { version: number; deleted_at: string | null }
+    | undefined;
+  if (!row || row.deleted_at !== null) throw new NotFoundError(entity, id);
+  const siblings = db
+    .prepare(`SELECT id, position FROM ${table} WHERE ${where} AND id != ? AND deleted_at IS NULL ORDER BY position, id`)
+    .all(...(params as never[]), id) as Array<{ id: Id; position: string }>;
+  if (after !== null && !siblings.some((s) => s.id === after)) throw new NotASiblingError(entity, after);
+  updateRow(db, table, id, { position: positionAfter(siblings, after, entity), updatedAt: now, version: row.version + 1 });
 }
 
 /** Drop undefined values, so a patch writes only the keys it was given. */

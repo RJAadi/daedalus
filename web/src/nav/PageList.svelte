@@ -23,6 +23,8 @@
   import type { FlatRow } from './tree.ts';
 
   interface Props {
+    /** The open section, whose pages these are. */
+    sectionId: Id | null;
     rows: FlatRow[];
     currentId: Id | null;
     collapsed: Set<Id>;
@@ -40,7 +42,8 @@
     oncancel: () => void;
   }
 
-  let { rows, currentId, collapsed, disabled, editing, drag, onopen, ontoggle, onmenu, onrename, onsibling, oncreate, onsave, oncancel }: Props = $props();
+  let { sectionId, rows, currentId, collapsed, disabled, editing, drag, onopen, ontoggle, onmenu, onrename, onsibling, oncreate, onsave, oncancel }: Props =
+    $props();
 
   let list = $state<HTMLUListElement>();
 
@@ -50,9 +53,9 @@
     rows.some((r) => r.page.id === focusId) ? focusId : rows.some((r) => r.page.id === currentId) ? currentId : (rows[0]?.page.id ?? null)
   );
 
-  // A new section's list starts again from its open page
+  // A new section's list starts again from its open page (a move within the list keeps the tab stop)
   $effect(() => {
-    void rows[0]?.page.sectionId;
+    void sectionId;
     untrack(() => (focusId = null));
   });
 

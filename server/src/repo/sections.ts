@@ -6,9 +6,8 @@ import {
   defined,
   endPosition,
   insertRow,
-  NotASiblingError,
+  moveAmong,
   NotFoundError,
-  positionAfter,
   rowToObject,
   updateRow,
   VersionConflictError,
@@ -60,13 +59,7 @@ export function patch(db: DatabaseSync, id: Id, fields: SectionPatch, version: n
 /** Put a live section right after the live section `after` of the same notebook (null: first). It stays in its notebook. */
 export function move(db: DatabaseSync, id: Id, after: Id | null, now: ISO): Section {
   return tx(db, () => {
-    const current = get(db, id);
-    if (current.deletedAt !== null) throw new NotFoundError('Section', id);
-    const siblings = db
-      .prepare('SELECT id, position FROM section WHERE notebook_id = ? AND id != ? AND deleted_at IS NULL ORDER BY position, id')
-      .all(current.notebookId, id) as Array<{ id: Id; position: string }>;
-    if (after !== null && !siblings.some((s) => s.id === after)) throw new NotASiblingError('Section', after);
-    updateRow(db, TABLE, id, { position: positionAfter(siblings, after, 'Section'), updatedAt: now, version: current.version + 1 });
+    moveAmong(db, TABLE, 'Section', id, after, now, 'notebook_id = (SELECT notebook_id FROM section WHERE id = ?)', id);
     return get(db, id);
   });
 }

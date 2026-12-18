@@ -22,6 +22,7 @@
   import SwatchPicker from '../ui/SwatchPicker.svelte';
   import { snackbar } from '../ui/snackbar.svelte.ts';
   import * as act from './actions.ts';
+  import type { ListKind, ListRow } from './actions.ts';
   import ColResize from './ColResize.svelte';
   import type { DragReorderOptions } from './dragReorder.ts';
   import MoveDialog from './MoveDialog.svelte';
@@ -127,20 +128,19 @@
     void refocus(id && id !== 'new' ? id : null);
   }
 
-  async function saveNotebook(id: Id | 'new', name: string) {
-    editing = null;
-    const nb = id === 'new' ? await act.createNotebook(name) : app.notebooks.get(id);
-    if (nb && id !== 'new') await act.renameNotebook(nb, name);
-    void refocus(nb?.id ?? null);
+  /** A new notebook, or a section in the open notebook. */
+  function create(kind: ListKind, name: string): Promise<ListRow | null> {
+    if (kind === 'notebook') return act.createNotebook(name);
+    const notebookId = current.notebookId;
+    return notebookId ? act.createSection(notebookId, name) : Promise.resolve(null);
   }
 
-  async function saveSection(id: Id | 'new', name: string) {
+  /** A notebook's or section's name, typed in place: a new one made, or one renamed. */
+  async function saveName(kind: ListKind, id: Id | 'new', name: string) {
     editing = null;
-    const notebookId = current.notebookId;
-    if (!notebookId) return;
-    const section = id === 'new' ? await act.createSection(notebookId, name) : app.sections.get(id);
-    if (section && id !== 'new') await act.renameSection(section, name);
-    void refocus(section?.id ?? null);
+    const row = id === 'new' ? await create(kind, name) : act.latestOf(kind, id);
+    if (row && id !== 'new') await act.rename(kind, row, name);
+    void refocus(row?.id ?? null);
   }
 
   async function savePage(page: Page, title: string) {
@@ -153,7 +153,7 @@
   // ---- Row menus, the colour grid, the Move dialog ----
 
   let menu = $state<{ label: string; entries: MenuEntry[]; at: RowMenuAt; row: HTMLElement | null } | null>(null);
-  let colour = $state<{ kind: 'notebook' | 'section'; id: Id; anchor: HTMLElement } | null>(null);
+  let colour = $state<{ kind: ListKind; id: Id; anchor: HTMLElement } | null>(null);
   let moving = $state<Page | null>(null);
 
   /** The row a menu belongs to (the menu may hang from its more button). */
@@ -166,21 +166,13 @@
     menu = { label, entries, at, row: rowOf(at.anchor) };
   }
 
-  function notebookMenu(nb: Notebook, at: RowMenuAt) {
-    openMenu(nb.name, at, [
-      { kind: 'item', label: 'Rename', icon: 'edit', onselect: () => startEdit('notebook', nb.id) },
-      { kind: 'item', label: 'Colour', icon: 'palette', onselect: () => (colour = { kind: 'notebook', id: nb.id, anchor: rowOf(at.anchor) ?? at.anchor }) },
+  /** A notebook's or section's menu: Rename, Colour, Delete. */
+  function listMenu(kind: ListKind, row: ListRow, at: RowMenuAt) {
+    openMenu(row.name, at, [
+      { kind: 'item', label: 'Rename', icon: 'edit', onselect: () => startEdit(kind, row.id) },
+      { kind: 'item', label: 'Colour', icon: 'palette', onselect: () => (colour = { kind, id: row.id, anchor: rowOf(at.anchor) ?? at.anchor }) },
       { kind: 'separator' },
-      { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => void act.trash('notebook', nb) },
-    ]);
-  }
-
-  function sectionMenu(section: Section, at: RowMenuAt) {
-    openMenu(section.name, at, [
-      { kind: 'item', label: 'Rename', icon: 'edit', onselect: () => startEdit('section', section.id) },
-      { kind: 'item', label: 'Colour', icon: 'palette', onselect: () => (colour = { kind: 'section', id: section.id, anchor: rowOf(at.anchor) ?? at.anchor }) },
-      { kind: 'separator' },
-      { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => void act.trash('section', section) },
+      { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => void act.trash(kind, row) },
     ]);
   }
 
@@ -193,18 +185,12 @@
     ]);
   }
 
-  const colourRow = $derived(colour ? (colour.kind === 'notebook' ? app.notebooks.get(colour.id) : app.sections.get(colour.id)) : undefined);
+  const colourRow = $derived(colour ? act.latestOf(colour.kind, colour.id) : undefined);
 
   function pickColour(key: Notebook['color']) {
     const target = colour;
-    if (!target) return;
-    if (target.kind === 'notebook') {
-      const nb = app.notebooks.get(target.id);
-      if (nb) void act.colourNotebook(nb, key);
-    } else {
-      const section = app.sections.get(target.id);
-      if (section) void act.colourSection(section, key);
-    }
+    const row = target && act.latestOf(target.kind, target.id);
+    if (target && row) void act.colour(target.kind, row, key);
   }
 
   /** To the end of a section's top level, with its subpages. */
@@ -222,12 +208,18 @@
     return r.ok ? { depth: r.place.depth, ok: true } : { depth: r.depth, ok: false };
   }
 
-  /** Move a page where a drop or a key put it; refused past two levels; its new parent opens. */
+  /**
+   * Move a page where a drop or a key put it; refused past two levels; its new
+   * parent opens. Focus in the tree stays on the page (the list moving its row
+   * can drop it).
+   */
   function place(page: Page, to: { parentPageId: Id | null; after: Id | null }) {
     const sectionId = page.sectionId;
     if (isSamePlace(app.pagesOf(sectionId), page.id, { ...to, depth: 0 })) return;
+    const inTree = !!document.activeElement?.closest('[role="tree"]');
     if (to.parentPageId) toggle(app.pages.get(to.parentPageId) ?? page, true);
     void act.movePage(page, { sectionId, ...to });
+    if (inTree) void refocus(page.id);
   }
 
   const drag: DragReorderOptions = {
@@ -260,44 +252,30 @@
   /** These lists have no levels (a step sideways means nothing); a press on a row's button drags it, one on its more button doesn't. */
   const flat = { ignore: 'input, textarea, .row-more, [data-no-drag]', reduced: () => reduced };
 
-  function reorderNotebook(nb: Notebook, after: Id | null) {
-    if (!isSameSpot(app.notebookList, nb.id, after)) void act.reorderNotebook(nb, after);
+  function reorder(kind: ListKind, row: ListRow, after: Id | null) {
+    if (!isSameSpot(act.siblingsOf(kind, row), row.id, after)) void act.reorder(kind, row, after);
   }
 
-  function reorderSection(section: Section, after: Id | null) {
-    if (!isSameSpot(app.sectionsOf(section.notebookId), section.id, after)) void act.reorderSection(section, after);
+  function listDrag(kind: ListKind, lineStart: number): DragReorderOptions {
+    return {
+      ...flat,
+      lineStart,
+      onDrop(id, after) {
+        const row = act.latestOf(kind, id);
+        if (row) reorder(kind, row, after);
+      },
+    };
   }
 
-  const notebookDrag: DragReorderOptions = {
-    ...flat,
-    lineStart: 18,
-    onDrop(id, after) {
-      const nb = app.notebooks.get(id);
-      if (nb) reorderNotebook(nb, after);
-    },
-  };
+  const notebookDrag = listDrag('notebook', 18);
+  const sectionDrag = listDrag('section', 20);
 
-  const sectionDrag: DragReorderOptions = {
-    ...flat,
-    lineStart: 20,
-    onDrop(id, after) {
-      const section = app.sections.get(id);
-      if (section) reorderSection(section, after);
-    },
-  };
-
-  function stepNotebook(nb: Notebook, step: -1 | 1) {
-    const after = stepAfter(app.notebookList, nb.id, step);
+  /** Alt+Shift+Up/Down: one place up or down its list; focus stays on it. */
+  function stepRow(kind: ListKind, row: ListRow, by: -1 | 1) {
+    const after = stepAfter(act.siblingsOf(kind, row), row.id, by);
     if (after === undefined) return;
-    reorderNotebook(nb, after);
-    void refocus(nb.id);
-  }
-
-  function stepSection(section: Section, step: -1 | 1) {
-    const after = stepAfter(app.sectionsOf(section.notebookId), section.id, step);
-    if (after === undefined) return;
-    reorderSection(section, after);
-    void refocus(section.id);
+    reorder(kind, row, after);
+    void refocus(row.id);
   }
 
   // ---- The app's page shortcuts ----
@@ -343,13 +321,13 @@
   editing={editingOf('notebook')}
   newColour={newNotebookColour}
   onopen={openNotebook}
-  onmenu={notebookMenu}
+  onmenu={(nb, at) => listMenu('notebook', nb, at)}
   onrename={(nb) => startEdit('notebook', nb.id)}
   oncreate={() => startEdit('notebook', 'new')}
-  onsave={(id, name) => void saveNotebook(id, name)}
+  onsave={(id, name) => void saveName('notebook', id, name)}
   oncancel={cancelEdit}
   drag={notebookDrag}
-  onstep={stepNotebook}
+  onstep={(nb, by) => stepRow('notebook', nb, by)}
 >
   {#snippet edge()}
     {#if mode === 'full'}
@@ -368,15 +346,16 @@
       newColour={newSectionColour}
       {dragFrom}
       onopen={openSection}
-      onmenu={sectionMenu}
+      onmenu={(section, at) => listMenu('section', section, at)}
       onrename={(s) => startEdit('section', s.id)}
       oncreate={() => startEdit('section', 'new')}
-      onsave={(id, name) => void saveSection(id, name)}
+      onsave={(id, name) => void saveName('section', id, name)}
       oncancel={cancelEdit}
       drag={sectionDrag}
-      onstep={stepSection}
+      onstep={(section, by) => stepRow('section', section, by)}
     />
     <PageList
+      sectionId={current.sectionId}
       {rows}
       currentId={current.pageId}
       collapsed={folded}

@@ -16,6 +16,7 @@
   import IconButton from '../ui/IconButton.svelte';
   import { dragReorder, type DragReorderOptions } from './dragReorder.ts';
   import InlineName from './InlineName.svelte';
+  import { rowKeys } from './rowKeys.ts';
 
   interface Props {
     sections: Section[];
@@ -44,21 +45,7 @@
   let list = $state<HTMLUListElement>();
 
   function onrowkey(e: KeyboardEvent, section: Section) {
-    const row = e.currentTarget as HTMLElement;
-    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      e.preventDefault();
-      onstep(section, e.key === 'ArrowUp' ? -1 : 1);
-    } else if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
-      e.preventDefault();
-      onmenu(section, { anchor: row });
-    } else if (e.key === 'F2') {
-      e.preventDefault();
-      onrename(section);
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const rows = Array.from(list?.querySelectorAll<HTMLElement>('.sec-item[data-id]') ?? []);
-      rows[rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
-    }
+    rowKeys(e, list, '.sec-item[data-id]', { step: (step) => onstep(section, step), menu: (anchor) => onmenu(section, { anchor }), rename: () => onrename(section) });
   }
 </script>
 
