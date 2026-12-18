@@ -35,8 +35,7 @@
     "@lezer/highlight": "^1.2.1",
     "codemirror-lang-hcl": "^0.3.0",
     "@vscode/vscode-languagedetection": "1.0.23",
-    "@fontsource-variable/google-sans-code": "^5.1.0",
-    "@fontsource-variable/cascadia-code": "^5.1.3"
+    "@fontsource-variable/google-sans-code": "^5.1.0"
   },
   "devDependencies": {
     "vite": "^6.0.7",

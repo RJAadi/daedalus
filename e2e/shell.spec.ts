@@ -1,0 +1,88 @@
+/**
+ * The shell: the first run opens the welcome page, a passcode puts Login in
+ * front of the app, and light or dark follows the theme setting, live.
+ */
+
+import { expect, mode, openApp, test } from './fixtures.ts';
+
+test('first run opens "Welcome to Daedalus"', async ({ page, api }) => {
+  const { notebooks, sections, pages } = await api.bootstrap();
+  const welcome = pages.find((p) => p.title === 'Welcome to Daedalus')!;
+
+  await openApp(page, '/');
+  await expect(page.getByRole('heading', { level: 1, name: 'Welcome to Daedalus' })).toBeVisible();
+  // The address names the page it opened, in its section and notebook
+  await expect(page).toHaveURL(`/n/${notebooks[0].id}/s/${sections[0].id}/p/${welcome.id}`);
+  await expect(page).toHaveTitle('Welcome to Daedalus · Daedalus');
+
+  const top = page.getByRole('banner');
+  await expect(top.getByText('Daedalus', { exact: true })).toBeVisible();
+  await expect(top.getByRole('button', { name: 'Search notes' })).toBeVisible();
+  await expect(top.getByRole('status')).toHaveText('Saved');
+  await expect(top.getByRole('button', { name: 'Settings' })).toBeVisible();
+
+  // An address that names nothing that exists opens the same page and corrects itself
+  await page.goto('/n/nope/s/nope/p/nope');
+  await expect(page.getByRole('heading', { level: 1, name: 'Welcome to Daedalus' })).toBeVisible();
+  await expect(page).toHaveURL(`/n/${notebooks[0].id}/s/${sections[0].id}/p/${welcome.id}`);
+});
+
+test('passcode sign-in', async ({ page, freshServer }) => {
+  const server = await freshServer({ passcode: 'correct horse' });
+  await page.goto(server.url);
+
+  const login = page.getByRole('main');
+  await expect(login.getByRole('heading', { name: 'Daedalus' })).toBeVisible();
+  const field = login.getByLabel('Passcode');
+  await expect(field).toBeFocused();
+  const signIn = login.getByRole('button', { name: 'Sign in' });
+  await expect(signIn).toBeDisabled();
+
+  await field.fill('wrong horse');
+  await field.press('Enter');
+  await expect(login.getByText('That passcode isn’t right')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Welcome to Daedalus' })).toHaveCount(0);
+
+  await field.fill('correct horse');
+  await signIn.click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Welcome to Daedalus' })).toBeVisible();
+
+  // The session cookie keeps this browser signed in across a reload
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Welcome to Daedalus' })).toBeVisible();
+
+  // The session menu signs out, back to Login
+  await page.getByRole('button', { name: 'Session' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('main').getByLabel('Passcode')).toBeVisible();
+  await expect(page.getByText('You signed out.')).toBeVisible();
+});
+
+test('light/dark follows the setting', async ({ page, api }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await api.patchSettings({ theme: { mode: 'dark' } });
+  await openApp(page);
+  await expect.poll(() => mode(page)).toBe('dark');
+  const frame = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const darkFrame = await frame();
+
+  // Changed elsewhere (another tab, a script): the page follows at once
+  await api.patchSettings({ theme: { mode: 'light' } });
+  await expect.poll(() => mode(page)).toBe('light');
+  // Communication's light frame: brand 160
+  await expect.poll(frame).toBe('rgb(235, 243, 252)');
+  expect(darkFrame).not.toBe('rgb(235, 243, 252)');
+
+  // Auto follows the system
+  await api.patchSettings({ theme: { mode: 'auto' } });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(() => mode(page)).toBe('dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => mode(page)).toBe('light');
+
+  // The setting holds on the next load
+  await api.patchSettings({ theme: { mode: 'dark' } });
+  await page.reload();
+  await expect.poll(() => mode(page)).toBe('dark');
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+});

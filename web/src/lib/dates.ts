@@ -1,0 +1,33 @@
+/**
+ * Dates as the app writes them: a page's date under its title reads
+ * "Fri 18 Dec 2026 · 09:41", in this browser's time zone, on a 24-hour clock.
+ */
+
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+function format(tz: string | undefined): Intl.DateTimeFormat {
+  const key = tz ?? '';
+  let f = formats.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    formats.set(key, f);
+  }
+  return f;
+}
+
+/** A page's date (an ISO instant), or '' when it can't be read. */
+export function formatPageDate(iso: string, tz?: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const part = Object.fromEntries(format(tz).formatToParts(at).map((p) => [p.type, p.value]));
+  return `${part.weekday} ${part.day} ${part.month} ${part.year} · ${part.hour}:${part.minute}`;
+}
