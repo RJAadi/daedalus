@@ -3,8 +3,10 @@
   the open one takes its colour's container and ink. "New section" (the +
   in the head, or the button in an empty notebook) names one in place at the
   end. A row's menu (Rename, Colour, Delete) opens as the notebooks' do; F2
-  renames; the arrow keys move between rows. While a page is dragged, every
-  other section is a drop target (`data-drop`): the page goes to its end.
+  renames; the arrow keys move between rows. A section is reordered within
+  its notebook by dragging it (`drag`), or with Alt+Shift+Up and Down. While
+  a page is dragged, every other section is a drop target (`data-drop`): the
+  page goes to its end.
 -->
 <script lang="ts">
   import type { FluentColorKey, Id, Section } from '@daedalus/shared';
@@ -12,6 +14,7 @@
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import IconButton from '../ui/IconButton.svelte';
+  import { dragReorder, type DragReorderOptions } from './dragReorder.ts';
   import InlineName from './InlineName.svelte';
 
   interface Props {
@@ -29,15 +32,23 @@
     oncreate: () => void;
     onsave: (id: Id | 'new', name: string) => void;
     oncancel: () => void;
+    /** Reordering by drag. */
+    drag: DragReorderOptions;
+    /** One place up or down (Alt+Shift+Up/Down). */
+    onstep: (section: Section, step: -1 | 1) => void;
   }
 
-  let { sections, currentId, disabled, editing, newColour, dragFrom, onopen, onmenu, onrename, oncreate, onsave, oncancel }: Props = $props();
+  let { sections, currentId, disabled, editing, newColour, dragFrom, onopen, onmenu, onrename, oncreate, onsave, oncancel, drag, onstep }: Props =
+    $props();
 
   let list = $state<HTMLUListElement>();
 
   function onrowkey(e: KeyboardEvent, section: Section) {
     const row = e.currentTarget as HTMLElement;
-    if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
+    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      onstep(section, e.key === 'ArrowUp' ? -1 : 1);
+    } else if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
       e.preventDefault();
       onmenu(section, { anchor: row });
     } else if (e.key === 'F2') {
@@ -58,7 +69,7 @@
       <IconButton size="sm" icon="add" iconSize={20} ariaLabel="New section" tip="New section" onclick={oncreate} />
     {/if}
   </div>
-  <ul class="sec-list" bind:this={list}>
+  <ul class="sec-list" bind:this={list} use:dragReorder={drag}>
     {#each sections as section (section.id)}
       <li class="sec-row" data-tone={section.color}>
         {#if editing === section.id}
@@ -224,6 +235,11 @@
 
   :global(.is-dragging) .row-more {
     display: none;
+  }
+
+  /* The copy that follows the pointer (PageList styles it) */
+  .sec-row:global(.drag-ghost) .sec-item {
+    width: auto;
   }
 
   :global(html.is-dragging) .sec-item.sl:hover {

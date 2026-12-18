@@ -190,3 +190,19 @@ export function isSamePlace(pages: Page[], id: Id, place: Placement): boolean {
   const i = siblings.findIndex((p) => p.id === id);
   return (siblings[i - 1]?.id ?? null) === place.after;
 }
+
+// ---- Flat lists: notebooks, and a notebook's sections ----
+
+/** The `after` that moves `id` one place up or down its list; undefined when it is at that end. */
+export function stepAfter(list: Array<{ id: Id }>, id: Id, step: -1 | 1): Id | null | undefined {
+  const i = list.findIndex((r) => r.id === id);
+  if (i < 0) return undefined;
+  if (step < 0) return i > 0 ? (list[i - 2]?.id ?? null) : undefined;
+  return i < list.length - 1 ? list[i + 1].id : undefined;
+}
+
+/** Whether `after` (null: the top) is where `id` already is. */
+export function isSameSpot(list: Array<{ id: Id }>, id: Id, after: Id | null): boolean {
+  const i = list.findIndex((r) => r.id === id);
+  return i >= 0 && (list[i - 1]?.id ?? null) === after;
+}

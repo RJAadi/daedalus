@@ -6,8 +6,9 @@
 
   A row's menu (Rename, Colour, Delete) opens with a right-click, the row's
   more button (on hover, in the drawer), Shift+F10 or the menu key. F2
-  renames. The arrow keys move between rows. While a page is dragged, resting
-  on a notebook opens its sections (`data-spring`).
+  renames. The arrow keys move between rows. A notebook is reordered by
+  dragging it (`drag`), or with Alt+Shift+Up and Down. While a page is
+  dragged, resting on a notebook opens its sections (`data-spring`).
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -15,6 +16,7 @@
   import type { NavMode } from '../lib/prefs.ts';
   import type { RowMenuAt } from '../types.ts';
   import Icon from '../ui/Icon.svelte';
+  import { dragReorder, type DragReorderOptions } from './dragReorder.ts';
   import InlineName from './InlineName.svelte';
 
   interface Props {
@@ -31,11 +33,15 @@
     oncreate: () => void;
     onsave: (id: Id | 'new', name: string) => void;
     oncancel: () => void;
+    /** Reordering by drag. */
+    drag: DragReorderOptions;
+    /** One place up or down (Alt+Shift+Up/Down). */
+    onstep: (nb: Notebook, step: -1 | 1) => void;
     /** The column's resize handle, at its right edge. */
     edge?: Snippet;
   }
 
-  let { notebooks, currentId, mode, editing, newColour, onopen, onmenu, onrename, oncreate, onsave, oncancel, edge }: Props = $props();
+  let { notebooks, currentId, mode, editing, newColour, onopen, onmenu, onrename, oncreate, onsave, oncancel, drag, onstep, edge }: Props = $props();
 
   const rail = $derived(mode === 'rail');
   let draft = $state('');
@@ -46,7 +52,10 @@
 
   function onrowkey(e: KeyboardEvent, nb: Notebook) {
     const row = e.currentTarget as HTMLElement;
-    if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
+    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      onstep(nb, e.key === 'ArrowUp' ? -1 : 1);
+    } else if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
       e.preventDefault();
       onmenu(nb, { anchor: row });
     } else if (e.key === 'F2') {
@@ -62,7 +71,7 @@
 
 <nav class="nb-col" class:rail class:hidden={mode === 'hidden'} aria-label="Notebooks" data-nav-col>
   <div class="col-head nb-head"><h2 class="col-title">Notebooks</h2></div>
-  <ul class="nb-list" bind:this={list}>
+  <ul class="nb-list" bind:this={list} use:dragReorder={drag}>
     {#each notebooks as nb (nb.id)}
       <li class="nb-row">
         {#if editing === nb.id}
@@ -299,7 +308,12 @@
     padding-top: 8px;
   }
 
-  /* While a page is dragged, a notebook it passes over shows nothing until it opens (its sections show) */
+  /* The copy that follows the pointer (PageList styles it): disc and name, as in the drawer */
+  .nb-row:global(.drag-ghost) .nb-item {
+    width: auto;
+  }
+
+  /* While a row is dragged, a notebook it passes over shows nothing (a page resting on it opens its sections) */
   :global(html.is-dragging) .nb-item.sl:hover {
     --sl: 0%;
   }

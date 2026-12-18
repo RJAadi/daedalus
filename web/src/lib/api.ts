@@ -157,6 +157,8 @@ export const api = {
       send('PATCH', `/api/notebooks/${enc(id)}`, body),
     /** To Trash, with its sections and pages. */
     remove: (id: Id): Promise<Ok> => send('DELETE', `/api/notebooks/${enc(id)}`),
+    /** Right after the notebook `after` (null: first). */
+    move: (id: Id, body: { after: Id | null }): Promise<Notebook> => send('POST', `/api/notebooks/${enc(id)}/move`, body),
   },
 
   sections: {
@@ -164,6 +166,8 @@ export const api = {
     patch: (id: Id, body: { version: number; name?: string; color?: FluentColorKey }): Promise<Section> =>
       send('PATCH', `/api/sections/${enc(id)}`, body),
     remove: (id: Id): Promise<Ok> => send('DELETE', `/api/sections/${enc(id)}`),
+    /** Right after the section `after` of the same notebook (null: first). */
+    move: (id: Id, body: { after: Id | null }): Promise<Section> => send('POST', `/api/sections/${enc(id)}/move`, body),
   },
 
   pages: {

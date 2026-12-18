@@ -5,7 +5,8 @@ import type { DatabaseSync } from '../src/db/db.ts';
 import * as notebooks from '../src/repo/notebooks.ts';
 import * as sections from '../src/repo/sections.ts';
 import * as pages from '../src/repo/pages.ts';
-import { DepthError, NotFoundError, VersionConflictError } from '../src/repo/rows.ts';
+import * as trash from '../src/repo/trash.ts';
+import { DepthError, NotASiblingError, NotFoundError, VersionConflictError } from '../src/repo/rows.ts';
 import type { Page } from '@daedalus/shared';
 
 let db: DatabaseSync;
@@ -133,6 +134,60 @@ describe('notebooks, sections and pages', () => {
     expect(() => notebooks.patch(db, nb.id, { name: 'Stale' }, nb.version, at(4))).toThrow(VersionConflictError);
     expect(() => sections.patch(db, s.id, { name: 'Stale' }, s.version + 1, at(4))).toThrow(VersionConflictError);
     expect(sections.get(db, s.id).name).toBe('Infra');
+  });
+
+  test('notebooks and sections reorder among their siblings, right after one (null = first)', () => {
+    const a = notebooks.create(db, { name: 'A', color: 'blue' }, at(0));
+    const b = notebooks.create(db, { name: 'B', color: 'red' }, at(1));
+    const c = notebooks.create(db, { name: 'C', color: 'teal' }, at(2));
+    const names = () => notebooks.list(db).map((n) => n.name);
+
+    const moved = notebooks.move(db, c.id, null, at(3));
+    expect(names()).toEqual(['C', 'A', 'B']);
+    expect(moved).toMatchObject({ id: c.id, version: c.version + 1, updatedAt: at(3) });
+    notebooks.move(db, c.id, a.id, at(4));
+    expect(names()).toEqual(['A', 'C', 'B']);
+    notebooks.move(db, a.id, b.id, at(5));
+    expect(names()).toEqual(['C', 'B', 'A']);
+
+    const s1 = sections.create(db, { notebookId: a.id, name: 'S1', color: 'teal' }, at(6));
+    const s2 = sections.create(db, { notebookId: a.id, name: 'S2', color: 'teal' }, at(6));
+    const s3 = sections.create(db, { notebookId: a.id, name: 'S3', color: 'teal' }, at(6));
+    sections.create(db, { notebookId: b.id, name: 'Elsewhere', color: 'teal' }, at(6));
+    const inA = () => sections.list(db).filter((s) => s.notebookId === a.id).map((s) => s.name);
+
+    expect(sections.move(db, s3.id, null, at(7))).toMatchObject({ id: s3.id, notebookId: a.id, version: s3.version + 1 });
+    expect(inA()).toEqual(['S3', 'S1', 'S2']);
+    sections.move(db, s3.id, s1.id, at(8));
+    expect(inA()).toEqual(['S1', 'S3', 'S2']);
+    sections.move(db, s1.id, s2.id, at(9));
+    expect(inA()).toEqual(['S3', 'S2', 'S1']);
+  });
+
+  test('a reorder goes after a live sibling only, and moves only a live item', () => {
+    const a = notebooks.create(db, { name: 'A', color: 'blue' }, at(0));
+    const b = notebooks.create(db, { name: 'B', color: 'red' }, at(1));
+    const gone = notebooks.create(db, { name: 'Gone', color: 'teal' }, at(2));
+    trash.softDelete(db, 'notebook', gone.id, at(3));
+
+    expect(() => notebooks.move(db, a.id, a.id, at(4))).toThrow(NotASiblingError);
+    expect(() => notebooks.move(db, a.id, gone.id, at(4))).toThrow(NotASiblingError);
+    expect(() => notebooks.move(db, a.id, '01ARZ3NDEKTSV4RRFFQ69G5FAV', at(4))).toThrow(NotASiblingError);
+    expect(() => notebooks.move(db, gone.id, null, at(4))).toThrow(NotFoundError);
+    expect(() => notebooks.move(db, 'missing', null, at(4))).toThrow(NotFoundError);
+
+    const s1 = sections.create(db, { notebookId: a.id, name: 'S1', color: 'teal' }, at(5));
+    const s2 = sections.create(db, { notebookId: a.id, name: 'S2', color: 'teal' }, at(5));
+    const other = sections.create(db, { notebookId: b.id, name: 'Other', color: 'teal' }, at(5));
+    trash.softDelete(db, 'section', s2.id, at(6));
+
+    // A section stays in its notebook
+    expect(() => sections.move(db, s1.id, other.id, at(7))).toThrow(NotASiblingError);
+    expect(() => sections.move(db, s1.id, s2.id, at(7))).toThrow(NotASiblingError);
+    expect(() => sections.move(db, s2.id, null, at(7))).toThrow(NotFoundError);
+    expect(() => sections.move(db, 'missing', null, at(7))).toThrow(NotFoundError);
+    expect(sections.get(db, s1.id)).toMatchObject({ notebookId: a.id, version: s1.version, position: s1.position });
+    expect(notebooks.get(db, a.id)).toMatchObject({ version: a.version, position: a.position });
   });
 
   test('page titles are indexed on create and rename', () => {

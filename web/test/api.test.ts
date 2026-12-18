@@ -44,6 +44,8 @@ describe('api mutations', () => {
     await api.sections.create({ notebookId: 'n1', name: 'Identity', color: 'lavender' });
     await api.pages.patch('p 1', { version: 3, title: 'EKS to GCP federation' });
     await api.pages.move('p1', { sectionId: 's2', parentPageId: null, after: 'p0' });
+    await api.notebooks.move('n2', { after: null });
+    await api.sections.move('s2', { after: 's1' });
     await api.boxes.geometry('b1', { x: 16, y: 24, width: null, z: 2, geomVersion: 4 });
     await api.boxes.doc('b1', { doc, docVersion: 7 });
     await api.diagrams.save('d1', { xml: '<mxfile/>', svg: '<svg/>', version: 2 });
@@ -53,6 +55,8 @@ describe('api mutations', () => {
       'POST /api/sections {"notebookId":"n1","name":"Identity","color":"lavender"}',
       'PATCH /api/pages/p%201 {"version":3,"title":"EKS to GCP federation"}',
       'POST /api/pages/p1/move {"sectionId":"s2","parentPageId":null,"after":"p0"}',
+      'POST /api/notebooks/n2/move {"after":null}',
+      'POST /api/sections/s2/move {"after":"s1"}',
       'PATCH /api/boxes/b1/geometry {"x":16,"y":24,"width":null,"z":2,"geomVersion":4}',
       'PUT /api/boxes/b1/doc {"doc":{"type":"doc","content":[]},"docVersion":7}',
       'PUT /api/diagrams/d1 {"xml":"<mxfile/>","svg":"<svg/>","version":2}',

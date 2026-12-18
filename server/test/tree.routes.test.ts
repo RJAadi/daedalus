@@ -761,4 +761,104 @@ describe('tree routes', () => {
       await close();
     });
   });
+  describe('reorder', () => {
+    async function post<T>(app: ReturnType<typeof makeApp>['app'], url: string, payload: Record<string, unknown>): Promise<T> {
+      const response = await app.inject({ method: 'POST', url, payload });
+      expect(response.statusCode).toBe(200);
+      return response.json<T>();
+    }
+
+    async function order(app: ReturnType<typeof makeApp>['app'], notebookId?: string) {
+      const boot = (await app.inject({ method: 'GET', url: '/api/bootstrap' })).json<{ notebooks: Notebook[]; sections: Section[] }>();
+      return notebookId ? boot.sections.filter((s) => s.notebookId === notebookId).map((s) => s.name) : boot.notebooks.map((n) => n.name);
+    }
+
+    it('POST /api/notebooks/:id/move reorders to first and after a sibling, and emits an upsert', async () => {
+      const { app, bus, close } = makeApp();
+      const a = await post<Notebook>(app, '/api/notebooks', { name: 'A', color: 'blue' });
+      const b = await post<Notebook>(app, '/api/notebooks', { name: 'B', color: 'red' });
+      const c = await post<Notebook>(app, '/api/notebooks', { name: 'C', color: 'teal' });
+      const events: ServerEvent[] = [];
+      bus.subscribe((event) => events.push(event));
+
+      const first = await post<Notebook>(app, `/api/notebooks/${c.id}/move`, { after: null });
+      expect(first).toMatchObject({ id: c.id, version: c.version + 1 });
+      expect(await order(app)).toEqual(['C', 'A', 'B']);
+      expect(events).toEqual([{ type: 'upsert', entity: 'notebook', data: first }]);
+
+      await post<Notebook>(app, `/api/notebooks/${c.id}/move`, { after: a.id });
+      expect(await order(app)).toEqual(['A', 'C', 'B']);
+      await post<Notebook>(app, `/api/notebooks/${a.id}/move`, { after: b.id });
+      expect(await order(app)).toEqual(['C', 'B', 'A']);
+
+      await close();
+    });
+
+    it('POST /api/notebooks/:id/move: an after that is not a live sibling, or another key, is 400; an unknown or trashed notebook 404', async () => {
+      const { app, close } = makeApp();
+      const a = await post<Notebook>(app, '/api/notebooks', { name: 'A', color: 'blue' });
+      const gone = await post<Notebook>(app, '/api/notebooks', { name: 'Gone', color: 'red' });
+      await app.inject({ method: 'DELETE', url: `/api/notebooks/${gone.id}`, headers: { 'content-type': 'application/json' } });
+      const move = (id: string, payload: Record<string, unknown>) => app.inject({ method: 'POST', url: `/api/notebooks/${id}/move`, payload });
+
+      for (const payload of [{ after: gone.id }, { after: a.id }, { after: '01ARZ3NDEKTSV4RRFFQ69G5FAV' }]) {
+        const response = await move(a.id, payload);
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error).toBe('invalid');
+      }
+      expect((await move(a.id, { after: null, position: 'a0' })).statusCode).toBe(400);
+      expect((await move(a.id, {})).statusCode).toBe(400);
+      expect((await move(gone.id, { after: null })).statusCode).toBe(404);
+      expect((await move('01ARZ3NDEKTSV4RRFFQ69G5FAV', { after: null })).statusCode).toBe(404);
+      expect(await order(app)).toEqual(['A']);
+
+      await close();
+    });
+
+    it('POST /api/sections/:id/move reorders within its notebook, and emits an upsert', async () => {
+      const { app, bus, close } = makeApp();
+      const nb = await post<Notebook>(app, '/api/notebooks', { name: 'Work', color: 'blue' });
+      const s1 = await post<Section>(app, '/api/sections', { notebookId: nb.id, name: 'S1', color: 'teal' });
+      const s2 = await post<Section>(app, '/api/sections', { notebookId: nb.id, name: 'S2', color: 'teal' });
+      const s3 = await post<Section>(app, '/api/sections', { notebookId: nb.id, name: 'S3', color: 'teal' });
+      const events: ServerEvent[] = [];
+      bus.subscribe((event) => events.push(event));
+
+      const first = await post<Section>(app, `/api/sections/${s3.id}/move`, { after: null });
+      expect(first).toMatchObject({ id: s3.id, notebookId: nb.id, version: s3.version + 1 });
+      expect(await order(app, nb.id)).toEqual(['S3', 'S1', 'S2']);
+      expect(events).toEqual([{ type: 'upsert', entity: 'section', data: first }]);
+
+      await post<Section>(app, `/api/sections/${s3.id}/move`, { after: s1.id });
+      expect(await order(app, nb.id)).toEqual(['S1', 'S3', 'S2']);
+      await post<Section>(app, `/api/sections/${s1.id}/move`, { after: s2.id });
+      expect(await order(app, nb.id)).toEqual(['S3', 'S2', 'S1']);
+
+      await close();
+    });
+
+    it('POST /api/sections/:id/move: a section of another notebook as after, or a notebookId, is 400; an unknown or trashed section 404', async () => {
+      const { app, close } = makeApp();
+      const nb = await post<Notebook>(app, '/api/notebooks', { name: 'Work', color: 'blue' });
+      const other = await post<Notebook>(app, '/api/notebooks', { name: 'Home', color: 'red' });
+      const s1 = await post<Section>(app, '/api/sections', { notebookId: nb.id, name: 'S1', color: 'teal' });
+      const gone = await post<Section>(app, '/api/sections', { notebookId: nb.id, name: 'Gone', color: 'teal' });
+      const away = await post<Section>(app, '/api/sections', { notebookId: other.id, name: 'Away', color: 'teal' });
+      await app.inject({ method: 'DELETE', url: `/api/sections/${gone.id}`, headers: { 'content-type': 'application/json' } });
+      const move = (id: string, payload: Record<string, unknown>) => app.inject({ method: 'POST', url: `/api/sections/${id}/move`, payload });
+
+      for (const payload of [{ after: away.id }, { after: gone.id }, { after: s1.id }]) {
+        const response = await move(s1.id, payload);
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error).toBe('invalid');
+      }
+      expect((await move(s1.id, { after: null, notebookId: other.id })).statusCode).toBe(400);
+      expect((await move(gone.id, { after: null })).statusCode).toBe(404);
+      expect((await move('01ARZ3NDEKTSV4RRFFQ69G5FAV', { after: null })).statusCode).toBe(404);
+      expect(await order(app, nb.id)).toEqual(['S1']);
+      expect(await order(app, other.id)).toEqual(['Away']);
+
+      await close();
+    });
+  });
 });

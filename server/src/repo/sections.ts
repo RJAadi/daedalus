@@ -1,8 +1,19 @@
 import { ulid } from 'ulid';
-import type { DatabaseSync } from '../db/db.ts';
+import { tx, type DatabaseSync } from '../db/db.ts';
 import type { FluentColorKey, Id, ISO, Section } from '@daedalus/shared';
 import * as notebooks from './notebooks.ts';
-import { defined, endPosition, insertRow, NotFoundError, rowToObject, updateRow, VersionConflictError, type Row } from './rows.ts';
+import {
+  defined,
+  endPosition,
+  insertRow,
+  NotASiblingError,
+  NotFoundError,
+  positionAfter,
+  rowToObject,
+  updateRow,
+  VersionConflictError,
+  type Row,
+} from './rows.ts';
 
 const TABLE = 'section';
 
@@ -44,4 +55,18 @@ export function patch(db: DatabaseSync, id: Id, fields: SectionPatch, version: n
   if (current.version !== version) throw new VersionConflictError(current);
   updateRow(db, TABLE, id, { ...defined(fields), updatedAt: now, version: version + 1 });
   return get(db, id);
+}
+
+/** Put a live section right after the live section `after` of the same notebook (null: first). It stays in its notebook. */
+export function move(db: DatabaseSync, id: Id, after: Id | null, now: ISO): Section {
+  return tx(db, () => {
+    const current = get(db, id);
+    if (current.deletedAt !== null) throw new NotFoundError('Section', id);
+    const siblings = db
+      .prepare('SELECT id, position FROM section WHERE notebook_id = ? AND id != ? AND deleted_at IS NULL ORDER BY position, id')
+      .all(current.notebookId, id) as Array<{ id: Id; position: string }>;
+    if (after !== null && !siblings.some((s) => s.id === after)) throw new NotASiblingError('Section', after);
+    updateRow(db, TABLE, id, { position: positionAfter(siblings, after, 'Section'), updatedAt: now, version: current.version + 1 });
+    return get(db, id);
+  });
 }

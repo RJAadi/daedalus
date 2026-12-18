@@ -1,21 +1,24 @@
 /**
- * Pointer drag for a list of rows (the pages list): reorder, and a step
+ * Pointer drag for a list of rows: reorder, and (the pages list) a step
  * sideways to nest or un-nest. A Svelte action: `use:dragReorder={opts}`.
  *
- * - **Start:** a press on a row (not on its twisty, its more button or a
- *   field) drags once the pointer has moved 6 px with the primary button down.
+ * - **Rows:** the list's children that carry a `data-id`, or hold the element
+ *   that does (a notebook's row holds its button).
+ * - **Start:** a press on a row (not on what `ignore` matches: by default
+ *   a button, a field or `[data-no-drag]`) drags once the pointer has moved
+ *   6 px with the primary button down.
  * - **While dragging:** a copy of the row (the ghost) rides just below and
  *   right of the pointer at level 4, clear of the line; the row, and the rows
- *   that travel with it (its subpages), stay in place dimmed. A line shows the gap the row would drop into, indented to
- *   the depth it would land at: from where the drag started, 24 px right is a
- *   step in (nest), 24 px left a step out. A drop that `project` refuses (too
- *   deep) shows the line in the error colour. The list scrolls near its top
- *   and bottom edges. Over a drop target outside the list (a section) the line
- *   goes and the target lights up; resting on a spring target (a notebook)
- *   opens it. Escape cancels.
+ *   that travel with it (its subpages), stay in place dimmed. A line shows the
+ *   gap the row would drop into, indented to the depth it would land at: from
+ *   where the drag started, 24 px right is a step in (nest), 24 px left a step
+ *   out. A drop that `project` refuses (too deep) shows the line in the error
+ *   colour. The list scrolls near its top and bottom edges. Over a drop target
+ *   outside the list (a section) the line goes and the target lights up;
+ *   resting on a spring target (a notebook) opens it. Escape cancels.
  * - **Drop:** `onDrop(id, after, depthDelta)`, `after` being the row just
- *   above the gap (null: the top), or `onDropOn(id, target)`. The click that
- *   ends a drag opens nothing.
+ *   above the gap (null: the top), or `onDropOn(id, target)`. A list without
+ *   levels ignores `depthDelta`. The click that ends a drag opens nothing.
  */
 
 import type { Id } from '@daedalus/shared';
@@ -60,6 +63,10 @@ export interface DragReorderOptions {
   onEnd?: () => void;
   /** No movement but the pointer's: the ghost and line jump rather than glide. */
   reduced?: () => boolean;
+  /** Presses that don't start a drag (default: buttons, fields and `[data-no-drag]`). */
+  ignore?: string;
+  /** Where the line starts at depth 0, from the list's left edge (default 32 px: the pages' text column). */
+  lineStart?: number;
 }
 
 interface Press {
@@ -84,7 +91,12 @@ interface Live extends Press {
   raf: number;
 }
 
-const ROW = ':scope > [data-id]';
+const IGNORE = 'input, textarea, button, [data-no-drag]';
+
+/** A row's id: its own `data-id`, or that of the element in it that carries one. */
+function idOf(row: HTMLElement): Id | undefined {
+  return row.dataset.id ?? row.querySelector<HTMLElement>('[data-id]')?.dataset.id;
+}
 
 export function dragReorder(listEl: HTMLElement, initial: DragReorderOptions) {
   let opts = initial;
@@ -102,17 +114,25 @@ export function dragReorder(listEl: HTMLElement, initial: DragReorderOptions) {
     swallowOnce = true;
   }
 
-  const rows = () => Array.from(listEl.querySelectorAll<HTMLElement>(ROW));
+  const rows = () => Array.from(listEl.children).filter((el): el is HTMLElement => el instanceof HTMLElement && !!idOf(el));
+
+  /** The list's child a press landed in. */
+  function rowAt(target: Element): HTMLElement | null {
+    let el: Element | null = target;
+    while (el && el.parentElement !== listEl) el = el.parentElement;
+    return el instanceof HTMLElement ? el : null;
+  }
 
   // ---- Press ----
 
   function onPointerDown(e: PointerEvent) {
     if (live || !e.isPrimary || e.button !== 0) return;
     const target = e.target instanceof Element ? e.target : null;
-    if (!target || target.closest('input, textarea, button, [data-no-drag]')) return;
-    const row = target.closest<HTMLElement>('[data-id]');
-    if (!row || row.parentElement !== listEl) return;
-    press = { pointerId: e.pointerId, id: row.dataset.id!, row, x0: e.clientX, y0: e.clientY };
+    if (!target || target.closest(opts.ignore ?? IGNORE)) return;
+    const row = rowAt(target);
+    const id = row && idOf(row);
+    if (!row || !id) return;
+    press = { pointerId: e.pointerId, id, row, x0: e.clientX, y0: e.clientY };
     doc.addEventListener('pointermove', onPointerMove);
     doc.addEventListener('pointerup', onPointerUp);
     doc.addEventListener('pointercancel', onPointerUp);
@@ -161,14 +181,24 @@ export function dragReorder(listEl: HTMLElement, initial: DragReorderOptions) {
     ghost.removeAttribute('tabindex');
     ghost.className = `${p.row.className} drag-ghost`;
     ghost.inert = true;
-    Object.assign(ghost.style, { left: '0px', top: '0px', maxWidth: `${r.width}px`, height: `${r.height}px` });
+    // Placed here; how it looks (fill, shadow, shape) is the stylesheet's `.drag-ghost`
+    Object.assign(ghost.style, {
+      position: 'fixed',
+      left: '0px',
+      top: '0px',
+      width: 'max-content',
+      maxWidth: `${r.width}px`,
+      height: `${r.height}px`,
+      margin: '0',
+      pointerEvents: 'none',
+    });
     const line = doc.createElement('div');
     line.className = 'drop-line';
     line.hidden = true;
     layer.append(line, ghost);
     doc.body.appendChild(layer);
 
-    const src = rows().filter((row) => carried.has(row.dataset.id!));
+    const src = rows().filter((row) => carried.has(idOf(row)!));
     for (const row of src) row.dataset.dragSrc = '';
     listEl.dataset.dragging = '';
     doc.documentElement.classList.add('is-dragging');
@@ -209,13 +239,13 @@ export function dragReorder(listEl: HTMLElement, initial: DragReorderOptions) {
       d.line.hidden = true;
       return;
     }
-    const others = rows().filter((row) => !d.carried.has(row.dataset.id!));
+    const others = rows().filter((row) => !d.carried.has(idOf(row)!));
     let index = others.findIndex((row) => {
       const r = row.getBoundingClientRect();
       return y < r.top + r.height / 2;
     });
     if (index < 0) index = others.length;
-    const after = index > 0 ? others[index - 1].dataset.id! : null;
+    const after = index > 0 ? idOf(others[index - 1])! : null;
     const dx = x - d.x0;
     const delta: -1 | 0 | 1 = dx >= STEP_PX ? 1 : dx <= -STEP_PX ? -1 : 0;
     d.drop = { kind: 'gap', after, delta };
@@ -223,8 +253,8 @@ export function dragReorder(listEl: HTMLElement, initial: DragReorderOptions) {
     const proj = opts.project?.(d.id, after, delta) ?? { depth: Number(d.row.dataset.depth ?? 0), ok: true };
     const edge = others[index]?.getBoundingClientRect().top ?? (others.at(-1)?.getBoundingClientRect().bottom ?? box.top);
     const top = Math.max(box.top, Math.min(box.bottom, index < others.length ? edge - 1 : edge + 1));
-    // From the twisty's column at that depth (the list's and the row's padding, then 16 px a level)
-    const left = box.left + 8 + 8 + proj.depth * INDENT_PX + 16;
+    // From the text column at that depth: 16 px a level
+    const left = box.left + (opts.lineStart ?? 32) + proj.depth * INDENT_PX;
     Object.assign(d.line.style, { left: `${left}px`, top: `${top}px`, width: `${Math.max(24, box.right - 8 - left)}px` });
     d.line.classList.toggle('is-refused', !proj.ok);
     d.line.hidden = false;

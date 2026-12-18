@@ -193,35 +193,12 @@
     opacity: 1;
   }
 
-  /* The row being dragged, and its subpages, wait dimmed in place */
-  .pg-row:global([data-drag-src]) {
-    opacity: 0.38;
-  }
-
-  /* The copy that follows the pointer: the title alone, as wide as it needs */
-  .pg-row:global(.drag-ghost) {
-    position: fixed;
-    width: max-content;
-    margin: 0;
-    background: var(--sheet);
-    box-shadow: var(--elev-2);
-    pointer-events: none;
-    transition: box-shadow var(--dur-short4) var(--ease-standard);
-  }
-
+  /* The copy that follows the pointer (PageList styles it): the title alone */
   .pg-row:global(.drag-ghost) .pg-item {
     padding: 0 16px;
   }
 
   .pg-row:global(.drag-ghost) .pg-tw {
-    display: none;
-  }
-
-  .pg-row:global(.drag-ghost.is-up) {
-    box-shadow: var(--elev-4);
-  }
-
-  .pg-row:global(.drag-ghost) .row-more {
     display: none;
   }
 

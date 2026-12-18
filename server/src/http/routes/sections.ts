@@ -4,10 +4,10 @@
 
 import type { FastifyInstance } from 'fastify';
 import type { RouteDeps } from '../app.ts';
-import { SectionCreateSchema, SectionPatchSchema } from '../../../../shared/src/schemas.ts';
+import { SectionCreateSchema, SectionMoveSchema, SectionPatchSchema } from '../../../../shared/src/schemas.ts';
 import * as sectionsRepo from '../../repo/sections.ts';
 import * as trashRepo from '../../repo/trash.ts';
-import { NotFoundError, VersionConflictError } from '../../repo/rows.ts';
+import { NotASiblingError, NotFoundError, VersionConflictError } from '../../repo/rows.ts';
 
 export function register(app: FastifyInstance, deps: RouteDeps): void {
   const { db, bus, clock } = deps;
@@ -50,6 +50,25 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
       }
       if (error instanceof VersionConflictError) {
         return reply.status(409).send({ error: 'stale', current: error.current });
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/sections/:id/move', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { after } = SectionMoveSchema.parse(request.body);
+
+    try {
+      const section = sectionsRepo.move(db, id, after, new Date(clock.now()).toISOString());
+      bus.emit({ type: 'upsert', entity: 'section', data: section });
+      return section;
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        return reply.status(404).send({ error: 'not_found' });
+      }
+      if (error instanceof NotASiblingError) {
+        return reply.status(400).send({ error: 'invalid', issues: [{ path: ['after'], message: error.message }] });
       }
       throw error;
     }

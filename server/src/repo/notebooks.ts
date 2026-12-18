@@ -1,7 +1,18 @@
 import { ulid } from 'ulid';
-import type { DatabaseSync } from '../db/db.ts';
+import { tx, type DatabaseSync } from '../db/db.ts';
 import type { FluentColorKey, Id, ISO, Notebook } from '@daedalus/shared';
-import { defined, endPosition, insertRow, NotFoundError, rowToObject, updateRow, VersionConflictError, type Row } from './rows.ts';
+import {
+  defined,
+  endPosition,
+  insertRow,
+  NotASiblingError,
+  NotFoundError,
+  positionAfter,
+  rowToObject,
+  updateRow,
+  VersionConflictError,
+  type Row,
+} from './rows.ts';
 
 const TABLE = 'notebook';
 
@@ -41,4 +52,18 @@ export function patch(db: DatabaseSync, id: Id, fields: NotebookPatch, version: 
   if (current.version !== version) throw new VersionConflictError(current);
   updateRow(db, TABLE, id, { ...defined(fields), updatedAt: now, version: version + 1 });
   return get(db, id);
+}
+
+/** Put a live notebook right after the live notebook `after` (null: first). The position is worked out here. */
+export function move(db: DatabaseSync, id: Id, after: Id | null, now: ISO): Notebook {
+  return tx(db, () => {
+    const current = get(db, id);
+    if (current.deletedAt !== null) throw new NotFoundError('Notebook', id);
+    const siblings = db
+      .prepare('SELECT id, position FROM notebook WHERE id != ? AND deleted_at IS NULL ORDER BY position, id')
+      .all(id) as Array<{ id: Id; position: string }>;
+    if (after !== null && !siblings.some((s) => s.id === after)) throw new NotASiblingError('Notebook', after);
+    updateRow(db, TABLE, id, { position: positionAfter(siblings, after, 'Notebook'), updatedAt: now, version: current.version + 1 });
+    return get(db, id);
+  });
 }

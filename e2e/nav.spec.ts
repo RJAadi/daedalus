@@ -1,7 +1,8 @@
 /**
  * The navigation cascade: notebooks, sections and pages are made, renamed
- * and coloured in place; pages are reordered and nested by pointer drag (real
- * mouse events) and by keyboard, moved with "Move to…", and deleted to Trash;
+ * and coloured in place; notebooks and sections are reordered, and pages
+ * reordered and nested, by pointer drag (real mouse events) and by keyboard;
+ * pages are moved with "Move to…", and deleted to Trash;
  * a section opens at its last page; and the navigation collapses to a rail,
  * hides, and keeps its column widths.
  */
@@ -163,6 +164,53 @@ test('drag a page to reorder and to nest under another', async ({ page, api }) =
 
   // The click that ended each drag opened nothing: the welcome page is still the one open
   await expect(heading(page, 'Welcome to Daedalus')).toBeVisible();
+});
+
+test('drag to reorder notebooks and sections', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const first = notebook.name;
+  await api.post<Notebook>('/api/notebooks', { name: 'Home lab', color: 'lightGreen' });
+  await api.post<Notebook>('/api/notebooks', { name: 'Talks', color: 'magenta' });
+  await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Cloud', color: 'teal' });
+  await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Identity', color: 'lavender' });
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+
+  const nbRow = (name: string) => notebooksCol(page).getByRole('button', { name, exact: true });
+  const secRow = (name: string) => sectionsCol(page).getByRole('button', { name, exact: true });
+  const nbNames = () => notebooksCol(page).locator('[data-id] .nb-name').allTextContents();
+  const secNames = () => sectionsCol(page).locator('[data-id] .sec-name').allTextContents();
+  const serverNotebooks = async () => (await api.bootstrap()).notebooks.map((n) => n.name);
+  const serverSections = async () => (await api.bootstrap()).sections.filter((s) => s.notebookId === notebook.id).map((s) => s.name);
+  await expect(nbRow('Talks')).toBeVisible();
+
+  // Talks up to the top, then the first notebook down below Home lab
+  await drag(page, nbRow('Talks'), nbRow(first), 'upper');
+  await expect.poll(nbNames).toEqual(['Talks', first, 'Home lab']);
+  await expect.poll(serverNotebooks).toEqual(['Talks', first, 'Home lab']);
+  await drag(page, nbRow(first), nbRow('Home lab'), 'lower');
+  await expect.poll(nbNames).toEqual(['Talks', 'Home lab', first]);
+  await expect.poll(serverNotebooks).toEqual(['Talks', 'Home lab', first]);
+
+  // Identity up to the top of its notebook's sections
+  await drag(page, secRow('Identity'), secRow(section.name), 'upper');
+  await expect.poll(secNames).toEqual(['Identity', section.name, 'Cloud']);
+  await expect.poll(serverSections).toEqual(['Identity', section.name, 'Cloud']);
+
+  // The clicks that ended the drags opened nothing
+  await expect(nbRow(first)).toHaveAttribute('aria-current', 'true');
+  await expect(secRow(section.name)).toHaveAttribute('aria-current', 'true');
+
+  // The order is the server's: it survives a reload
+  await page.reload();
+  await expect.poll(nbNames).toEqual(['Talks', 'Home lab', first]);
+  await expect.poll(secNames).toEqual(['Identity', section.name, 'Cloud']);
+
+  // And by keyboard: Alt+Shift+Up moves a section up one place
+  await secRow('Cloud').focus();
+  await page.keyboard.press('Alt+Shift+ArrowUp');
+  await expect.poll(secNames).toEqual(['Identity', 'Cloud', section.name]);
+  await expect.poll(serverSections).toEqual(['Identity', 'Cloud', section.name]);
+  await expect(secRow('Cloud')).toBeFocused();
 });
 
 test('nesting beyond two levels is refused', async ({ page, api }) => {

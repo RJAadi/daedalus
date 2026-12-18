@@ -6,9 +6,9 @@
 
   This wires the lists to what they do (actions.ts): naming in place, the
   row menus (Rename, Colour, Move to…, Delete), the colour grid, the Move
-  dialog, and page drags: in the list to reorder and nest (tree.ts works out
-  where a drop lands), onto another section to move there, resting on a
-  notebook to see its sections. The app's shortcuts for pages call the
+  dialog, notebook and section drags (reorder), and page drags: in the list
+  to reorder and nest (tree.ts works out where a drop lands), onto another
+  section to move there, resting on a notebook to see its sections. The app's shortcuts for pages call the
   functions this exports (`newPage`, `nest`, `unnest`).
 -->
 <script lang="ts">
@@ -28,7 +28,19 @@
   import NotebookList from './NotebookList.svelte';
   import PageList from './PageList.svelte';
   import SectionList from './SectionList.svelte';
-  import { buildTree, childrenOf, flatten, isSamePlace, nestTarget, outdentTarget, placeDrop, siblingMove, subtreeIds } from './tree.ts';
+  import {
+    buildTree,
+    childrenOf,
+    flatten,
+    isSamePlace,
+    isSameSpot,
+    nestTarget,
+    outdentTarget,
+    placeDrop,
+    siblingMove,
+    stepAfter,
+    subtreeIds,
+  } from './tree.ts';
 
   interface Props {
     mode: NavMode;
@@ -243,6 +255,51 @@
     reduced: () => reduced,
   };
 
+  // ---- Notebook and section reorder ----
+
+  /** These lists have no levels (a step sideways means nothing); a press on a row's button drags it, one on its more button doesn't. */
+  const flat = { ignore: 'input, textarea, .row-more, [data-no-drag]', reduced: () => reduced };
+
+  function reorderNotebook(nb: Notebook, after: Id | null) {
+    if (!isSameSpot(app.notebookList, nb.id, after)) void act.reorderNotebook(nb, after);
+  }
+
+  function reorderSection(section: Section, after: Id | null) {
+    if (!isSameSpot(app.sectionsOf(section.notebookId), section.id, after)) void act.reorderSection(section, after);
+  }
+
+  const notebookDrag: DragReorderOptions = {
+    ...flat,
+    lineStart: 18,
+    onDrop(id, after) {
+      const nb = app.notebooks.get(id);
+      if (nb) reorderNotebook(nb, after);
+    },
+  };
+
+  const sectionDrag: DragReorderOptions = {
+    ...flat,
+    lineStart: 20,
+    onDrop(id, after) {
+      const section = app.sections.get(id);
+      if (section) reorderSection(section, after);
+    },
+  };
+
+  function stepNotebook(nb: Notebook, step: -1 | 1) {
+    const after = stepAfter(app.notebookList, nb.id, step);
+    if (after === undefined) return;
+    reorderNotebook(nb, after);
+    void refocus(nb.id);
+  }
+
+  function stepSection(section: Section, step: -1 | 1) {
+    const after = stepAfter(app.sectionsOf(section.notebookId), section.id, step);
+    if (after === undefined) return;
+    reorderSection(section, after);
+    void refocus(section.id);
+  }
+
   // ---- The app's page shortcuts ----
 
   /** Ctrl+Alt+N: a new page right after the open one, at its level (or at the end of the open section). */
@@ -291,6 +348,8 @@
   oncreate={() => startEdit('notebook', 'new')}
   onsave={(id, name) => void saveNotebook(id, name)}
   oncancel={cancelEdit}
+  drag={notebookDrag}
+  onstep={stepNotebook}
 >
   {#snippet edge()}
     {#if mode === 'full'}
@@ -314,6 +373,8 @@
       oncreate={() => startEdit('section', 'new')}
       onsave={(id, name) => void saveSection(id, name)}
       oncancel={cancelEdit}
+      drag={sectionDrag}
+      onstep={stepSection}
     />
     <PageList
       {rows}

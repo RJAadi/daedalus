@@ -10,7 +10,8 @@
  *   offers Undo (a restore).
  * - A page move is shown at once in this list (in the same section) and
  *   settles when the server answers; refused (`too_deep`), it goes back and
- *   the snackbar says why.
+ *   the snackbar says why. A notebook or section reorder is shown at once
+ *   the same way, and goes back if the server doesn't take it.
  * - Anything else that fails says so in the snackbar; nothing is kept that the
  *   server didn't take.
  */
@@ -160,7 +161,7 @@ export function renamePage(page: Page, title: string) {
 }
 
 /** A place between two neighbours, for showing a move before the server has placed it (never sent). */
-function shownPosition(siblings: Page[], after: Id | null): string | null {
+function shownPosition(siblings: Array<{ id: Id; position: string }>, after: Id | null): string | null {
   const i = after === null ? -1 : siblings.findIndex((p) => p.id === after);
   if (after !== null && i < 0) return null;
   try {
@@ -192,4 +193,39 @@ export async function movePage(page: Page, to: { sectionId: Id } & Omit<Placemen
     else refused('page', error, 'Couldn’t move the page. Try again.');
     return false;
   }
+}
+
+/** Shown at once among its siblings; the server's answer settles it, or it goes back. */
+async function reorder<T extends Notebook | Section>(
+  entity: 'notebook' | 'section',
+  before: T,
+  siblings: T[],
+  after: Id | null,
+  call: () => Promise<T>
+): Promise<boolean> {
+  const position = shownPosition(
+    siblings.filter((s) => s.id !== before.id),
+    after
+  );
+  if (position) app.accept(entity, { ...before, position });
+  try {
+    app.accept(entity, await app.track(call()));
+    return true;
+  } catch (error) {
+    app.accept(entity, before);
+    refused(entity, error, `Couldn’t move the ${NOUN[entity]}. Try again.`);
+    return false;
+  }
+}
+
+/** A notebook right after `after` (null: first). Only `after` is sent; the server works out the place. */
+export function reorderNotebook(nb: Notebook, after: Id | null): Promise<boolean> {
+  const before = app.notebooks.get(nb.id) ?? nb;
+  return reorder('notebook', before, app.notebookList, after, () => api.notebooks.move(nb.id, { after }));
+}
+
+/** A section right after `after` in its notebook (null: first). */
+export function reorderSection(section: Section, after: Id | null): Promise<boolean> {
+  const before = app.sections.get(section.id) ?? section;
+  return reorder('section', before, app.sectionsOf(before.notebookId), after, () => api.sections.move(section.id, { after }));
 }

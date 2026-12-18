@@ -28,6 +28,14 @@ export class IdInUseError extends Error {
   }
 }
 
+/** A reorder's `after` is not a live sibling of the item moved (itself, trashed, unknown, or under another parent). */
+export class NotASiblingError extends Error {
+  constructor(entity: string, after: Id) {
+    super(`after must be a live sibling: ${entity} ${after} is not one`);
+    this.name = 'NotASiblingError';
+  }
+}
+
 /** A page would nest deeper than two levels below a top-level page, or under itself. */
 export class DepthError extends Error {
   constructor(message = 'Pages nest at most two levels below a top-level page') {

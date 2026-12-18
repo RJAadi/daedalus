@@ -63,6 +63,11 @@ export const NotebookPatchSchema = z.object({
   color: colorSchema.optional(),
 }).strict();
 
+/** Reorder a notebook: right after the live notebook `after` (null = first). */
+export const NotebookMoveSchema = z.object({
+  after: ulidSchema.nullable(),
+}).strict();
+
 // Section schemas
 export const SectionCreateSchema = z.object({
   notebookId: ulidSchema,
@@ -73,6 +78,11 @@ export const SectionCreateSchema = z.object({
 export const SectionPatchSchema = z.object({
   name: z.string().min(1).optional(),
   color: colorSchema.optional(),
+}).strict();
+
+/** Reorder a section within its notebook: right after the live section `after` (null = first). */
+export const SectionMoveSchema = z.object({
+  after: ulidSchema.nullable(),
 }).strict();
 
 // Page schemas

@@ -192,12 +192,35 @@
     padding: 0 8px;
   }
 
-  /* ---- While dragging (the layer lives at the end of <body>) ---- */
+  /* ---- While dragging a page, notebook or section (the layer lives at the end of <body>) ---- */
   :global(.drag-layer) {
     position: fixed;
     inset: 0;
     z-index: 95;
     pointer-events: none;
+  }
+
+  /* The copy of the row that follows the pointer, lifted (a list item out of its list: no marker) */
+  :global(.drag-ghost) {
+    display: block;
+    list-style: none;
+    border-radius: var(--shape-full);
+    background: var(--sheet);
+    box-shadow: var(--elev-2);
+    transition: box-shadow var(--dur-short4) var(--ease-standard);
+  }
+
+  :global(.drag-ghost.is-up) {
+    box-shadow: var(--elev-4);
+  }
+
+  :global(.drag-ghost .row-more) {
+    display: none;
+  }
+
+  /* The row being dragged, and its subpages, wait dimmed in place */
+  :global([data-drag-src]) {
+    opacity: 0.38;
   }
 
   /* Where the row would drop: a primary line from the depth it would land at, with a ring at its start */

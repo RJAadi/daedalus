@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Page } from '@daedalus/shared';
-import { buildTree, canNest, flatten, heightBelow, nestTarget, outdentTarget, placeDrop, siblingMove, subtreeIds } from '../src/nav/tree.ts';
+import { buildTree, canNest, flatten, heightBelow, isSameSpot, nestTarget, outdentTarget, placeDrop, siblingMove, stepAfter, subtreeIds } from '../src/nav/tree.ts';
 import { page } from './fixtures/tree.ts';
 
 /**
@@ -128,5 +128,25 @@ describe('keyboard moves', () => {
     expect(siblingMove(section(), 'A', 1)).toEqual({ parentPageId: null, after: 'E', depth: 0 });
     expect(siblingMove(section(), 'A', -1)).toBeNull();
     expect(siblingMove(section(), 'F', 1)).toBeNull();
+  });
+});
+
+describe('flat lists (notebooks, sections)', () => {
+  const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('a step up or down is the after that puts the row one place over; none at the ends', () => {
+    expect(stepAfter(list, 'c', -1)).toBe('a');
+    expect(stepAfter(list, 'b', -1)).toBeNull();
+    expect(stepAfter(list, 'a', 1)).toBe('b');
+    expect(stepAfter(list, 'a', -1)).toBeUndefined();
+    expect(stepAfter(list, 'c', 1)).toBeUndefined();
+    expect(stepAfter(list, 'x', 1)).toBeUndefined();
+  });
+
+  it('a drop right after the row above, or at the top for the first, leaves it where it is', () => {
+    expect(isSameSpot(list, 'a', null)).toBe(true);
+    expect(isSameSpot(list, 'c', 'b')).toBe(true);
+    expect(isSameSpot(list, 'c', 'a')).toBe(false);
+    expect(isSameSpot(list, 'b', null)).toBe(false);
   });
 });
