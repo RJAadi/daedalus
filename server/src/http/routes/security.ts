@@ -10,9 +10,15 @@ import * as secretsRepo from '../../repo/secrets.ts';
 import { hashPasscode, verifyPasscode } from '../../security/passcode.ts';
 import { issueSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '../../security/session.ts';
 
-const PasscodeBody = z.object({
+/** PUT sets or changes the passcode; `current` is required once one is set. */
+const SetPasscodeBody = z.object({
   current: z.string().optional(),
-  next: z.string().min(4).max(128).nullable(),
+  next: z.string().min(4).max(128),
+});
+
+/** DELETE removes the passcode; `current` is checked before anything changes. */
+const RemovePasscodeBody = z.object({
+  current: z.string().optional(),
 });
 
 export function register(app: FastifyInstance, deps: RouteDeps): void {
@@ -39,65 +45,47 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
     return epoch;
   }
 
-  app.put('/api/security/passcode', async (request, reply) => {
-    const { current, next } = PasscodeBody.parse(request.body);
-
+  /** Null when `current` matches the stored passcode or none is set; else the 401 body. */
+  async function refuseCurrent(current: string | undefined): Promise<{ error: string } | null> {
     const existingHash = secretsRepo.get(db, 'passcode_hash');
+    if (!existingHash) return null;
+    if (!current) return { error: 'current_required' };
+    return (await verifyPasscode(current, existingHash)) ? null : { error: 'invalid_current' };
+  }
 
-    // If a passcode exists, current is required
-    if (existingHash && !current) {
-      return reply.status(401).send({ error: 'current_required' });
+  app.put('/api/security/passcode', async (request, reply) => {
+    const { current, next } = SetPasscodeBody.parse(request.body);
+
+    const refused = await refuseCurrent(current);
+    if (refused) return reply.status(401).send(refused);
+
+    const newHash = await hashPasscode(next);
+    const newEpoch = bumpSessionEpoch(() => secretsRepo.set(db, 'passcode_hash', newHash));
+
+    // Issue a new session for the requester
+    const secret = secretsRepo.get(db, 'server_secret');
+    if (!secret) {
+      return reply.status(500).send({ error: 'internal_error' });
     }
 
-    // Verify current passcode if one exists
-    if (existingHash && current) {
-      const valid = await verifyPasscode(current, existingHash);
-      if (!valid) {
-        return reply.status(401).send({ error: 'invalid_current' });
-      }
-    }
-
-    // Set or remove passcode
-    if (next === null) {
-      // Remove passcode
-      bumpSessionEpoch(() => secretsRepo.remove(db, 'passcode_hash'));
-
-      // Clear the requester's cookie, with the attributes it was set with
-      reply.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(request.protocol === 'https'));
-    } else {
-      // Set new passcode
-      const newHash = await hashPasscode(next);
-      const newEpoch = bumpSessionEpoch(() => secretsRepo.set(db, 'passcode_hash', newHash));
-
-      // Issue a new session for the requester
-      const secret = secretsRepo.get(db, 'server_secret');
-      if (!secret) {
-        return reply.status(500).send({ error: 'internal_error' });
-      }
-
-      const sessionValue = issueSession(secret, newEpoch, clock.now());
-      reply.setCookie(SESSION_COOKIE_NAME, sessionValue, getSessionCookieOptions(request.protocol === 'https'));
-    }
-
+    const sessionValue = issueSession(secret, newEpoch, clock.now());
+    reply.setCookie(SESSION_COOKIE_NAME, sessionValue, getSessionCookieOptions(request.protocol === 'https'));
     return { ok: true };
   });
 
   app.delete('/api/security/passcode', async (request, reply) => {
-    const body = z.object({ current: z.string() }).parse(request.body);
+    const { current } = RemovePasscodeBody.parse(request.body);
 
-    const existingHash = secretsRepo.get(db, 'passcode_hash');
-    if (!existingHash) {
+    if (!secretsRepo.get(db, 'passcode_hash')) {
       return reply.status(404).send({ error: 'not_found' });
     }
 
-    // Verify current passcode
-    const valid = await verifyPasscode(body.current, existingHash);
-    if (!valid) {
-      return reply.status(401).send({ error: 'invalid_current' });
-    }
+    const refused = await refuseCurrent(current);
+    if (refused) return reply.status(401).send(refused);
 
-    // Remove passcode
     bumpSessionEpoch(() => secretsRepo.remove(db, 'passcode_hash'));
+
+    // Clear the requester's cookie, with the attributes it was set with
     reply.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(request.protocol === 'https'));
     return { ok: true };
   });

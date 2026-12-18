@@ -195,7 +195,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   // Error handler
-  app.setErrorHandler((error, request, reply) => {
+  app.setErrorHandler((error, _request, reply) => {
     if (error instanceof NotFoundError) {
       reply.status(404).send({ error: 'not_found', message: error.message });
     } else if (error instanceof VersionConflictError) {

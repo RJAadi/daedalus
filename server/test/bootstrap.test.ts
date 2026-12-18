@@ -16,10 +16,14 @@ describe('bootstrap', () => {
     const nb1 = notebooksRepo.create(db, { name: 'Notebook 1', color: 'blue' }, at(0));
     const nb2 = notebooksRepo.create(db, { name: 'Notebook 2', color: 'green' }, at(0));
     const sec1 = sectionsRepo.create(db, { notebookId: nb1.id, name: 'Section 1', color: 'blue' }, at(0));
+    const sec2 = sectionsRepo.create(db, { notebookId: nb1.id, name: 'Section 2', color: 'blue' }, at(0));
     const page1 = pagesRepo.create(db, { sectionId: sec1.id, title: 'Page 1' }, at(0));
+    const page2 = pagesRepo.create(db, { sectionId: sec1.id, title: 'Page 2' }, at(0));
 
-    // Trash one notebook
+    // Trash one of each
     trashRepo.softDelete(db, 'notebook', nb2.id, at(1));
+    trashRepo.softDelete(db, 'section', sec2.id, at(1));
+    trashRepo.softDelete(db, 'page', page2.id, at(1));
 
     const response = await app.inject({
       method: 'GET',
@@ -38,8 +42,10 @@ describe('bootstrap', () => {
     expect(bootstrap.notebooks.some((n) => n.id === nb1.id)).toBe(true);
     expect(bootstrap.notebooks.some((n) => n.id === nb2.id)).toBe(false);
 
-    expect(bootstrap.sections).toHaveLength(2); // the seeded "Quick notes" + sec1
-    expect(bootstrap.pages).toHaveLength(2); // the seeded "Welcome to Daedalus" + page1
+    expect(bootstrap.sections).toHaveLength(2); // the seeded "Quick notes" + sec1, not sec2
+    expect(bootstrap.sections.some((s) => s.id === sec1.id)).toBe(true);
+    expect(bootstrap.pages).toHaveLength(2); // the seeded "Welcome to Daedalus" + page1, not page2
+    expect(bootstrap.pages.some((p) => p.id === page1.id)).toBe(true);
 
     expect(bootstrap.settings).toBeDefined();
     expect(bootstrap.auth).toBeDefined();

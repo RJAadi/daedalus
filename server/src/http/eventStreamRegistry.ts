@@ -56,7 +56,7 @@ export function createEventStreamRegistry({ db, clock }: { db: DatabaseSync; clo
 
   function disarm(stream: EventStream): void {
     const timer = open.get(stream);
-    if (timer !== undefined && timer !== null) clock.clearTimeout(timer as ReturnType<typeof setTimeout>);
+    if (timer !== undefined && timer !== null) clock.clearTimeout(timer);
   }
 
   /** (Re)sets the timer for the end of the stream's session under the current sessionDays. */

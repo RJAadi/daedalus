@@ -5,10 +5,14 @@
 import { isIP } from 'node:net';
 import { APP_VERSION } from './version.ts';
 
+/**
+ * Time as the server reads it. Timer handles are opaque, so a test clock can
+ * hand out its own and run its timers when it advances.
+ */
 export interface Clock {
   now(): number;
-  setTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout>;
-  clearTimeout(timer: ReturnType<typeof setTimeout>): void;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
 }
 
 /**
@@ -103,7 +107,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 export const systemClock: Clock = {
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
-  clearTimeout: (timer) => clearTimeout(timer),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
 /**

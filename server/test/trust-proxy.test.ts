@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { loadConfig, ConfigError } from '../src/config.ts';
+import { loadConfig } from '../src/config.ts';
 
 const trust = (value: string | undefined) => loadConfig({ TRUST_PROXY: value }).trustProxy;
 

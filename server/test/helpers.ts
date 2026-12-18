@@ -9,7 +9,6 @@ import { EventBus } from '../src/events.ts';
 import type { DocJSON, ISO } from '@daedalus/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Clock } from '../src/config.ts';
-import { vi } from 'vitest';
 
 /** A migrated in-memory database. */
 export function createTestDb(): DatabaseSync {
@@ -50,32 +49,51 @@ export function findAny(db: DatabaseSync, match: string): Array<{ pageId: string
     .all(match) as Array<{ pageId: string; boxId: string | null }>;
 }
 
+/** A clock that moves only when the test says so. */
 export interface TestClock extends Clock {
+  /**
+   * Moves now() forward by `ms`. Each timer that falls due on the way runs at
+   * its due time, earliest first, including timers that earlier ones set.
+   */
   advance(ms: number): void;
-  timers: ReturnType<typeof setTimeout>[];
 }
 
-/** A controllable clock for tests. */
+/** A controllable clock for tests; its timers never touch Node's. */
 export function createTestClock(start = 1734519600000): TestClock {
-  let now = start;
-  const timers: ReturnType<typeof setTimeout>[] = [];
+  let current = start;
+  let nextHandle = 1;
+  const timers = new Map<number, { fn: () => void; dueAt: number }>();
+
+  /** The earliest timer due by `until` (ties in the order they were set), or null. */
+  function nextDue(until: number): number | null {
+    let found: number | null = null;
+    for (const [handle, timer] of timers) {
+      if (timer.dueAt > until) continue;
+      if (found === null || timer.dueAt < timers.get(found)!.dueAt) found = handle;
+    }
+    return found;
+  }
 
   return {
-    now: () => now,
-    advance: (ms: number) => {
-      now += ms;
+    now: () => current,
+    setTimeout(fn, ms) {
+      const handle = nextHandle++;
+      timers.set(handle, { fn, dueAt: current + Math.max(0, ms) });
+      return handle;
     },
-    setTimeout: (fn: () => void, delay: number) => {
-      const timer = setTimeout(fn, delay);
-      timers.push(timer);
-      return timer;
+    clearTimeout(handle) {
+      timers.delete(handle as number);
     },
-    clearTimeout: (timer: ReturnType<typeof setTimeout>) => {
-      clearTimeout(timer);
-      const index = timers.indexOf(timer);
-      if (index >= 0) timers.splice(index, 1);
+    advance(ms) {
+      const target = current + ms;
+      for (let handle = nextDue(target); handle !== null; handle = nextDue(target)) {
+        const timer = timers.get(handle)!;
+        timers.delete(handle);
+        current = Math.max(current, timer.dueAt);
+        timer.fn();
+      }
+      current = target;
     },
-    timers,
   };
 }
 
@@ -135,48 +153,6 @@ export function makeApp(opts: MakeAppOpts = {}): MakeAppResult {
       }
     },
   };
-}
-
-/**
- * Runs `fn` while a trigger aborts every `statement` (e.g. 'DELETE ON board').
- * Used to test transaction rollback by forcing a failure partway through.
- *
- * @param when - Optional WHEN clause to conditionally fire the trigger
- */
-export async function failing<T>(
-  db: DatabaseSync,
-  statement: string,
-  fn: () => Promise<T>,
-  when?: string
-): Promise<T> {
-  const whenClause = when ? `WHEN ${when}` : '';
-  db.exec(
-    `CREATE TRIGGER forced_failure BEFORE ${statement} ${whenClause} BEGIN SELECT RAISE(ABORT, 'forced failure'); END`
-  );
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    return await fn();
-  } finally {
-    errors.mockRestore();
-    db.exec('DROP TRIGGER forced_failure');
-  }
-}
-
-/**
- * Synchronous version of failing() for non-async functions.
- * Sets up a trigger, runs `fn`, then cleans up. The trigger stays active
- * during `fn`, which is expected to throw.
- */
-export function failingSync<T>(db: DatabaseSync, statement: string, fn: () => T, when?: string): T {
-  const whenClause = when ? `WHEN ${when}` : '';
-  db.exec(
-    `CREATE TRIGGER forced_failure BEFORE ${statement} ${whenClause} BEGIN SELECT RAISE(ABORT, 'forced failure'); END`
-  );
-  try {
-    return fn();
-  } finally {
-    db.exec('DROP TRIGGER forced_failure');
-  }
 }
 
 /** A live `GET /api/events` stream over a real keep-alive connection. */

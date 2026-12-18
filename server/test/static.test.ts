@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DRAWIO_VENDOR_DIR, DRAWIO_VERSION, drawioVendorDir } from '../src/http/static.ts';
 import { makeApp } from './helpers.ts';
 import type { MakeAppResult } from './helpers.ts';
 
@@ -121,5 +123,20 @@ describe('static', () => {
     });
 
     expect(response.statusCode).toBe(200);
+  });
+});
+
+describe('draw.io vendor directory', () => {
+  const serverDir = fileURLToPath(new URL('..', import.meta.url));
+  const expected = join(serverDir, 'vendor', 'drawio', DRAWIO_VERSION);
+
+  it('is server/vendor/drawio/<version> from the bundle (server/dist) and from source (server/src/http)', () => {
+    expect(drawioVendorDir(join(serverDir, 'dist'), DRAWIO_VERSION)).toBe(expected);
+    expect(drawioVendorDir(join(serverDir, 'src', 'http'), DRAWIO_VERSION)).toBe(expected);
+  });
+
+  it('is the one the running source resolved, and holds the fetched files', () => {
+    expect(DRAWIO_VENDOR_DIR).toBe(expected);
+    expect(existsSync(join(DRAWIO_VENDOR_DIR, 'index.html'))).toBe(true);
   });
 });

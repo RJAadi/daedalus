@@ -7,7 +7,6 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { generateKeyBetween } from 'fractional-indexing';
 import { tx, type DatabaseSync } from './db/db.ts';
 import type { Clock } from './config.ts';
 import type { DocJSON } from '../../shared/src/types.ts';

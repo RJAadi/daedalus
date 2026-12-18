@@ -2,7 +2,7 @@
  * Static file serving for SPA and draw.io
  */
 
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
@@ -26,35 +26,23 @@ function getDrawioVersion(): string {
 export const DRAWIO_VERSION = getDrawioVersion();
 
 /**
- * Resolves the vendor directory path for draw.io files.
- * In dev: app/server/vendor/drawio/<version>/
- * In bundle: app/server/vendor/drawio/<version>/ (beside server/dist/)
+ * Where the pinned draw.io files are: server/vendor/drawio/<version>/, where
+ * scripts/fetch-drawio.mjs puts them. `moduleDir` is the directory this module
+ * runs from: server/dist for the bundle (build.mjs), server/src/http under tsx
+ * and Vitest.
  */
-function getDrawioVendorDir(): string {
-  // In dev (tsx): server/src/http/static.ts is at app/server/src/http/static.ts
-  //   -> ../../../vendor/drawio/<version> is at app/server/vendor/drawio/<version> ✓
-  // In bundle: server/dist/main.js is at app/server/dist/main.js
-  //   -> ../vendor/drawio/<version> is at app/server/vendor/drawio/<version> ✓
-  const thisFile = fileURLToPath(import.meta.url);
-  const thisDir = dirname(thisFile);
-
-  // Try bundle path first (server/dist/main.js -> ../vendor/drawio/<version>)
-  let vendorDir = join(thisDir, '..', 'vendor', 'drawio', DRAWIO_VERSION);
-  if (existsSync(vendorDir)) return vendorDir;
-
-  // Try dev path (server/src/http/static.ts -> ../../../vendor/drawio/<version>)
-  vendorDir = join(thisDir, '..', '..', '..', 'vendor', 'drawio', DRAWIO_VERSION);
-  if (existsSync(vendorDir)) return vendorDir;
-
-  // Not found - provide clear error
-  throw new Error(
-    `Draw.io vendor directory not found at ${vendorDir}. ` +
-    `Run 'npm run fetch:drawio' to download draw.io v${DRAWIO_VERSION}.`
-  );
+export function drawioVendorDir(moduleDir: string, version: string): string {
+  const serverDir = basename(moduleDir) === 'dist' ? dirname(moduleDir) : dirname(dirname(moduleDir));
+  return join(serverDir, 'vendor', 'drawio', version);
 }
 
-/** The draw.io vendor directory (computed once at startup, fails early if missing) */
-export const DRAWIO_VENDOR_DIR = getDrawioVendorDir();
+/** The draw.io files' directory, checked once at startup so a missing fetch fails early. */
+export const DRAWIO_VENDOR_DIR = drawioVendorDir(dirname(fileURLToPath(import.meta.url)), DRAWIO_VERSION);
+if (!existsSync(DRAWIO_VENDOR_DIR)) {
+  throw new Error(
+    `draw.io ${DRAWIO_VERSION} not found in ${DRAWIO_VENDOR_DIR}. Run 'npm run fetch:drawio' to download it.`
+  );
+}
 
 /**
  * Registers static file serving for:
