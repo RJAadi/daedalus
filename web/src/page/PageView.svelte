@@ -40,6 +40,11 @@
   note says so. The notes stay above the scrolling view (the page's keys
   don't reach them), with the scrolled edge under them. When the page closes, a box left empty goes and everything
   waiting is sent (the saver keeps sending what fails).
+
+  Once the page's content has loaded and every box has mounted (a code
+  block mounts as its placeholder until it scrolls into view), the page
+  makes the performance mark `daedalus:page-ready` (detail: the page's id and
+  its box count), once per opening.
 -->
 <script lang="ts" module>
   import type { Node as PmNode } from 'prosemirror-model';
@@ -49,6 +54,9 @@
   import { filesOf, incomingOf, insertFiles, nodesFor } from '../editor/incoming.ts';
   import { pickImage, uploadImage } from '../image/upload.ts';
   import type { InsertKind } from './InsertBar.svelte';
+
+  /** The performance mark made once a page has opened: its content loaded and every box mounted (a code block as its placeholder). */
+  export const PAGE_READY = 'daedalus:page-ready';
 
   /**
    * Where an insert from the insert bar goes: the box being typed in (at its
@@ -354,7 +362,9 @@
       if (model.loaded) offerLocalDraft();
       // The boxes and their editors are there: a search result waiting for this page can show
       await tick();
-      if (!closed) stopJumps = attachPage(pageHost);
+      if (closed) return;
+      if (model.loaded) performance.mark(PAGE_READY, { detail: { pageId: page.id, boxes: editors.size } });
+      stopJumps = attachPage(pageHost);
     });
     // Box events come through the saver; a restored backup means loading again
     const stop = app.onEvent((event) => {

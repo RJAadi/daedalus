@@ -4,15 +4,16 @@
  * keeps both texts, while a move in one tab and typing in the other never
  * conflict; a duplicated tab gets its own id, so neither tab's change
  * replaces the other's; a box deleted elsewhere while typing here keeps the
- * text as a copy; a box the server refuses says why; and a page put in Trash elsewhere
- * stays open and keeps saving. Every check of what was kept reads it back
+ * text as a copy; a box the server refuses says why; and a page another tab
+ * puts in Trash stays open here, says so with Restore, and keeps saving its
+ * boxes' text, moves and new boxes. Every check of what was kept reads it back
  * from the server.
  */
 
 import type { Browser, BrowserContext, Page as PwPage } from '@playwright/test';
 import { ulid } from 'ulid';
-import { snap, type Box, type Page, type PageContent } from '@daedalus/shared';
-import { expect, isLocal, LOCALE, openApp, test, VIEWPORT, ZONE, type Api } from './fixtures.ts';
+import { snap, type Box, type Page, type PageContent, type TrashEntry } from '@daedalus/shared';
+import { expect, LOCALE, openApp, test, trapOutside, VIEWPORT, ZONE, type Api } from './fixtures.ts';
 
 const canvas = (page: PwPage) => page.locator('.canvas');
 const boxes = (page: PwPage) => canvas(page).locator('.box');
@@ -58,11 +59,8 @@ async function typeNewBox(page: PwPage, x: number, y: number, s: string) {
 async function secondTab(browser: Browser, baseURL: string) {
   const context = await browser.newContext({ baseURL, viewport: VIEWPORT, locale: LOCALE, timezoneId: ZONE });
   const errors: string[] = [];
-  const outside: string[] = [];
+  const outside = await trapOutside(context);
   context.on('weberror', (e) => errors.push(String(e.error())));
-  context.on('request', (r) => {
-    if (!isLocal(r.url())) outside.push(r.url());
-  });
   const page = await context.newPage();
   return {
     page,
@@ -352,23 +350,44 @@ test('a box the server refuses says why, and the top bar says Not saved', async 
   await expect(frame).not.toHaveAttribute('aria-describedby');
 });
 
-test('page trashed in another tab keeps edits', async ({ page, api }) => {
+test('page trashed in another tab keeps edits', async ({ page, api, browser, server }) => {
   const { page: p, box, path } = await seedPage(api, 'Soon in Trash', 'Keep me');
   await open(page, path, 'Keep me');
+  const b = await secondTab(browser, server.url);
+  await open(b.page, path, 'Keep me');
 
-  await api.delete(`/api/pages/${p.id}`);
+  // The other tab deletes the page from its list
+  const otherRow = b.page.getByRole('tree', { name: 'Pages' }).getByRole('treeitem', { name: 'Soon in Trash', exact: true });
+  await otherRow.click({ button: 'right' });
+  await b.page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(otherRow).toHaveCount(0);
+  await expect.poll(async () => (await api.get<TrashEntry[]>('/api/trash')).map((e) => e.id)).toContain(p.id);
+
+  // This tab keeps it open, saying it is in Trash, with Restore
   const banner = page.getByRole('status').filter({ hasText: 'This page is in Trash.' });
   await expect(banner).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Restore' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Soon in Trash');
   expect(new URL(page.url()).pathname).toBe(path);
 
-  // Box writes keep working on the trashed page
+  // Box writes keep working on the trashed page: text, a move and a new box
   await typeAtEnd(page, box.id, ' still saved');
   await expect.poll(async () => textOf((await serverBoxes(api, p.id))[0])).toBe('Keep me still saved');
+  await dragBox(page, box.id, 100, 80);
+  const [x, y] = [snap(40 + 100, true), snap(40 + 80, true)];
+  await expect.poll(async () => (await serverBoxes(api, p.id)).find((b) => b.id === box.id)).toMatchObject({ x, y });
+  await typeNewBox(page, 400, 400, 'Made in Trash');
+  await expect.poll(async () => (await serverBoxes(api, p.id)).map(textOf).sort()).toEqual(['Keep me still saved', 'Made in Trash']);
+  await expect(status(page)).toHaveText('Saved');
+  expect((await api.get<TrashEntry[]>('/api/trash')).map((e) => e.id)).toContain(p.id);
 
+  // Restore: out of Trash with everything written meanwhile, here and in the other tab's list
   await banner.getByRole('button', { name: 'Restore' }).click();
   await expect(banner).toHaveCount(0);
   await expect.poll(async () => (await api.bootstrap()).pages.find((x) => x.id === p.id)?.deletedAt).toBeNull();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Soon in Trash');
   await expect(boxById(page, box.id)).toContainText('Keep me still saved');
+  await expect(boxes(page)).toHaveCount(2);
+  await expect(otherRow).toBeVisible();
+  await b.close();
 });
