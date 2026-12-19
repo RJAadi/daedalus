@@ -10,6 +10,7 @@ import { tick } from 'svelte';
 import type { DiagramFull, DiagramMeta } from '@daedalus/shared';
 import { ApiError } from '../src/lib/api.ts';
 import { readLocalDraft } from '../src/diagram/localDraft.ts';
+import { formatDayTime } from '../src/lib/dates.ts';
 
 const diagrams = vi.hoisted(() => ({
   get: vi.fn(),
@@ -244,5 +245,57 @@ describe('the diagram editor’s saves', () => {
     expect(diagrams.create).toHaveBeenCalledTimes(1);
     expect(diagrams.save).not.toHaveBeenCalled();
     expect(e.oninsert).toHaveBeenCalledWith(meta('N1', 1));
+  });
+});
+
+describe('the Restore question', () => {
+  /** The question once it is up: its text, its picture, its buttons in order. */
+  async function question() {
+    const box = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[role="alertdialog"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    await tick();
+    return {
+      box,
+      text: box.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+      img: box.querySelector('img'),
+      buttons: Array.from(box.querySelectorAll('button')).map((b) => b.textContent?.trim()),
+    };
+  }
+
+  it('shows the diagram’s last saved version and its time, says what Discard keeps, and puts Restore first', async () => {
+    diagrams.get.mockResolvedValue(full('D1', 3, withLabel('Draft')));
+    render(DiagramEditor, { props: { id: 'D1', mode: 'light', oninsert: vi.fn(), onconflict: vi.fn(), onsaved: vi.fn(), onclose: vi.fn() } });
+    const q = await question();
+    const saved = full('D1', 3);
+    expect(q.img?.getAttribute('src')).toBe(`/api/diagrams/D1/preview.svg?v=3-${Date.parse(saved.updatedAt)}`);
+    expect(q.text).toContain(`Last saved ${formatDayTime(saved.updatedAt)}`);
+    expect(q.text).toContain('Restore unsaved diagram changes?');
+    expect(q.text).toContain('Discard keeps the last saved version.');
+    expect(q.buttons).toEqual(['Restore', 'Discard']);
+    await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Restore'));
+  });
+
+  it('for a diagram never saved: when its changes are from, and that Discard leaves nothing', async () => {
+    const savedAt = Date.parse('2026-12-19T09:41:00.000Z');
+    const draft = { id: '01JDRAFT000000000000000000', xml: withLabel('New'), target: { kind: 'point' as const, x: 8, y: 8 }, savedAt };
+    render(DiagramEditor, {
+      props: {
+        id: null,
+        mode: 'light',
+        local: { pageId: PAGE, target: draft.target, draft },
+        oninsert: vi.fn(),
+        onconflict: vi.fn(),
+        onsaved: vi.fn(),
+        onclose: vi.fn(),
+      },
+    });
+    const q = await question();
+    expect(q.img).toBeNull();
+    expect(q.text).toContain(`Changes from ${formatDayTime(new Date(savedAt).toISOString())}.`);
+    expect(q.text).toContain('This diagram was never saved: Discard removes it.');
+    expect(q.buttons).toEqual(['Restore', 'Discard']);
   });
 });

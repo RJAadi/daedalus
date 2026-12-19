@@ -14,8 +14,11 @@
     copy of the box (`onconflict`); the editor then edits that one.
   - While open, changes are kept as the diagram's draft (2 s after they
     pause; at once as the tab closes). Opening a diagram with a draft asks
-    "Restore unsaved diagram changes?" (Restore / Discard) in the editor's
-    place before it starts; Escape there closes it with the draft kept.
+    "Restore unsaved diagram changes?" (Restore, then Discard) in the
+    editor's place before it starts, with the last saved version's preview
+    and time and what Discard keeps (a new diagram's: when its changes are
+    from, and that Discard removes it); Escape there closes it with the
+    draft kept.
     A draft records the version it was built on; a restored one goes on
     from that version, so if a save landed after it, its first save makes
     a conflict copy rather than going over the newer one.
@@ -40,6 +43,8 @@
   import { confirm, confirms, type ConfirmRequest } from '../ui/confirm.svelte.ts';
   import Dialog from '../ui/Dialog.svelte';
   import Icon from '../ui/Icon.svelte';
+  import { formatDayTime } from '../lib/dates.ts';
+  import { previewStamp } from './DiagramView.ts';
   import { editorUrl, type EditorMode } from './drawioUrl.ts';
   import { removeLocalDraft, writeLocalDraft, type LocalDraft, type LocalDraftTarget } from './localDraft.ts';
   import { createProtocol, type Protocol, type ProtocolAction } from './protocol.ts';
@@ -80,6 +85,8 @@
   let frame = $state<HTMLIFrameElement | null>(null);
   let retryButton = $state<HTMLButtonElement>();
   let restoreButton = $state<HTMLButtonElement>();
+  /** The last saved version, for the Restore question: its preview and when it was saved. */
+  let saved = $state<{ url: string; at: string } | null>(null);
   /** Each start of the editor (Retry) is a new frame. */
   let attempt = $state(0);
 
@@ -126,6 +133,7 @@
       if (closed) return;
       target = { id: diagram.id, version: diagram.version };
       opened = { xml: diagram.xml, draft: diagram.draftXml, draftBase: diagram.draftBaseVersion };
+      saved = { url: api.diagrams.previewUrl(diagram.id, previewStamp(diagram)), at: formatDayTime(diagram.updatedAt) };
       drafted = diagram.draftXml !== null;
       if (diagram.draftXml !== null && diagram.draftXml !== diagram.xml) askRestore();
       else start(diagram.xml, false);
@@ -399,12 +407,29 @@
     {#if (phase === 'editing' && !ready) || phase === 'opening'}
       <div class="de-wait" aria-hidden="true"><span class="de-spinner"></span></div>
     {:else if phase === 'restore'}
-      <div class="de-state" role="alertdialog" aria-labelledby="de-restore">
-        <Icon name="history" size={32} />
-        <h2 id="de-restore">Restore unsaved diagram changes?</h2>
+      <div class="de-state" role="alertdialog" aria-labelledby="de-restore" aria-describedby="de-restore-what">
+        {#if saved}
+          <figure class="de-saved">
+            <img src={saved.url} alt="" />
+            <figcaption>Last saved {saved.at}</figcaption>
+          </figure>
+        {:else}
+          <Icon name="history" size={32} />
+        {/if}
+        <div class="de-text">
+          <h2 id="de-restore">Restore unsaved diagram changes?</h2>
+          <p id="de-restore-what" class="de-what">
+            {#if saved}
+              Discard keeps the last saved version.
+            {:else}
+              {#if local?.draft}Changes from {formatDayTime(new Date(local.draft.savedAt).toISOString())}.{/if}
+              This diagram was never saved: Discard removes it.
+            {/if}
+          </p>
+        </div>
         <div class="de-actions">
-          <Button variant="danger" onclick={discardDraft}>Discard</Button>
           <Button variant="tonal" bind:el={restoreButton} onclick={restore}>Restore</Button>
+          <Button variant="danger" onclick={discardDraft}>Discard</Button>
         </div>
       </div>
     {:else if phase === 'failed'}
@@ -489,6 +514,41 @@
     display: flex;
     gap: 8px;
     margin-top: 8px;
+  }
+
+  /* The Restore question: the last saved version as a picture, its time under it; the question and what
+     Discard keeps */
+  .de-saved {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    margin: 0 0 8px;
+  }
+
+  .de-saved img {
+    display: block;
+    max-width: min(360px, 100%);
+    max-height: 200px;
+    padding: 12px;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--shape-md);
+    object-fit: contain;
+  }
+
+  .de-saved figcaption {
+    font: 500 12px/16px var(--font-ui);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .de-text {
+    display: grid;
+    gap: 8px;
+  }
+
+  .de-state .de-what {
+    max-width: 48ch;
+    font: 400 14px/20px var(--font-ui);
+    color: var(--md-sys-color-on-surface-variant);
   }
 
   /* A save that didn't go through: above the editor's bottom edge, until dismissed or the next save */

@@ -185,7 +185,7 @@ Diagrams are draw.io diagrams, edited in the draw.io editor that the server itse
 The editor opens in a dialog over the page, with draw.io's own interface; its theme follows the app's light or dark mode.
 
 - **Save** stores the diagram and its SVG preview and keeps editing. **Save & Exit** saves and closes. **Exit** (also `Escape` or a click outside the dialog) with unsaved changes asks "Discard changes to this diagram?" (**Discard** or **Keep editing**).
-- While the editor is open, its changes are kept as a draft, 2 s after they pause and at once when the tab closes. Opening a diagram that has a draft asks "Restore unsaved diagram changes?" (**Restore** or **Discard**). A new diagram's draft is kept in this browser until its first save, and the page offers it back when it next opens.
+- While the editor is open, its changes are kept as a draft, 2 s after they pause and at once when the tab closes. Opening a diagram that has a draft asks "Restore unsaved diagram changes?" (**Restore** or **Discard**), under a preview of the last saved version and the time it was saved; **Discard** keeps that version. For a new diagram it says when the changes are from, and that **Discard** removes the diagram, as it was never saved. A new diagram's draft is kept in this browser until its first save, and the page offers it back when it next opens.
 - If the editor doesn't load within 15 s, the dialog says "The diagram editor didn’t load." with **Retry** and **Close**. Nothing is made or changed.
 - A save the server refuses (over 10 MB) or that can't reach it is reported above the editor, which stays open with the changes.
 
