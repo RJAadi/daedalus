@@ -13,6 +13,12 @@
   text's own undo. The app's chords (Ctrl+Alt+N, Ctrl+\, Ctrl+E, …) are not
   taken here.
 
+  Diagrams: the insert bar's Diagram, a diagram's Edit and a double-click
+  open the diagram editor (diagram/DiagramEditor.svelte) over the page; a
+  diagram file dropped on an empty spot becomes a box there holding it. A
+  diagram saved over a newer version goes on as a new diagram, in a conflict
+  copy of its box.
+
   A page that went to Trash while open here stays open with "This page is in
   Trash." and Restore above its head; its boxes still save (the page can be
   restored). Where changes can't be kept in this browser (no IndexedDB), a
@@ -21,25 +27,52 @@
   waiting is sent (the saver keeps sending what fails).
 -->
 <script lang="ts" module>
-  import type { BoxEditorHandle } from '../editor/createBoxEditor.ts';
-  import type { DocJSON, Id } from '@daedalus/shared';
+  import type { Node as PmNode } from 'prosemirror-model';
+  import { schema, type DocJSON, type Id } from '@daedalus/shared';
+  import type { BoxEditorHandle, EditorServices } from '../editor/createBoxEditor.ts';
   import type { InsertKind } from './InsertBar.svelte';
 
-  /** Where an insert from the insert bar goes: the box being typed in (at its caret), or a new box. */
+  /**
+   * Where an insert from the insert bar goes: the box being typed in (at its
+   * caret), or a new box. `focus: false` leaves the focus where it is (the
+   * diagram editor's); else the caret goes to what was put in.
+   */
   export type InsertTarget =
     | { kind: 'box'; id: Id; editor: BoxEditorHandle }
-    | { kind: 'new'; at: { x: number; y: number }; create: (doc: DocJSON) => Id };
+    | { kind: 'new'; at: { x: number; y: number }; create: (doc: DocJSON, opts?: { focus?: boolean }) => Id };
 
-  /** What each kind does with its target; filled in as the kinds are built. */
-  export const INSERTERS: Partial<Record<InsertKind, (target: InsertTarget) => void>> = {};
+  /** What an inserter can ask of the page. */
+  export interface InsertContext {
+    services: EditorServices;
+    /** Where an insert made later goes (a diagram, on its first save): the same box while it is open, else a new box where it was. */
+    later(): InsertTarget;
+  }
+
+  /** A block into the target: at the box's caret, replacing the selection, or as a new box's content. */
+  export function insertBlock(target: InsertTarget, node: PmNode, opts: { focus?: boolean } = {}): void {
+    if (target.kind === 'box') target.editor.insertBlock(node, opts);
+    else target.create({ type: 'doc', content: [node.toJSON()] }, opts);
+  }
+
+  /** What each kind does with its target. */
+  export const INSERTERS: Partial<Record<InsertKind, (target: InsertTarget, ctx: InsertContext) => void>> = {
+    // An empty code block, its language left to detection, with the caret in it
+    code: (target) => insertBlock(target, schema.nodes.code_block.create({ language: 'plain', languageSource: 'auto', lineNumbers: null })),
+    // The editor on a blank diagram; the diagram goes in once it is first saved
+    diagram: (_target, ctx) =>
+      ctx.services.openDiagram(null, (id) => insertBlock(ctx.later(), schema.nodes.diagram.create({ diagramId: id, displayWidth: null }), { focus: false })),
+  };
 </script>
 
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack, type Component } from 'svelte';
   import { TextSelection } from 'prosemirror-state';
-  import type { Page } from '@daedalus/shared';
+  import { ulid } from 'ulid';
+  import type { Box, DiagramMeta, Page } from '@daedalus/shared';
   import { detectLanguage } from '../code/detect.ts';
-  import type { EditorServices } from '../editor/createBoxEditor.ts';
+  import { DiagramIndex } from '../diagram/DiagramView.ts';
+  import type { DownloadFormat } from '../diagram/download.ts';
+  import { filesOf, incomingOf } from '../editor/incoming.ts';
   import { api, ApiError } from '../lib/api.ts';
   import { isMac } from '../lib/keyboard.ts';
   import { app } from '../lib/state.svelte.ts';
@@ -101,9 +134,106 @@
   // A conflict copy goes just right of its box as drawn
   model.measure = (id) => canvas?.sizeOf(id)?.w ?? null;
 
+  // ---- Diagrams ----
+
+  const diagrams = new DiagramIndex();
+  model.onDiagrams = (metas) => diagrams.setAll(metas);
+
+  /** The diagram editor while it is open: on which diagram (null: a new one), and where a new one goes. */
+  let editing = $state<{ key: number; id: Id | null; insert: (id: Id) => void } | null>(null);
+  let edits = 0;
+  type EditorProps = {
+    id: Id | null;
+    mode: 'light' | 'dark';
+    reduced?: boolean;
+    oninsert: (meta: DiagramMeta) => void;
+    onconflict: (original: Id, copy: DiagramMeta) => void;
+    onsaved: (meta: DiagramMeta) => void;
+    onclose: () => void;
+  };
+  /** The editor's code, loaded the first time it opens. */
+  let DiagramEditor = $state.raw<Component<EditorProps> | null>(null);
+
+  function openDiagram(id: Id | null, insert: (id: Id) => void) {
+    if (editing) return;
+    editing = { key: ++edits, id, insert };
+    if (DiagramEditor) return;
+    import('../diagram/DiagramEditor.svelte').then(
+      (m) => (DiagramEditor = m.default as Component<EditorProps>),
+      (error: unknown) => {
+        console.warn('Couldn’t load the diagram editor', error);
+        editing = null;
+        snackbar.show({ text: 'The diagram editor didn’t load.' });
+      }
+    );
+  }
+
+  const editorMode = (): 'light' | 'dark' => (document.documentElement.dataset.mode === 'dark' ? 'dark' : 'light');
+
+  /** A diagram node's display width in a box's document, when the box holds that diagram. */
+  function diagramIn(doc: DocJSON, id: Id): { displayWidth: number | null } | null {
+    const walk = (nodes: unknown[] | undefined): { displayWidth: number | null } | null => {
+      for (const n of nodes ?? []) {
+        const node = n as { type?: string; attrs?: { diagramId?: string; displayWidth?: number | null }; content?: unknown[] };
+        if (node.type === 'diagram' && node.attrs?.diagramId === id) return { displayWidth: node.attrs.displayWidth ?? null };
+        const inner = walk(node.content);
+        if (inner) return inner;
+      }
+      return null;
+    };
+    return walk(doc.content);
+  }
+
+  /** A diagram saved over a newer version: its copy shows in a conflict copy of the box (a new box in view if that went). */
+  function diagramConflict(original: Id, copy: DiagramMeta) {
+    diagrams.set(copy);
+    let holder: { box: Box; displayWidth: number | null } | null = null;
+    for (const box of model.boxes.values()) {
+      const found = diagramIn(box.doc, original);
+      if (found) {
+        holder = { box, ...found };
+        break;
+      }
+    }
+    const doc: DocJSON = { type: 'doc', content: [{ type: 'diagram', attrs: { diagramId: copy.id, displayWidth: holder?.displayWidth ?? null } }] };
+    if (holder) model.conflictCopy(holder.box.id, doc);
+    else model.make(centre(), doc);
+  }
+
+  /** A diagram from a dropped or pasted file or draw.io text: drawn by the hidden editor, then made; null when it couldn't be. */
+  async function importDiagram(source: string): Promise<Id | null> {
+    try {
+      const { renderDiagram } = await import('../diagram/render.ts');
+      const { xml, svg } = await renderDiagram(source);
+      const meta = await api.diagrams.create({ id: ulid(), xml, svg });
+      diagrams.set(meta);
+      return meta.id;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return null;
+      console.warn('Couldn’t add the diagram', error);
+      const tooLarge = error instanceof ApiError && error.code === 'too_large';
+      snackbar.show({ text: tooLarge ? 'This diagram is too large to add (10 MB limit).' : 'Couldn’t add the diagram. Try again.' });
+      return null;
+    }
+  }
+
+  async function downloadDiagram(id: Id, format: DownloadFormat) {
+    try {
+      const download = await import('../diagram/download.ts');
+      await download.downloadDiagram(id, format, page.title);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return;
+      console.warn('Couldn’t download the diagram', error);
+      snackbar.show({ text: 'Couldn’t download the diagram. Try again.' });
+    }
+  }
+
   const services: EditorServices = {
     uploadImage: (file) => api.assets.upload(file, file.name),
-    openDiagram: () => {},
+    openDiagram,
+    diagrams,
+    downloadDiagram: (id, format) => void downloadDiagram(id, format),
+    importDiagram,
     detect: detectLanguage,
     snackbar,
   };
@@ -112,7 +242,12 @@
     void model.load();
     // Box events come through the saver; a restored backup means loading again
     const stop = app.onEvent((event) => {
-      if (event.type === 'reset') void model.load();
+      if (event.type === 'reset') {
+        diagrams.clear();
+        void model.load();
+      } else if (event.type === 'upsert' && event.entity === 'diagram') {
+        diagrams.set(event.data as DiagramMeta);
+      }
     });
     const observer = new ResizeObserver(measure);
     if (scroller) observer.observe(scroller);
@@ -350,29 +485,70 @@
 
   // ---- Inserting (the insert bar) ----
 
-  /** Where an insert goes now: the box being typed in, or a new box in the middle of the view. */
-  export function insertTarget(): InsertTarget {
-    const editor = focusedId ? editors.get(focusedId) : undefined;
-    if (focusedId && editor) return { kind: 'box', id: focusedId, editor };
-    const at = centrePlacement(
+  /** The middle of what is in view, for a new box. */
+  function centre(): { x: number; y: number } {
+    return centrePlacement(
       { left: scroller?.scrollLeft ?? 0, top: scroller?.scrollTop ?? 0 },
       { w: scroller?.clientWidth ?? 0, h: scroller?.clientHeight ?? 0 },
       canvasEl?.offsetTop ?? 0,
       snapOn
     );
+  }
+
+  /** A new box at `at`, made when the insert puts something in it (with the caret, unless `focus: false`). */
+  function newBox(at: { x: number; y: number }): InsertTarget {
     return {
       kind: 'new',
       at,
-      create: (doc) => {
+      create: (doc, { focus = true } = {}) => {
         const box = model.make(at, doc);
-        caret = { id: box.id, x: -1, y: -1 };
+        if (focus) caret = { id: box.id, x: -1, y: -1 };
         return box.id;
       },
     };
   }
 
+  /** Where an insert goes now: the box being typed in, or a new box in the middle of the view. */
+  export function insertTarget(): InsertTarget {
+    const editor = focusedId ? editors.get(focusedId) : undefined;
+    if (focusedId && editor) return { kind: 'box', id: focusedId, editor };
+    return newBox(centre());
+  }
+
   export function insert(kind: InsertKind) {
-    INSERTERS[kind]?.(insertTarget());
+    const target = insertTarget();
+    const was = target.kind === 'box' ? model.boxes.get(target.id) : undefined;
+    const where = was ? { x: was.x, y: was.y } : null;
+    INSERTERS[kind]?.(target, {
+      services,
+      later: () => (target.kind === 'new' || editors.get(target.id) === target.editor ? target : newBox(where ?? centre())),
+    });
+  }
+
+  // ---- Files dropped on the page ----
+
+  function dragover(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    // Taken here (not opened by the browser, which would leave the app)
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  /** Files dropped outside a box's text: the diagrams among them, in a new box at the drop point. */
+  function drop(e: DragEvent) {
+    const files = filesOf(e.dataTransfer);
+    if (!files.length) return;
+    e.preventDefault();
+    // A box's text took it (its own drop, at the drop point in the text)
+    if (!canvasEl || (e.target as Element | null)?.closest?.('.ProseMirror')) return;
+    const r = canvasEl.getBoundingClientRect();
+    const at = pointToBox({ x: e.clientX - r.left, y: e.clientY - r.top }, snapOn && !e.altKey);
+    void (async () => {
+      const items = await incomingOf({ files });
+      const ids = (await Promise.all(items.map((item) => importDiagram(item.source)))).filter((id): id is Id => id !== null);
+      if (!ids.length) return;
+      model.make(at, { type: 'doc', content: ids.map((id) => ({ type: 'diagram', attrs: { diagramId: id, displayWidth: null } })) });
+    })();
   }
 </script>
 
@@ -402,6 +578,8 @@
   class:more-r={fade.right}
   onscroll={scrolled}
   onkeydown={keydown}
+  ondragover={dragover}
+  ondrop={drop}
 >
   <div class="page">
     <PageHeader {page} spellcheck={app.settings.editor.spellcheck} />
@@ -429,6 +607,25 @@
 </div>
 
 <FormatBar editor={formatEditor} bounds={scroller} reduced={motion.reduced} />
+
+{#if editing && DiagramEditor}
+  {#each [editing] as session (session.key)}
+    <DiagramEditor
+      id={session.id}
+      mode={editorMode()}
+      reduced={motion.reduced}
+      oninsert={(meta) => {
+        diagrams.set(meta);
+        session.insert(meta.id);
+      }}
+      onconflict={diagramConflict}
+      onsaved={(meta) => diagrams.set(meta)}
+      onclose={() => {
+        if (editing?.key === session.key) editing = null;
+      }}
+    />
+  {/each}
+{/if}
 
 {#if menu}
   <Menu

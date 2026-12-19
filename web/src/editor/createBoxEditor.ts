@@ -4,7 +4,9 @@
  * shortcuts (inputRules.ts), paste handling (paste.ts), list commands, and
  * the drop and gap cursors. Checklist items draw a checkbox; code blocks
  * are CodeMirror editors (code/CodeBlockView.ts), exact and with spell-check
- * off, as inline code is; links open with Ctrl+click (⌘-click on a Mac).
+ * off, as inline code is; diagrams show their preview (diagram/DiagramView.ts);
+ * links open with Ctrl+click (⌘-click on a Mac). Diagram files and draw.io
+ * text dropped or pasted into the text become diagrams (incoming.ts).
  * Spell-check in the text follows Settings. Any document the schema allows
  * opens and saves unchanged, except that line breaks in code are LF (as
  * CodeMirror makes them).
@@ -21,6 +23,10 @@
  *   point is not over text.
  * - `listen` hears every change to the editor's state (and its focus), and
  *   Mod-k asking for the link field; the format bar uses it.
+ * - `insertBlock` puts a block (a code block, a diagram) where the selection
+ *   is, replacing it: the caret goes into a code block, a diagram is
+ *   selected; with `focus: false` the focus stays where it is (the diagram
+ *   editor's).
  * - `onPlainPaste` hears every paste into the text that carries plain text
  *   (paste.ts): the clipboard's plain text exactly, and the range it went
  *   into.
@@ -39,16 +45,19 @@ import { gapCursor } from 'prosemirror-gapcursor';
 import 'prosemirror-gapcursor/style/gapcursor.css';
 import { closeHistory, history } from 'prosemirror-history';
 import type { Mark, Node as PmNode } from 'prosemirror-model';
-import { EditorState, Selection, TextSelection, type Plugin, type Transaction } from 'prosemirror-state';
+import { EditorState, NodeSelection, Selection, TextSelection, type Plugin, type Transaction } from 'prosemirror-state';
 import { EditorView, type MarkViewConstructor, type NodeView } from 'prosemirror-view';
 import 'prosemirror-view/style/prosemirror.css';
 import { schema, type Asset, type DocJSON, type Id, type LanguageId, type Settings } from '@daedalus/shared';
 import { codeArrowKeys, codeBlockView, lf, lfCodePlugin, type CodeBlockView } from '../code/CodeBlockView.ts';
 import { languageLabel } from '../code/languages.ts';
+import { diagramView, type DiagramIndex } from '../diagram/DiagramView.ts';
+import type { DownloadFormat } from '../diagram/download.ts';
 import { isMac } from '../lib/keyboard.ts';
 import type { Detection } from '../types.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
 import { safeHref } from './commands.ts';
+import { incomingPlugin, type IncomingHost } from './incoming.ts';
 import { buildInputRules } from './inputRules.ts';
 import { buildKeymap } from './keymap.ts';
 import { pastePlugin } from './paste.ts';
@@ -58,6 +67,11 @@ export interface EditorServices {
   uploadImage(file: File): Promise<Asset>;
   /** Open the diagram editor on a diagram (null: a new one); `insert` puts a newly made one in the box. */
   openDiagram(id: Id | null, insert: (id: Id) => void): void;
+  /** The page's diagrams, for their previews. */
+  diagrams: DiagramIndex;
+  downloadDiagram(id: Id, format: DownloadFormat): void;
+  /** A diagram made from a dropped or pasted file or draw.io text (incoming.ts). */
+  importDiagram: IncomingHost['importDiagram'];
   detect(text: string): Promise<Detection>;
   snackbar: typeof snackbar;
 }
@@ -82,6 +96,7 @@ export interface BoxEditorHandle {
   /** Settings that changed while the box is open (spell-check; line numbers, indent width and font size in code). */
   setSettings(settings: Settings): void;
   focusAt(clientX: number, clientY: number): void;
+  insertBlock(node: PmNode, opts?: { focus?: boolean }): void;
   isEmpty(): boolean;
   listen(fn: (event: EditorEvent) => void): () => void;
   destroy(): void;
@@ -292,8 +307,9 @@ function openLink(view: EditorView, event: MouseEvent): boolean {
   return true;
 }
 
-function plugins(opts: { link: () => boolean; plainPaste: (text: string, from: number, to: number) => void }): Plugin[] {
+function plugins(opts: { link: () => boolean; plainPaste: (text: string, from: number, to: number) => void; incoming: IncomingHost }): Plugin[] {
   return [
+    incomingPlugin(opts.incoming),
     pastePlugin({ onPlainPaste: opts.plainPaste }),
     buildInputRules(schema),
     lfCodePlugin(),
@@ -321,7 +337,8 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     opts.onPlainPaste?.(text, from, to);
     pasted(text, from, to);
   };
-  const stateFor = (doc: DocJSON) => EditorState.create({ schema, doc: toNode(doc), plugins: plugins({ link, plainPaste }) });
+  const incoming: IncomingHost = { importDiagram: (source) => opts.services.importDiagram(source) };
+  const stateFor = (doc: DocJSON) => EditorState.create({ schema, doc: toNode(doc), plugins: plugins({ link, plainPaste, incoming }) });
 
   let settings = opts.settings;
   let spellcheck = settings.editor.spellcheck;
@@ -349,6 +366,11 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     nodeViews: {
       task_item: (node, v, getPos) => new TaskItemView(node, v, getPos),
       code_block: code,
+      diagram: diagramView({
+        index: opts.services.diagrams,
+        edit: (id) => opts.services.openDiagram(id, () => {}),
+        download: (id, format) => opts.services.downloadDiagram(id, format),
+      }),
     },
     markViews: { code: inlineCodeView, link: linkView },
     dispatchTransaction(tr) {
@@ -465,6 +487,18 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
       const selection = pos === null ? Selection.atEnd(doc) : TextSelection.near(doc.resolve(pos));
       view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
       view.focus();
+    },
+    insertBlock(node, { focus = true } = {}) {
+      const tr = view.state.tr.replaceSelectionWith(node, false);
+      // The node as it went in (the very same object): the caret at its end, or the node selected
+      let at = -1;
+      tr.doc.descendants((n, pos) => {
+        if (n === node) at = pos;
+        return at < 0;
+      });
+      if (at >= 0) tr.setSelection(node.isTextblock ? TextSelection.create(tr.doc, at + 1 + node.content.size) : NodeSelection.create(tr.doc, at));
+      view.dispatch(tr.scrollIntoView());
+      if (focus) view.focus();
     },
     isEmpty() {
       return isEmptyDoc(view.state.doc);

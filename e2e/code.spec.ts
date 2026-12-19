@@ -165,3 +165,41 @@ test('a block offscreen mounts when scrolled into view', async ({ page, api }) =
   await expect(farBlock.locator('pre')).toHaveCount(0);
   expect(await farBlock.locator('.cm-line').evaluateAll((lines) => lines.map((l) => l.textContent).join('\n'))).toBe(far);
 });
+
+test('the insert bar’s Code block: a new box at the view’s centre, or into the box being typed in', async ({ page, api }) => {
+  const p = await openPage(page, api, 'Insert code page');
+  const insertCode = page.getByRole('toolbar', { name: 'Insert' }).getByRole('button', { name: 'Code block' });
+
+  // No box being typed in: a new one, in the middle of what shows, the caret in its block
+  await insertCode.click();
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(codeContent(page)).toBeFocused();
+  await page.keyboard.insertText('first block');
+  const view = (await page.locator('.sheet-scroll').boundingBox())!;
+  const made = (await boxes(page).first().boundingBox())!;
+  expect(Math.abs(made.x + made.width / 2 - (view.x + view.width / 2))).toBeLessThan(view.width / 4);
+  expect(Math.abs(made.y - (view.y + view.height / 2))).toBeLessThan(view.height / 4);
+  await expect
+    .poll(async () => (await serverBoxes(api, p.page.id)).map((b) => b.doc.content?.[0]))
+    .toEqual([{ type: 'code_block', attrs: expect.objectContaining({ languageSource: 'auto' }), content: [{ type: 'text', text: 'first block' }] }]);
+  expect(((await serverBoxes(api, p.page.id))[0].doc.content?.[0] as { attrs: { language: string } }).attrs.language).toBe('plain');
+
+  // Typing in a box: the block goes in at the caret, in that box
+  const c = (await canvas(page).boundingBox())!;
+  await page.mouse.click(c.x + 48, c.y + 40);
+  await expect(boxes(page)).toHaveCount(2);
+  const second = canvas(page).locator('.box:focus-within');
+  await expect(second.locator('.ProseMirror')).toBeFocused();
+  await page.keyboard.type('Before');
+  await insertCode.click();
+  await expect(boxes(page)).toHaveCount(2);
+  const inner = second.locator('.code-block .cm-content');
+  await expect(inner).toBeFocused();
+  await page.keyboard.insertText('second block');
+  await expect
+    .poll(async () => {
+      const box = (await serverBoxes(api, p.page.id)).find((b) => (b.doc.content ?? []).some((n) => JSON.stringify(n).includes('Before')));
+      return box?.doc.content?.map((n) => (n as { type: string }).type);
+    })
+    .toEqual(['paragraph', 'code_block']);
+});

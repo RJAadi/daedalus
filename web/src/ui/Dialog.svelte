@@ -19,11 +19,13 @@
     reduced?: boolean;
     /** The box's width; it never grows past the window. */
     width?: number;
+    /** The whole window but its 24 px margin, with nothing around the content (the diagram editor). */
+    fill?: boolean;
     onclose: () => void;
     children: Snippet;
   }
 
-  let { label, labelledby, describedby, role = 'dialog', reduced = false, width = 420, onclose, children }: Props = $props();
+  let { label, labelledby, describedby, role = 'dialog', reduced = false, width = 420, fill = false, onclose, children }: Props = $props();
 
   const CONTROLS =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -71,13 +73,14 @@
     <div
       bind:this={box}
       class="dialog-box"
+      class:is-fill={fill}
       {role}
       aria-modal="true"
       aria-label={label}
       aria-labelledby={labelledby}
       aria-describedby={describedby}
       tabindex="-1"
-      style:width="min({width}px, 100%)"
+      style:width={fill ? null : `min(${width}px, 100%)`}
     >
       {@render children()}
     </div>
@@ -114,6 +117,15 @@
     --md-sys-color-primary: var(--primary-raised);
     outline: 0;
     animation: dialog-in var(--dur-medium2) var(--ease-emphasized-decel);
+  }
+
+  /* A whole app inside (the diagram editor): a tighter corner, so its own square chrome isn't cut */
+  .dialog-box.is-fill {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    overflow: hidden;
+    border-radius: var(--shape-lg);
   }
 
   .reduced .dialog-scrim,

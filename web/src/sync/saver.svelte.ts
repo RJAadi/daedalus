@@ -1249,19 +1249,30 @@ export class Saver {
 
   /** A conflict copy of a box: a new box beside it holding the text from here, made like any other. */
   private copy(e: BoxRecord, current: Box, doc: DocJSON): void {
+    this.copyBox(current, doc, e.typedAt ?? e.editedAt);
+  }
+
+  /**
+   * A conflict copy of `original` holding `doc`: a new box just right of it,
+   * with `conflictOf` set, made like any other; its chip says `editedAt`
+   * (when that was changed here). A diagram saved over a newer one goes on
+   * this way too (the diagram editor).
+   */
+  copyBox(original: Box, doc: DocJSON, editedAt = Date.now()): Box {
     let placed: Geometry | null = null;
-    this.each(e.pageId, (sink) => {
-      placed ??= sink.placeCopy?.(current) ?? null;
+    this.each(original.pageId, (sink) => {
+      placed ??= sink.placeCopy?.(original) ?? null;
     });
     const at: Geometry =
       placed ??
-      fromGeometry({ ...conflictPlacement(current, current.width ?? autoMaxWidth(current.doc)), width: current.width, z: current.z + 1 });
-    const body: BoxCreate = { id: ulid(), pageId: e.pageId, ...at, doc, conflictOf: current.id };
+      fromGeometry({ ...conflictPlacement(original, original.width ?? autoMaxWidth(original.doc)), width: original.width, z: original.z + 1 });
+    const body: BoxCreate = { id: ulid(), pageId: original.pageId, ...at, doc, conflictOf: original.id };
     this.createBox(body);
-    this.noteCopy(body.id, e.typedAt ?? e.editedAt);
+    this.noteCopy(body.id, editedAt);
     const now = new Date().toISOString();
-    const box: Box = { ...body, owner: current.owner, createdAt: now, updatedAt: now, geomVersion: 0, docVersion: 0, conflictOf: current.id };
-    this.each(e.pageId, (sink) => sink.added(box));
+    const box: Box = { ...body, owner: original.owner, createdAt: now, updatedAt: now, geomVersion: 0, docVersion: 0, conflictOf: original.id };
+    this.each(original.pageId, (sink) => sink.added(box));
+    return box;
   }
 
   private async sendGeometry(key: string, e: BoxRecord): Promise<boolean> {

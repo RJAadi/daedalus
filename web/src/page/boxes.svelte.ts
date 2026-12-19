@@ -25,7 +25,7 @@
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { ulid } from 'ulid';
-import type { Box, DocJSON, Geometry, Id, PageContent } from '@daedalus/shared';
+import type { Box, DiagramMeta, DocJSON, Geometry, Id, PageContent } from '@daedalus/shared';
 import { api, ApiError, type BoxCreate } from '../lib/api.ts';
 import { docIsEmpty, EMPTY_DOC } from '../editor/createBoxEditor.ts';
 import { saver as appSaver, type BoxSink, type Saver } from '../sync/saver.svelte.ts';
@@ -75,6 +75,8 @@ export class PageBoxes {
   onReplaced: (from: Id, to: Id) => void = () => {};
   /** A box's width on screen, so its conflict copy goes just right of it. */
   measure: (id: Id) => number | null = () => null;
+  /** The diagrams the page's boxes show, as its content came (before its boxes show). */
+  onDiagrams: (diagrams: DiagramMeta[]) => void = () => {};
 
   /** What the saver tells this page about its boxes. */
   private readonly sink: BoxSink = {
@@ -114,6 +116,7 @@ export class PageBoxes {
       return;
     }
     this.heard = null;
+    this.onDiagrams(content.diagrams);
     const seen = new Set(content.boxes.map((b) => b.id));
     for (const box of content.boxes) this.take(box);
     // Gone while this page wasn't listening (a reconnect): unless it is still being saved from here
@@ -376,6 +379,12 @@ export class PageBoxes {
   }
 
   // ---- Conflict copies ----
+
+  /** A conflict copy of a box holding `doc` (a diagram saved over a newer one), beside it. */
+  conflictCopy(id: Id, doc: DocJSON): void {
+    const box = this.boxes.get(id);
+    if (box) this.saver.copyBox(box, doc);
+  }
 
   /** Keep this copy: it stops being a conflict copy. */
   keep(id: Id): void {

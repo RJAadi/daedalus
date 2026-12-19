@@ -8,6 +8,7 @@
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { DEFAULT_SETTINGS, type DocJSON } from '@daedalus/shared';
+import { DiagramIndex } from '../src/diagram/DiagramView.ts';
 import { createBoxEditor, type BoxEditorOptions, type EditorServices } from '../src/editor/createBoxEditor.ts';
 import { snackbar } from '../src/ui/snackbar.svelte.ts';
 
@@ -16,6 +17,9 @@ export const services: EditorServices = {
     throw new Error('no uploads here');
   },
   openDiagram: () => {},
+  diagrams: new DiagramIndex(),
+  downloadDiagram: () => {},
+  importDiagram: async () => null,
   detect: async () => ({ id: 'plain', confidence: 0, by: 'none' }),
   snackbar,
 };

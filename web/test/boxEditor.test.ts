@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { undo } from 'prosemirror-history';
 import { TextSelection } from 'prosemirror-state';
 import { DEFAULT_SETTINGS, type DocJSON } from '@daedalus/shared';
+import { DiagramIndex } from '../src/diagram/DiagramView.ts';
 import { createBoxEditor, docIsEmpty, type EditorServices } from '../src/editor/createBoxEditor.ts';
 import { snackbar } from '../src/ui/snackbar.svelte.ts';
 
@@ -10,6 +11,9 @@ const services: EditorServices = {
     throw new Error('no uploads here');
   },
   openDiagram: () => {},
+  diagrams: new DiagramIndex(),
+  downloadDiagram: () => {},
+  importDiagram: async () => null,
   detect: async () => ({ id: 'plain', confidence: 0, by: 'none' }),
   snackbar,
 };
