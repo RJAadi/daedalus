@@ -21,7 +21,7 @@
     "start": "node server/dist/main.js",
     "test": "vitest run",
     "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p e2e && svelte-check --workspace web",
-    "e2e": "playwright test"
+    "e2e": "node scripts/e2e.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.48.2",

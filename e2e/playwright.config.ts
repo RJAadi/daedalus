@@ -4,6 +4,11 @@
  * drawio.spike.spec.ts serves the draw.io bundle with its own server. The
  * repo root's playwright.config.ts re-exports this, so every path here is
  * absolute.
+ *
+ * perf.spec.ts is a project of its own: its budgets are measured with no
+ * other test's browser running beside it. A plain `playwright test` runs it
+ * after the rest (and not when any of the rest fails); `npm run e2e`
+ * (scripts/e2e.mjs) runs the rest, then it, on one worker, either way.
  */
 
 import { defineConfig, devices } from '@playwright/test';
@@ -33,5 +38,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium' }],
+  projects: [
+    { name: 'chromium', testIgnore: /perf\.spec\.ts$/ },
+    { name: 'perf', testMatch: /perf\.spec\.ts$/, dependencies: ['chromium'], outputDir: here('../test-results/perf') },
+  ],
 });
