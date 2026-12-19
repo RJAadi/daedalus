@@ -2,9 +2,9 @@
   An image full size, over the page: a dialog that fills the window but its
   margin, its bar naming the image and its size, the image on a tonal stage
   below. The image shows at its own size, or fitted to the stage when it is
-  larger; then a press on it (or the bar's button) shows its actual size,
-  scrolled so the point pressed stays under the pointer, and a press goes
-  back. Escape, Close or a press outside closes it, and focus goes back to
+  larger; then a press on it shows its actual size, scrolled so the point
+  pressed stays under the pointer (the bar's button: scrolled to its
+  middle), and a press goes back. Escape, Close or a press outside closes it, and focus goes back to
   where it was (the box). An image that can't be fetched says so in its place.
 -->
 <script lang="ts">
@@ -47,14 +47,22 @@
     natural = { w: img.naturalWidth, h: img.naturalHeight };
   }
 
-  /** Fit ↔ actual size; from a press on the image, the point pressed stays under the pointer. */
+  /**
+   * Fit ↔ actual size; from a press on the image, the point pressed stays under the pointer, and from the bar's
+   * button the middle of the image is in the middle of the stage.
+   */
   async function zoom(at?: MouseEvent) {
     if (!larger) return;
     const img = at?.currentTarget as HTMLElement | undefined;
     const box = img?.getBoundingClientRect();
     actual = !actual;
-    if (!actual || !at || !box || !natural) return;
+    if (!actual || !natural) return;
     await tick();
+    if (!at || !box) {
+      stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2;
+      stage.scrollTop = (stage.scrollHeight - stage.clientHeight) / 2;
+      return;
+    }
     const fx = (at.clientX - box.left) / box.width;
     const fy = (at.clientY - box.top) / box.height;
     const room = stage.getBoundingClientRect();

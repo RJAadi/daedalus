@@ -319,6 +319,14 @@ test('viewer opens and closes', async ({ page, api }) => {
   expect(await stage.evaluate((el) => el.scrollWidth > el.clientWidth && el.scrollLeft > 0)).toBe(true);
   await viewer(page).getByRole('button', { name: 'Fit to window' }).click();
   await expect.poll(laidOut).toEqual(fitted);
+  // The bar's Actual size, with no point pressed: the middle of the image in the middle of the stage
+  await viewer(page).getByRole('button', { name: 'Actual size' }).click();
+  await expect.poll(async () => (await laidOut()).w).toBe(2400);
+  const off = () =>
+    stage.evaluate((el) => ({ x: el.scrollLeft - (el.scrollWidth - el.clientWidth) / 2, y: el.scrollTop - (el.scrollHeight - el.clientHeight) / 2 }));
+  await expect.poll(async () => Math.max(...Object.values(await off()).map(Math.abs))).toBeLessThanOrEqual(1);
+  await viewer(page).getByRole('button', { name: 'Fit to window' }).click();
+  await expect.poll(laidOut).toEqual(fitted);
 
   await page.keyboard.press('Escape');
   await expect(viewer(page)).toHaveCount(0);
