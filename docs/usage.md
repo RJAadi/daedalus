@@ -172,7 +172,7 @@ When you paste two lines or more into ordinary text and detection takes them for
 
 ## Diagrams
 
-Diagrams are draw.io diagrams, edited in the draw.io editor that the server itself serves at `/drawio/` (version in Settings → About). It runs in stealth mode with plugins off, so it makes no requests to diagrams.net. One request to another host remains in draw.io itself: a diagram inserted with Insert → Mermaid… can use the Recursive font, which draw.io loads from Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`).
+Diagrams are draw.io diagrams, edited in the draw.io editor that the server itself serves at `/drawio/` (version in Settings → About). It runs in stealth mode with plugins off, so it makes no requests to diagrams.net, and its files are served with a Content-Security-Policy that allows the app's own origin only (plus `data:` and `blob:` URLs the editor makes itself): the browser refuses any request the editor would make to another host. A diagram from Insert → Mermaid… is styled with a web font from Google Fonts; that font is refused too, so its labels show in the browser's fallback font.
 
 ### Adding one
 

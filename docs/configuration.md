@@ -70,7 +70,13 @@ Daedalus serves plain HTTP. For HTTPS, put it behind a reverse proxy that termin
 
 Over plain HTTP on an address other than `localhost`, the browser doesn't give the page the asynchronous Clipboard API. Copy on a code block still puts both the plain text and the HTML on the clipboard, through the copy command; see [Copy](usage.md#copy).
 
-The app's pages and API responses carry `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`, so no other page can show Daedalus in a frame. The draw.io files under `/drawio/` carry `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` instead, so the app can frame its own editor. A proxy that sets a Content-Security-Policy of its own must keep `frame-ancestors 'self'` on `/drawio/`.
+The app's pages and API responses carry `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`, so no other page can show Daedalus in a frame. The draw.io files under `/drawio/` carry `X-Frame-Options: SAMEORIGIN` and this policy instead:
+
+```text
+default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+```
+
+The app can frame its own editor, and the editor can load from the app's origin only, so the browser refuses any request it would make to another host. A proxy that sets a Content-Security-Policy of its own on `/drawio/` must keep `frame-ancestors 'self'` and allow what this policy allows.
 
 The proxy must not buffer `/api/events`, the server-sent event stream that keeps tabs up to date. The stream sends `X-Accel-Buffering: no`, which nginx honours by default. It also sends a keep-alive comment every 25 s.
 

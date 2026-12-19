@@ -47,7 +47,7 @@ To build the image yourself, see [Install](docs/install.md).
 - Autosave, with unsaved changes kept in the browser until the server has them. A text edit that meets a newer copy from another tab becomes a conflicting copy beside the box; text is never discarded.
 - Trash for notebooks, sections and pages; backups as zip files, on demand or on a schedule; a restore takes a safety backup first.
 - An optional passcode, live updates across tabs, themes from Fluent 2 colours on Material 3 (light, dark or automatic, high contrast).
-- Fonts, icons and the draw.io editor are bundled, and the app makes no requests to other hosts. One exception comes from draw.io itself: a diagram inserted with Insert → Mermaid… can use the Recursive font, which draw.io loads from Google Fonts.
+- Fonts, icons and the draw.io editor are bundled, and the app makes no requests to other hosts. The draw.io files are served with a Content-Security-Policy that lets the editor load from the app's own origin only, whatever draw.io feature is used.
 
 ## Documentation
 

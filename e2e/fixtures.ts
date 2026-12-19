@@ -12,7 +12,9 @@
  * Every page is watched: a request or a WebSocket to an origin this run
  * didn't start (only the app servers launched here, and any server a spec
  * starts and names with `allowOrigin`, are its own; data:, blob: and about:
- * never leave the browser) fails the test, and so does an uncaught error.
+ * never leave the browser) fails the test, and so does an uncaught error. A
+ * request that a Content-Security-Policy refuses (the draw.io files carry
+ * one) is never sent: it goes in `refusedRequests` instead.
  */
 
 import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
@@ -273,6 +275,8 @@ interface TestFixtures {
   pageErrors: string[];
   /** Requests and WebSockets to origins this run didn't start; any fails the test. */
   outsideRequests: string[];
+  /** Requests to such origins that a Content-Security-Policy refused, so the browser never sent them. */
+  refusedRequests: string[];
 }
 
 interface WorkerFixtures {
@@ -311,15 +315,23 @@ export function isOwn(url: string): boolean {
  * origin not this run's own goes in the list returned. Playwright reports a
  * WebSocket only once its handshake goes out, so one that can't connect (no
  * server, no network) is caught where it is made: every frame's WebSocket
- * tells the test its address first.
+ * tells the test its address first. Playwright also reports a request that a
+ * Content-Security-Policy refuses, then fails it with `csp`: the browser never
+ * sent it, so it moves from the list returned to `refused`.
  */
-export async function trapOutside(context: BrowserContext): Promise<string[]> {
+export async function trapOutside(context: BrowserContext, refused: string[] = []): Promise<string[]> {
   const outside: string[] = [];
   const trap = (url: string) => {
     if (!isOwn(url) && !outside.includes(url)) outside.push(url);
   };
   context.on('request', (request) => {
     if (!isOwn(request.url())) outside.push(request.url());
+  });
+  context.on('requestfailed', (request) => {
+    const at = outside.indexOf(request.url());
+    if (request.failure()?.errorText !== 'csp' || at < 0) return;
+    outside.splice(at, 1);
+    refused.push(request.url());
   });
   const watch = (page: Page) => page.on('websocket', (socket) => trap(socket.url()));
   context.pages().forEach(watch);
@@ -379,9 +391,11 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { auto: true },
   ],
 
+  refusedRequests: async ({}, use) => use([]),
+
   outsideRequests: [
-    async ({ context }, use) => {
-      const outside = await trapOutside(context);
+    async ({ context, refusedRequests }, use) => {
+      const outside = await trapOutside(context, refusedRequests);
       await use(outside);
       expect(outside, 'requests that left the machine').toEqual([]);
     },

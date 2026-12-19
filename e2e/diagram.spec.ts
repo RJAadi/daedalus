@@ -652,3 +652,39 @@ test('no outside requests', async ({ page, api, outsideRequests }) => {
   expect(requested.filter((url) => new URL(url).pathname.startsWith('/drawio/')).length).toBeGreaterThan(10);
   expect(outsideRequests).toEqual([]);
 });
+
+test('Insert → Mermaid… works, and its web font is refused rather than fetched', async ({ page, api, outsideRequests, refusedRequests }) => {
+  const diagram = await seedDiagram(api);
+  await openPage(page, api, 'Mermaid page', [diagramDoc(diagram.id)]);
+  await previews(page).dblclick();
+  await editorReady(page);
+  const frame = drawio(page);
+  // The toolbar's Insert menu (+), then Mermaid…: a small flowchart of our own
+  await frame.locator('.geToolbar a[title^="Insert"]').first().click();
+  await frame.locator('.mxPopupMenu td.mxPopupMenuItem', { hasText: /^Mermaid/ }).first().click();
+  const dialog = frame.locator('.geDialog').filter({ has: frame.locator('textarea') });
+  await dialog.locator('textarea').fill('graph LR;\n  Alpha-->Beta;');
+  await dialog.getByRole('button', { name: 'Insert', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  // The flowchart is in the diagram, as draw.io shapes
+  const drawn = frame.locator('.geDiagramContainer');
+  await expect(drawn.getByText('Alpha', { exact: true })).toBeVisible();
+  await expect(drawn.getByText('Beta', { exact: true })).toBeVisible();
+  await saveAndExit(page);
+  await expect(editor(page)).toHaveCount(0);
+  await expect(previews(page)).toHaveAttribute('src', new RegExp(`^/api/diagrams/${diagram.id}/preview\\.svg\\?v=2-`));
+  await expectLoaded(previews(page));
+  const saved = await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`);
+  expect(saved.xml).toContain('Alpha');
+  expect(saved.xml).toContain('Beta');
+  // And a PNG of it, drawn by the hidden editor
+  await openDiagramMenu(page, 'Download');
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: '.png' }).click();
+  const png = readFileSync((await (await downloading).path())!);
+  expect([...png.subarray(1, 4)].map((b) => String.fromCharCode(b)).join('')).toBe('PNG');
+
+  // draw.io asked for Mermaid's font on Google Fonts; the policy on /drawio/ refused it, so nothing went out
+  await expect.poll(() => refusedRequests.some((url) => new URL(url).host === 'fonts.googleapis.com')).toBe(true);
+  expect(outsideRequests).toEqual([]);
+});

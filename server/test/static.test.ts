@@ -40,6 +40,28 @@ describe('static', () => {
     expect(response.headers['cache-control']).toBe('public, max-age=86400');
   });
 
+  it('every draw.io file carries a policy that lets it fetch from the app’s own origin only', async () => {
+    testApp = makeApp();
+    const { app } = testApp;
+
+    for (const url of ['/drawio/index.html', '/drawio/js/app.min.js', '/drawio/js/mermaid/drawio-mermaid.min.js', '/drawio/styles/grapheditor.css']) {
+      const response = await app.inject({ method: 'GET', url });
+      expect(response.statusCode, url).toBe(200);
+      expect(response.headers['content-security-policy'], url).toBe(
+        "default-src 'self' data: blob:; " +
+          "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; " +
+          "style-src 'self' 'unsafe-inline' data: blob:; " +
+          "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+      );
+    }
+
+    // No directive names a host or a scheme that reaches one: 'self', data: and blob: are the only places
+    const policy = String((await app.inject({ method: 'GET', url: '/drawio/index.html' })).headers['content-security-policy']);
+    const sources = policy.split(';').flatMap((directive) => directive.trim().split(/\s+/).slice(1));
+    const places = sources.filter((s) => !["'unsafe-inline'", "'unsafe-eval'"].includes(s));
+    expect([...new Set(places)].sort()).toEqual(["'none'", "'self'", 'blob:', 'data:']);
+  });
+
   it('/drawio/no-such-file.js returns 404 JSON', async () => {
     testApp = makeApp({ webRoot });
     const { app } = testApp;

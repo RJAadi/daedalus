@@ -45,6 +45,26 @@ if (!existsSync(DRAWIO_VENDOR_DIR)) {
 }
 
 /**
+ * The Content-Security-Policy of every file under /drawio/. Its fetch
+ * directives allow the app's own origin, data: and blob: only, so the editor
+ * can't reach another host whatever feature is used (the web font of a
+ * Mermaid diagram, for one): the browser refuses the request before it is made.
+ * Inline script, eval and inline style stay allowed: draw.io evaluates
+ * stencil and style code (mxUtils.eval) and styles its interface inline.
+ * object-src, base-uri and form-action don't fall back to default-src, so they
+ * are set too. The app may frame the editor; no other site may.
+ */
+export const DRAWIO_CSP = [
+  "default-src 'self' data: blob:",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:",
+  "style-src 'self' 'unsafe-inline' data: blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+/**
  * Registers static file serving for:
  * - /drawio/* from DRAWIO_VENDOR_DIR
  * - SPA from webRoot (if it exists)
@@ -56,7 +76,7 @@ export function registerStatic(app: FastifyInstance, webRoot?: string): void {
     prefix: '/drawio/',
     decorateReply: false,
     setHeaders: (reply: FastifyReply, _path: string) => {
-      reply.header('Content-Security-Policy', "frame-ancestors 'self'");
+      reply.header('Content-Security-Policy', DRAWIO_CSP);
       reply.header('X-Frame-Options', 'SAMEORIGIN');
       reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Cache-Control', 'public, max-age=86400');
