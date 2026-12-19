@@ -105,6 +105,9 @@ describe('the code editor setup', () => {
     expect(dedent('      x', '    ')).toBe('    x');
     expect(dedent('  x', '    ')).toBe('x');
     expect(dedent('x', '    ')).toBe('x');
+    // A unit wider than the spaces after a tab (8, tab size 4): only those spaces go, never the tab
+    expect(dedent('\t  x', '        ')).toBe('\tx');
+    expect(dedent('\t    x', '        ')).toBe('\tx');
     // Mod-[ outdents the same way
     const bracket = track(cmView('\t\tfoo', { indent: { unit: '  ' } }, 0));
     key(bracket, '[', { ctrlKey: true, code: 'BracketLeft' });

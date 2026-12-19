@@ -97,7 +97,8 @@ const outdent: Command = (view) => {
           changes.push({ from: line.from + lead.length - 1, to: line.from + lead.length });
         } else if (lead) {
           const column = countColumn(lead, state.tabSize);
-          const spaces = lead.length - lead.trimEnd().length;
+          // Only the run of spaces at the end: a tab before it is never part of the deletion
+          const spaces = lead.length - lead.replace(/ +$/, '').length;
           const back = Math.min(spaces, column % width || width);
           changes.push({ from: line.from + lead.length - back, to: line.from + lead.length });
         }
