@@ -191,7 +191,7 @@ The editor opens in a dialog over the page, with draw.io's own interface; its th
 
 ### In the page
 
-A diagram shows as its SVG preview, scaled to its display width. Click it to select it; drag the corner handle to resize it (the aspect ratio is kept). Double-click it, or **Edit** in the bar under it, to open the editor. Its menu has **Edit**, **Download** (`.drawio`, `.svg` or `.png`) and **Delete**; `Delete` with the diagram selected removes it too, and the box's undo brings it back.
+A diagram shows as its SVG preview, scaled to its display width. Click it to select it; drag the corner handle to resize it (the aspect ratio is kept). Double-click it, or **Edit** in the bar under it, to open the editor. Its menu (**Diagram options**) has **Edit**, **Download .drawio**, **Download .svg**, **Download .png** and **Delete diagram**; `Delete` with the diagram selected removes it too, and the box's undo brings it back.
 
 In the dark theme the preview's colours follow the app's mode.
 

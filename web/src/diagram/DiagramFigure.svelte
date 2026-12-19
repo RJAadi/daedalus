@@ -2,7 +2,8 @@
   A diagram in a box: its SVG preview as a figure (editor/Figure.svelte:
   shown only through <img>, selected with an outline and a corner handle to
   resize it), with a floating pill below it when selected: "Edit" and the
-  diagram's menu (Edit, Download .drawio, .svg or .png, and Delete). A
+  diagram's menu (Edit; Download .drawio, Download .svg, Download .png;
+  Delete diagram), flat, with no submenu. A
   double-click on the picture edits it too. The pill shows while the box has
   focus (and while its menu is open), not while the corner is dragged.
 
@@ -38,18 +39,12 @@
 
   const entries: MenuEntry[] = [
     { kind: 'item', label: 'Edit', icon: 'edit', onselect: () => actions.edit() },
-    {
-      kind: 'item',
-      label: 'Download',
-      icon: 'download',
-      submenu: [
-        { kind: 'item', label: '.drawio', onselect: () => actions.download('drawio') },
-        { kind: 'item', label: '.svg', onselect: () => actions.download('svg') },
-        { kind: 'item', label: '.png', onselect: () => actions.download('png') },
-      ],
-    },
     { kind: 'separator' },
-    { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => actions.remove() },
+    { kind: 'item', label: 'Download .drawio', icon: 'download', onselect: () => actions.download('drawio') },
+    { kind: 'item', label: 'Download .svg', icon: 'download', onselect: () => actions.download('svg') },
+    { kind: 'item', label: 'Download .png', icon: 'download', onselect: () => actions.download('png') },
+    { kind: 'separator' },
+    { kind: 'item', label: 'Delete diagram', icon: 'delete', danger: true, onselect: () => actions.remove() },
   ];
 </script>
 

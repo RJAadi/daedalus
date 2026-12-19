@@ -163,12 +163,25 @@ test('double-click reopens with the shape', async ({ page, api }) => {
   expect((await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).version).toBe(diagram.version);
 });
 
+test('the diagram menu lists Edit, each download and Delete diagram, with no submenu', async ({ page, api }) => {
+  const diagram = await seedDiagram(api);
+  await openPage(page, api, 'Diagram menu', [diagramDoc(diagram.id)]);
+  await previews(page).click();
+  await page.getByRole('toolbar', { name: 'Diagram' }).getByRole('button', { name: 'Diagram options' }).click();
+  const menu = page.getByRole('menu', { name: 'Diagram options' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveText([/Edit/, /Download \.drawio/, /Download \.svg/, /Download \.png/, /Delete diagram/]);
+  await expect(menu.getByRole('separator')).toHaveCount(2);
+  await expect(menu.locator('[aria-haspopup]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+});
+
 test('Download .drawio contains the label', async ({ page, api }) => {
   const diagram = await seedDiagram(api);
   await openPage(page, api, 'Network: edge / core', [diagramDoc(diagram.id)]);
-  await openDiagramMenu(page, 'Download');
   const downloading = page.waitForEvent('download');
-  await page.getByRole('menuitem', { name: '.drawio' }).click();
+  await openDiagramMenu(page, 'Download .drawio');
   const download = await downloading;
   // Named after the page (what a file system refuses becomes a dash)
   expect(download.suggestedFilename()).toBe('Network- edge - core.drawio');
@@ -643,9 +656,8 @@ test('no outside requests', async ({ page, api, outsideRequests }) => {
   await expect(previews(page)).toHaveAttribute('src', new RegExp(`^/api/diagrams/${diagram.id}/preview\\.svg\\?v=2-`));
   await expectLoaded(previews(page));
   // A PNG drawn by the hidden editor
-  await openDiagramMenu(page, 'Download');
   const downloading = page.waitForEvent('download');
-  await page.getByRole('menuitem', { name: '.png' }).click();
+  await openDiagramMenu(page, 'Download .png');
   const png = readFileSync((await (await downloading).path())!);
   expect([...png.subarray(1, 4)].map((b) => String.fromCharCode(b)).join('')).toBe('PNG');
 
@@ -678,9 +690,8 @@ test('Insert → Mermaid… works, and its web font is refused rather than fetch
   expect(saved.xml).toContain('Alpha');
   expect(saved.xml).toContain('Beta');
   // And a PNG of it, drawn by the hidden editor
-  await openDiagramMenu(page, 'Download');
   const downloading = page.waitForEvent('download');
-  await page.getByRole('menuitem', { name: '.png' }).click();
+  await openDiagramMenu(page, 'Download .png');
   const png = readFileSync((await (await downloading).path())!);
   expect([...png.subarray(1, 4)].map((b) => String.fromCharCode(b)).join('')).toBe('PNG');
 
