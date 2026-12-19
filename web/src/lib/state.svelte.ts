@@ -64,7 +64,7 @@ export class AppState {
   drawioVersion = $state('');
   /** Server time minus this browser's time when the bootstrap came, in ms. */
   clockOffset = $state(0);
-  /** Whether a passcode is set, and whether the server is reachable from other devices without one. */
+  /** Whether a passcode is set, and whether the server listens beyond this machine (HOST not loopback) without one. */
   auth = $state<Bootstrap['auth']>({ required: false, exposedWithoutPasscode: false });
   settings = $state<Settings>(structuredClone(DEFAULT_SETTINGS));
 

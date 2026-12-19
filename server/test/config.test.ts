@@ -60,3 +60,26 @@ describe('TRUST_PROXY', () => {
     expect(() => loadConfig({ TRUST_PROXY: '256.0.0.1' })).toThrow(ConfigError);
   });
 });
+
+describe('DAEDALUS_HOSTS', () => {
+  const hosts = (value: string | undefined) => loadConfig({ DAEDALUS_HOSTS: value }).hosts;
+
+  it('unset or empty is no names', () => {
+    expect(hosts(undefined)).toEqual([]);
+    expect(hosts('')).toEqual([]);
+    expect(hosts(' , ')).toEqual([]);
+  });
+
+  it('a comma-separated list of names, lower case, ports dropped, spaces and empty entries ignored', () => {
+    expect(hosts('notes.lan')).toEqual(['notes.lan']);
+    expect(hosts(' Notes.LAN , notes.example.com:8443 ,')).toEqual(['notes.lan', 'notes.example.com']);
+    expect(hosts('nas,192.168.1.10,[::1]:4790')).toEqual(['nas', '192.168.1.10', '[::1]']);
+  });
+
+  it('an entry that is not a host name stops the server at start, naming DAEDALUS_HOSTS', () => {
+    for (const value of ['http://notes.lan', 'notes lan', 'notes.lan/x', 'user@notes.lan', '*.lan', 'notes.lan,*']) {
+      expect(() => hosts(value), value).toThrow(ConfigError);
+      expect(() => hosts(value), value).toThrow(/^Invalid DAEDALUS_HOSTS /);
+    }
+  });
+});

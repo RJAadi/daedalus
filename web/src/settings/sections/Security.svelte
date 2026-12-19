@@ -3,8 +3,10 @@
   lasts, and sign out everywhere. Setting or changing the passcode signs every
   other browser out and keeps this one signed in; removing it opens Daedalus
   to anyone who can reach it, and signing out everywhere includes this
-  browser, so both ask first. When the server can be reached from other
-  devices and no passcode is set, the section says so first.
+  browser, so both ask first. When the server listens beyond this machine
+  (HOST is not a loopback address) and no passcode is set, the section says so
+  first: the server can't see where a container's port is published, so it
+  says what follows if other devices can reach it.
 -->
 <script lang="ts">
   import { SESSION_DAYS } from '@daedalus/shared';
@@ -130,8 +132,8 @@
     <div class="sc-warn" role="note">
       <Icon name="warning" size={20} />
       <p>
-        Daedalus can be reached from other devices and has no passcode, so anyone on your network can open it and change
-        anything. Set a passcode below, or run it on 127.0.0.1 only.
+        Daedalus listens beyond this machine and has no passcode. If other devices can reach its port, anyone on your
+        network can open it and change anything. Set a passcode below, or make the port reachable from this machine only.
       </p>
     </div>
   {/if}

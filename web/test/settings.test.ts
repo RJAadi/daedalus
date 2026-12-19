@@ -226,10 +226,14 @@ describe('Appearance', () => {
 });
 
 describe('Security', () => {
-  it('warns when the server can be reached from other devices and no passcode is set', async () => {
+  it('warns when the server listens beyond this machine and no passcode is set, without claiming more than it knows', async () => {
     app.load(bootstrap({ auth: { required: false, exposedWithoutPasscode: true } }));
     render(Security);
-    expect(screen.getByRole('note').textContent).toContain('can be reached from other devices and has no passcode');
+    const note = screen.getByRole('note').textContent!.replace(/\s+/g, ' ').trim();
+    // The server knows its own address, not where a container's port is published
+    expect(note).toBe(
+      'Daedalus listens beyond this machine and has no passcode. If other devices can reach its port, anyone on your network can open it and change anything. Set a passcode below, or make the port reachable from this machine only.'
+    );
   });
 
   it('says nothing of the kind on loopback', () => {

@@ -18,8 +18,8 @@ import * as settingsRepo from '../repo/settings.ts';
 import { validateSession } from './routes/auth.ts';
 import { createEventStreamRegistry, type EventStreamRegistry } from './eventStreamRegistry.ts';
 import { SESSION_COOKIE_NAME } from '../security/session.ts';
-import { hostCheck } from './hostCheck.ts';
-import { registerStatic } from './static.ts';
+import { hostCheck, hostRefusal } from './hostCheck.ts';
+import { isApiPath, registerStatic } from './static.ts';
 
 // Route modules
 import * as bootstrapRoute from './routes/bootstrap.ts';
@@ -135,17 +135,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     reply.header('Content-Security-Policy', "frame-ancestors 'none'");
   });
 
-  // Host check (DNS rebinding), before anything else runs: every route, the page and the 404s
-  const allowHost = hostCheck(deps.config);
-  if (allowHost) {
-    app.addHook('onRequest', async (request, reply) => {
-      if (!allowHost(request.headers.host)) {
-        return reply
-          .status(403)
-          .send({ error: 'invalid_host', message: 'This server does not answer to that host name' });
-      }
-    });
-  }
+  // Host check (DNS rebinding), before anything else runs: every route, the page and the 404s. Whether a passcode
+  // is set is read when a request needs it, since Settings → Security sets and removes it while the server runs.
+  // A refused navigation gets the reason as plain text, which the browser shows as it is.
+  const allowHost = hostCheck(deps.config, () => secretsRepo.get(deps.db, 'passcode_hash') !== null);
+  const refusal = hostRefusal(deps.config);
+  app.addHook('onRequest', async (request, reply) => {
+    if (allowHost(request.headers.host)) return;
+    reply.status(403);
+    if (isApiPath(request.url.split('?')[0])) return reply.send({ error: 'invalid_host', message: refusal });
+    return reply.type('text/plain; charset=utf-8').header('X-Content-Type-Options', 'nosniff').send(`${refusal}\n`);
+  });
 
   // Add hooks after cookie plugin is ready
   app.after(() => {

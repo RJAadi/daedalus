@@ -4,6 +4,7 @@
 
 import { isIP } from 'node:net';
 import { APP_VERSION } from './version.ts';
+import { hostnameOf } from './http/hostCheck.ts';
 
 /**
  * Time as the server reads it. Timer handles are opaque, so a test clock can
@@ -32,6 +33,12 @@ export interface Config {
   passcode: string | null;
   tz: string | null;
   trustProxy: TrustProxy;
+  /**
+   * DAEDALUS_HOSTS: more host names the server answers, lower case, without
+   * ports (hostCheck.ts). Only a server listening beyond the loopback address
+   * with no passcode set looks at them.
+   */
+  hosts: string[];
   /** The app version (version.ts): the build inlines it, so it holds without npm too. */
   version: string;
 }
@@ -84,6 +91,24 @@ function parseTrustProxy(raw: string | undefined): TrustProxy {
   );
 }
 
+/** DAEDALUS_HOSTS: comma-separated host names, each with or without a port; empty entries are skipped. */
+function parseHosts(raw: string | undefined): string[] {
+  const names: string[] = [];
+  for (const entry of (raw ?? '').split(',')) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const hostname = trimmed.includes('*') ? null : hostnameOf(trimmed);
+    if (hostname === null) {
+      throw new ConfigError(
+        `Invalid DAEDALUS_HOSTS entry ${JSON.stringify(trimmed)}: use comma-separated host names, such as notes.lan or ` +
+          'notes.example.com, each with or without a port (no scheme, path or wildcard).'
+      );
+    }
+    if (!names.includes(hostname)) names.push(hostname);
+  }
+  return names;
+}
+
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const portStr = env.PORT || '4790';
   const port = parseInt(portStr, 10);
@@ -99,6 +124,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     passcode: env.DAEDALUS_PASSCODE || null,
     tz: env.TZ || null,
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
+    hosts: parseHosts(env.DAEDALUS_HOSTS),
     version: APP_VERSION,
   };
 }

@@ -125,7 +125,7 @@ export function registerStatic(app: FastifyInstance, webRoot?: string): void {
  * Whether `url` is under /api, judged on its decoded path as the router
  * matches it, so `/%61pi/…` counts. A path that doesn't decode counts too.
  */
-function isApiPath(url: string): boolean {
+export function isApiPath(url: string): boolean {
   try {
     return decodeURIComponent(url).startsWith('/api');
   } catch {

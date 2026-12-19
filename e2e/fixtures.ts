@@ -42,7 +42,7 @@ export const VIEWPORT = { width: 1440, height: 900 };
 const RESERVED_PORTS = new Set([4790, 4780, 5173, 8765, 8090]);
 
 /** Settings the server reads from the environment; a run never inherits them. */
-const SERVER_ENV = ['PORT', 'HOST', 'DATA_DIR', 'DAEDALUS_PASSCODE', 'TZ', 'TRUST_PROXY'];
+const SERVER_ENV = ['PORT', 'HOST', 'DATA_DIR', 'DAEDALUS_PASSCODE', 'DAEDALUS_HOSTS', 'TZ', 'TRUST_PROXY'];
 
 const STARTUP_MS = 15_000;
 const STOP_MS = 5_000;

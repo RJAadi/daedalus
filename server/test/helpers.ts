@@ -132,6 +132,7 @@ export function makeApp(opts: MakeAppOpts = {}): MakeAppResult {
     passcode: null,
     tz: null,
     trustProxy: false,
+    hosts: [],
     version: '0.1.0-test',
     ...opts.config,
   };
