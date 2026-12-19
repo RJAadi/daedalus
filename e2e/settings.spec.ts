@@ -261,16 +261,48 @@ test('back up now, then restore replaces data and the page reloads', async ({ pa
   await expect(boxes(page).first()).toContainText('Changed later');
   await expect(page.getByRole('navigation', { name: 'Notebooks' }).getByRole('button', { name: 'Made later', exact: true })).toBeVisible();
 
-  // Restore from the file: it asks first, then everything is as it was, this page too
+  // Work that can't be saved: the box's text and a new box's create don't get through
+  const held: string[] = [];
+  const boxWrites = (url: URL) => url.pathname.startsWith('/api/boxes');
+  await page.route(boxWrites, (route) => {
+    const r = route.request();
+    const path = new URL(r.url()).pathname;
+    if ((r.method() === 'PUT' && path.endsWith('/doc')) || (r.method() === 'POST' && path === '/api/boxes')) {
+      held.push(r.method());
+      return route.abort('internetdisconnected');
+    }
+    return route.continue();
+  });
+  await boxes(page).first().locator('.ProseMirror').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(', typed offline');
+  const c = (await canvas(page).boundingBox())!;
+  await page.mouse.click(c.x + 48, c.y + 400);
+  await page.keyboard.type('Made offline');
+  await expect.poll(() => [...new Set(held)].sort()).toEqual(['POST', 'PUT']);
+  await expect(boxes(page)).toHaveCount(2);
+
+  // Restore from the file: it tries to save first, says what it couldn't, asks, then everything is as it was, this page too
   await openSettings(page, 'Backup & restore');
   await sheet(page).locator('input[type="file"]').setInputFiles({ name: made.name, mimeType: 'application/zip', buffer: Buffer.from(zip) });
   const ask = page.getByRole('alertdialog', { name: 'Restore from this file?' });
   await expect(ask).toContainText(made.name);
+  await expect(ask).toContainText('Some changes haven’t been saved yet. Restoring replaces them too.');
   await ask.getByRole('button', { name: 'Restore' }).click();
   await expect(sheet(page)).toHaveCount(0);
   await expect(snackbar(page)).toContainText('Restored. What was here before is in');
   await expect(boxes(page).first()).toContainText('As it was');
   await expect(page.getByRole('navigation', { name: 'Notebooks' }).getByRole('button', { name: 'Made later', exact: true })).toHaveCount(0);
   expect((await api.bootstrap()).notebooks.some((n) => n.id === later.id)).toBe(false);
-  expect((await serverBoxes(api, p.id))[0].doc).toEqual(text('As it was'));
+
+  // The network back, and past the retries' pauses: nothing from before the restore came back, not as a conflict copy, not as a box made again
+  await page.unroute(boxWrites);
+  const tries = held.length;
+  await page.waitForTimeout(3500);
+  expect(held.length).toBe(tries);
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(canvas(page).getByText('Made offline')).toHaveCount(0);
+  await expect(canvas(page).getByText('typed offline')).toHaveCount(0);
+  const kept = await serverBoxes(api, p.id);
+  expect(kept.map((b) => [b.id, b.doc, b.conflictOf])).toEqual([[ids[0], text('As it was'), null]]);
 });

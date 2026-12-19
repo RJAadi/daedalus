@@ -66,6 +66,8 @@ export class PageBoxes {
   private held = new Set<Id>();
   /** What was heard while the content was loading, applied over it. */
   private heard: Array<() => void> | null = null;
+  /** A backup was restored and its content hasn't loaded yet. */
+  private restoring = false;
   private lastNudge: { op: PageOp; ids: string; at: number } | null = null;
   private readonly stop: () => void;
 
@@ -105,11 +107,20 @@ export class PageBoxes {
 
   /**
    * The page's boxes from the server. After a backup is restored
-   * (`restored`), the server's copies are the page as it now is, older
-   * versions too: nothing seen before counts, and the undo history, which
-   * was about the data before, goes.
+   * (`restored`, on its `reset`) the server's copies are the page as it now
+   * is, older versions too: nothing seen before counts, the undo history
+   * (about the data before) goes, and so does the work that waited here at
+   * the reset (the saver dropped it; drafts go too). What is made after the
+   * reset stays. A restored load that fails is restored again next time.
    */
   async load(opts: { restored?: boolean } = {}): Promise<void> {
+    const restored = !!opts.restored || this.restoring;
+    // Taken at the reset itself: what is drafted from here on is the restored page's
+    const before = restored ? new Set(this.drafts) : null;
+    if (restored) {
+      this.restoring = true;
+      this.undoStack.clear();
+    }
     const heard: Array<() => void> = [];
     this.heard = heard;
     let content: PageContent;
@@ -122,17 +133,18 @@ export class PageBoxes {
       return;
     }
     this.heard = null;
-    if (opts.restored) {
+    if (restored) {
+      this.restoring = false;
       this.server.clear();
-      this.undoStack.clear();
+      for (const id of before!) if (this.drafts.has(id)) this.forget(id);
     }
     this.onDiagrams(content.diagrams);
     const seen = new Set(content.boxes.map((b) => b.id));
     for (const box of content.boxes) {
-      if (opts.restored) this.replace(box);
+      if (restored) this.replace(box);
       else this.take(box);
     }
-    // Gone while this page wasn't listening (a reconnect): unless it is still being saved from here
+    // Gone while this page wasn't listening (a reconnect, a restore): unless it is still being saved from here
     for (const id of [...this.boxes.keys()]) {
       if (!seen.has(id) && !this.drafts.has(id) && !this.saver.hasPending(id)) this.forget(id);
     }
@@ -185,11 +197,11 @@ export class PageBoxes {
     if (this.hear(box)) this.catchUp(box.id);
   }
 
-  /** A restored copy: shown as it is, unless a change made here is still being typed or on its way. */
+  /** A restored copy: shown as it is (a change made here since the reset goes over it, `overlay`). */
   private replace(box: Box): void {
     if (box.pageId !== this.pageId) return;
     this.server.set(box.id, box);
-    if (!this.drafts.has(box.id) && !this.saver.unconfirmed(box.id)) this.boxes.set(box.id, box);
+    this.boxes.set(box.id, box);
   }
 
   /**

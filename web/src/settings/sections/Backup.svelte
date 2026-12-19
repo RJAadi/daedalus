@@ -3,8 +3,10 @@
   at a time of day) and how many backups are kept; "Back up now" and
   "Restore from a file"; and the backups on the server, each to download or
   delete. A restore replaces all data after the server takes a safety backup,
-  so it asks first; then every open tab loads the restored data (the server's
-  `reset`), this one too, and the sheet closes on it.
+  so it asks first, once this tab's unsaved changes have been sent (it says
+  if some couldn't be: they are replaced too); then every open tab drops
+  what it hadn't saved and loads the restored data (the server's `reset`),
+  this one too, and the sheet closes on it.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -12,6 +14,7 @@
   import { api, ApiError } from '../../lib/api.ts';
   import { formatDayTime } from '../../lib/dates.ts';
   import { session } from '../../lib/session.svelte.ts';
+  import { saver } from '../../sync/saver.svelte.ts';
   import { app } from '../../lib/state.svelte.ts';
   import { count, sizeWords } from '../../lib/words.ts';
   import Button from '../../ui/Button.svelte';
@@ -21,6 +24,7 @@
   import { confirm } from '../../ui/confirm.svelte.ts';
   import { snackbar } from '../../ui/snackbar.svelte.ts';
   import { saveSettings, timeOfDay, wholeNumber } from '../save.ts';
+  import { saveFirst } from '../saveFirst.ts';
 
   interface Props {
     /** A restore went through: the app is loading the restored data. */
@@ -90,9 +94,14 @@
   }
 
   async function restoreFile(file: File) {
+    // This tab's changes go first, so the safety backup holds them; what can't be saved is replaced with the rest
+    busy = true;
+    const unsaved = await saveFirst(saver);
+    busy = false;
     const ok = await confirm({
       title: 'Restore from this file?',
       message: ['Restore ', { strong: file.name }, '. It replaces all data in Daedalus; a safety backup of what is here now is taken first.'],
+      note: unsaved ? 'Some changes haven’t been saved yet. Restoring replaces them too.' : undefined,
       confirmLabel: 'Restore',
       danger: true,
     });

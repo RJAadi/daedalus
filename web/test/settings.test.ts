@@ -55,6 +55,8 @@ import About from '../src/settings/sections/About.svelte';
 import Appearance from '../src/settings/sections/Appearance.svelte';
 import Backup from '../src/settings/sections/Backup.svelte';
 import Security from '../src/settings/sections/Security.svelte';
+import { SAVE_FIRST_MS, saveFirst } from '../src/settings/saveFirst.ts';
+import { saver } from '../src/sync/saver.svelte.ts';
 import ConfirmHost from '../src/ui/ConfirmHost.svelte';
 import { confirms } from '../src/ui/confirm.svelte.ts';
 import { bootstrap } from './fixtures/tree.ts';
@@ -306,6 +308,57 @@ describe('Backup & restore', () => {
     await fireEvent.click(dialog.querySelector<HTMLButtonElement>('.confirm-actions button:last-child')!);
     await waitFor(() => expect(onrestored).toHaveBeenCalledOnce());
     expect(mocked.backups.restore).toHaveBeenCalledWith(file);
+  });
+});
+
+describe('before a restore, this tab’s changes go first', () => {
+  const UNSAVED = 'Some changes haven’t been saved yet. Restoring replaces them too.';
+  const zip = () => new File(['zip'], 'daedalus-20261201-030000.zip', { type: 'application/zip' });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('waits for them to be saved, then asks; the restore goes once confirmed', async () => {
+    let saved!: () => void;
+    const flush = vi.spyOn(saver, 'flush').mockReturnValue(new Promise<void>((resolve) => (saved = resolve)));
+    vi.spyOn(saver, 'hasAnyPending').mockReturnValue(false);
+    render(ConfirmHost, { props: { reduced: true } });
+    const { container } = render(Backup);
+    await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [zip()] } });
+    expect(flush).toHaveBeenCalledOnce();
+    await settle();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    saved();
+    const dialog = await question('Restore from this file?');
+    expect(dialog.textContent).not.toContain(UNSAVED);
+    await fireEvent.click(dialog.querySelector<HTMLButtonElement>('.confirm-actions button:last-child')!);
+    await waitFor(() => expect(mocked.backups.restore).toHaveBeenCalledOnce());
+  });
+
+  it('says so when some can’t be saved (offline, refused, or still going after 10 s): the restore replaces them too', async () => {
+    vi.spyOn(saver, 'flush').mockResolvedValue();
+    vi.spyOn(saver, 'hasAnyPending').mockReturnValue(true);
+    render(ConfirmHost, { props: { reduced: true } });
+    const { container } = render(Backup);
+    await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [zip()] } });
+    const dialog = await question('Restore from this file?');
+    expect(screen.getByText(UNSAVED)).toBeTruthy();
+    expect(dialog.getAttribute('aria-describedby')?.split(' ')).toHaveLength(2);
+  });
+
+  it('waits at most 10 s', async () => {
+    vi.useFakeTimers();
+    const stuck = { flush: () => new Promise<void>(() => {}), hasAnyPending: () => true };
+    let answer: boolean | null = null;
+    void saveFirst(stuck).then((unsaved) => (answer = unsaved));
+    await vi.advanceTimersByTimeAsync(SAVE_FIRST_MS - 1);
+    expect(answer).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toBe(true);
+    expect(SAVE_FIRST_MS).toBe(10_000);
   });
 });
 

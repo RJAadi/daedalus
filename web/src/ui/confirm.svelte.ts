@@ -11,6 +11,8 @@ import type { Rich } from '../lib/rich.ts';
 export interface ConfirmOptions {
   title: string;
   message?: Rich;
+  /** A second paragraph, after the message: something to know before answering. */
+  note?: Rich;
   confirmLabel: string;
   cancelLabel?: string;
   /** The confirm button is destructive: it shows in the danger colour. */

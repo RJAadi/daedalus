@@ -240,6 +240,37 @@ describe('PageBoxes after a backup is restored', () => {
     expect(model.boxes.get('a')?.doc).toEqual(para('Edited after'));
   });
 
+  it('work waiting at the reset goes with it: text not saved, a create not confirmed and an empty draft neither show nor are sent; an edit made after it saves', async () => {
+    calls.create.mockRejectedValue(new TypeError('Failed to fetch'));
+    const model = await loaded(box('a', { docVersion: 5, doc: para('Changed later') }));
+    // Typed into a, its typing pause not over; a new box typed into, offline; an empty draft with the caret in it
+    model.typed('a', para('typed before'), false);
+    const made = model.draft({ x: 200, y: 200 });
+    model.typed(made.id, para('made before'), false);
+    await vi.waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
+    model.draft({ x: 400, y: 400 });
+    expect(model.boxes.size).toBe(3);
+
+    calls.content.mockResolvedValue({ page: {}, boxes: [box('a', { docVersion: 1, doc: para('As it was') })], diagrams: [] });
+    hear({ type: 'reset' });
+    await model.load({ restored: true });
+    expect([...model.boxes.keys()]).toEqual(['a']);
+    expect(model.boxes.get('a')).toMatchObject({ docVersion: 1, doc: para('As it was') });
+    expect(model.drafts.size).toBe(0);
+    expect(unconfirmed(model)).toEqual([]);
+    // Nothing from before is sent, not even when everything waiting is sent now
+    await saver.flush();
+    await settle();
+    expect(calls.doc).not.toHaveBeenCalled();
+    expect(calls.create).toHaveBeenCalledTimes(1);
+
+    // Typing after the restore saves on the restored copy
+    calls.doc.mockImplementation(savedDoc);
+    model.typed('a', para('typed after'), false);
+    await saver.flush('a');
+    expect(calls.doc.mock.calls).toEqual([['a', { doc: para('typed after'), docVersion: 1 }]]);
+  });
+
   it('a plain load (after a reconnect) still keeps the newer copy it has', async () => {
     const model = await loaded(box('a', { docVersion: 5, doc: para('Newer') }));
     calls.content.mockResolvedValue({ page: {}, boxes: [box('a', { docVersion: 1, doc: para('Older') })], diagrams: [] });

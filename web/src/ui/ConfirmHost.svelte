@@ -16,13 +16,14 @@
   <Dialog
     role="alertdialog"
     labelledby="confirm-title-{req.id}"
-    describedby={req.message ? `confirm-text-${req.id}` : undefined}
+    describedby={[req.message && `confirm-text-${req.id}`, req.note && `confirm-note-${req.id}`].filter(Boolean).join(' ') || undefined}
     width={420}
     {reduced}
     onclose={() => req.answer(false)}
   >
     <h2 id="confirm-title-{req.id}">{req.title}</h2>
     {#if req.message}<p id="confirm-text-{req.id}"><RichText text={req.message} /></p>{/if}
+    {#if req.note}<p id="confirm-note-{req.id}" class="confirm-note"><RichText text={req.note} /></p>{/if}
     <div class="confirm-actions">
       <Button variant="text" autofocus onclick={() => req.answer(false)}>{req.cancelLabel ?? 'Cancel'}</Button>
       <Button variant={req.danger ? 'danger' : 'text'} onclick={() => req.answer(true)}>{req.confirmLabel}</Button>
@@ -40,6 +41,11 @@
     margin: 16px 0 0;
     font: 400 14px/20px var(--font-ui);
     color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .confirm-note {
+    margin-top: 12px;
+    color: var(--md-sys-color-on-surface);
   }
 
   p :global(b) {

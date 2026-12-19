@@ -1118,3 +1118,118 @@ describe('the saver, hardened', () => {
     ]);
   });
 });
+
+describe('the saver and a restored backup', () => {
+  /** A saver on a store in memory, the store kept to look into. */
+  function inMemory() {
+    const store = memoryStore();
+    return { saver: new Saver({ store, tab: 'tab-1' }), store };
+  }
+
+  it('drops what was waiting at the reset: no text, create, move, title or delete from before it is sent, and the store keeps none of it', async () => {
+    fakeTimers();
+    const { saver, store } = inMemory();
+    calls.create.mockRejectedValue(offline());
+    calls.geometry.mockRejectedValue(offline());
+    calls.remove.mockRejectedValue(offline());
+    calls.doc.mockImplementation(savedDoc);
+    calls.patchPage.mockImplementation(async (_id: string, body: Partial<Page>) => pageRow(body));
+
+    // Offline: a create the server hasn't confirmed, a move and a delete, all to go again; text waiting for its typing pause, and a title
+    saver.createBox({ id: 'new', pageId: PAGE, x: 16, y: 16, width: null, z: 0, doc: para('made before') });
+    saver.queueGeometry(box('b', { geomVersion: 2 }), at(300));
+    saver.removeBox(box('c'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect([calls.create, calls.geometry, calls.remove].map((c) => c.mock.calls.length)).toEqual([1, 1, 1]);
+    saver.queueDoc(box('a', { docVersion: 3 }), para('typed before'));
+    saver.queueTitle(pageRow(), 'Title before');
+    await saver.persisted();
+    expect((await store.all()).map((p) => p.key).sort()).toEqual(['box:a', 'box:b', 'box:c', 'box:new', `page:${PAGE}`]);
+    expect(saver.status).toBe('offline');
+
+    saver.hear({ type: 'reset' });
+    expect(saver.hasAnyPending()).toBe(false);
+    expect(saver.unconfirmed('new')).toBe(false);
+    expect(saver.titleOf(PAGE)).toBeUndefined();
+    expect(saver.status).toBe('saved');
+
+    // Long after every pause and retry: nothing from before the reset went
+    await vi.advanceTimersByTimeAsync(RETRY_MS.reduce((a, b) => a + b, 0) + DOC_DEBOUNCE_MS + TITLE_DEBOUNCE_MS);
+    expect([calls.create, calls.geometry, calls.remove].map((c) => c.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(calls.doc).not.toHaveBeenCalled();
+    expect(calls.patchPage).not.toHaveBeenCalled();
+    await saver.persisted();
+    expect(await store.all()).toEqual([]);
+  });
+
+  it('what this tab took over from a closed tab goes too, from the store as well', async () => {
+    const { saver, store } = await fresh();
+    calls.doc.mockRejectedValue(offline());
+    const left = {
+      kind: 'box' as const,
+      id: 'a',
+      pageId: PAGE,
+      tab: 'closed-tab',
+      create: null,
+      onServer: 'yes' as const,
+      doc: para('left by a closed tab'),
+      docBase: 2,
+      geometry: null,
+      geomBase: 0,
+      geomFrom: null,
+      geomRetried: false,
+      remove: false,
+      removeSent: false,
+      keep: false,
+      refused: null,
+      editedAt: Date.now(),
+    };
+    await store.put('closed-tab', left);
+    await saver.restore();
+    await vi.waitFor(() => expect(calls.doc).toHaveBeenCalledTimes(1));
+
+    saver.hear({ type: 'reset' });
+    await saver.persisted();
+    expect(await store.all()).toEqual([]);
+    await saver.flush();
+    expect(calls.doc).toHaveBeenCalledTimes(1);
+  });
+
+  it('a change made right after the reset is saved as usual', async () => {
+    const { saver, store } = inMemory();
+    calls.doc.mockImplementation(savedDoc);
+    calls.create.mockImplementation(made);
+    saver.queueDoc(box('a', { docVersion: 3 }), para('typed before'));
+    saver.hear({ type: 'reset' });
+
+    saver.queueDoc(box('a', { docVersion: 1, doc: para('As it was') }), para('typed after'));
+    saver.createBox({ id: 'after', pageId: PAGE, x: 16, y: 200, width: null, z: 1, doc: para('made after') });
+    await saver.flush();
+    expect(calls.doc.mock.calls).toEqual([['a', { doc: para('typed after'), docVersion: 1 }]]);
+    expect(calls.create.mock.calls.map((c) => (c[0] as BoxCreate).id)).toEqual(['after']);
+    expect(saver.hasAnyPending()).toBe(false);
+    await saver.persisted();
+    expect(await store.all()).toEqual([]);
+  });
+
+  it('a write on its way at the reset: its answer changes nothing, and a change made after it still goes', async () => {
+    const { saver } = inMemory();
+    const { log, sink } = watcher();
+    saver.watch(PAGE, sink);
+    const out = deferred<Box>();
+    calls.doc.mockReturnValueOnce(out.promise).mockImplementation(savedDoc);
+    saver.queueDoc(box('a', { docVersion: 3 }), para('typed before'));
+    void saver.flush('a');
+    await vi.waitFor(() => expect(calls.doc).toHaveBeenCalledTimes(1));
+
+    saver.hear({ type: 'reset' });
+    saver.queueDoc(box('a', { docVersion: 1, doc: para('As it was') }), para('typed after'));
+    const flushed = saver.flush('a');
+    out.resolve(box('a', { docVersion: 4, doc: para('typed before') }));
+    await flushed;
+    expect(calls.doc.mock.calls[1]).toEqual(['a', { doc: para('typed after'), docVersion: 1 }]);
+    // The old write's answer told the page nothing
+    expect(log.built.map((b) => b.versions.doc)).toEqual([2]);
+    expect(saver.hasPending('a')).toBe(false);
+  });
+});

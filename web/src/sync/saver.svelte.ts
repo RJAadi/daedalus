@@ -30,6 +30,9 @@
  *   elsewhere is not made again by a retry; but text typed here that the
  *   server never had isn't lost with it: it comes back as a conflict copy (a
  *   new box where it was, `conflictOf` the box deleted).
+ * - A `reset` (a backup restored, which replaces all data) drops every
+ *   change this tab hasn't saved, here and in the store, so none of it is
+ *   sent into the restored data; changes made after it save as usual.
  * - A conflict copy remembers when its text was typed here (kept in this
  *   browser, for all its tabs): its chip says that time, however late the
  *   copy was made.
@@ -789,9 +792,15 @@ export class Saver {
 
   // ---- Server events ----
 
-  /** A server event: confirms creates, and a box deleted elsewhere is dropped (its unsaved text kept as a copy); then the box's page hears it. */
+  /**
+   * A server event: confirms creates, and a box deleted elsewhere is dropped
+   * (its unsaved text kept as a copy); then the box's page hears it. A
+   * `reset` (a backup restored) drops everything waiting here.
+   */
   hear(event: ServerEvent): void {
-    if (event.type === 'upsert' && event.entity === 'box') {
+    if (event.type === 'reset') {
+      this.reset();
+    } else if (event.type === 'upsert' && event.entity === 'box') {
       const box = event.data as Box;
       const key = boxKey(box.id);
       const e = this.box(box.id);
@@ -823,6 +832,25 @@ export class Saver {
       if (e) this.lost(boxKey(event.id), e);
       else this.each(null, (sink) => sink.deleted(event.id));
     }
+  }
+
+  /**
+   * A backup was restored: it replaces all data, what waits here too. Every
+   * change made in this tab before it (text, creates, moves, deletes, Keep,
+   * titles and dates) is dropped, here and in the store (this tab's parts
+   * and the closed tabs' parts it took over), so none of it is sent into the
+   * restored data. A write already on its way finds its change gone and its
+   * answer counts for nothing. Changes made after this are saved as usual.
+   * (A tab that missed the reset, offline, still sends its changes: stale
+   * against the restored data, their text comes back as conflict copies.)
+   */
+  private reset(): void {
+    for (const key of [...this.entries.keys()]) this.finish(key);
+    this.echoes.clear();
+    this.ownDeletes.clear();
+    this.unreachable = false;
+    this.told = false;
+    this.touch();
   }
 
   // ---- Boot ----
@@ -1013,7 +1041,10 @@ export class Saver {
       } finally {
         this.sending.delete(key);
       }
-      if (!go) return;
+      if (go) continue;
+      // Its change was dropped (a restored backup) and a new one made since: that one goes now
+      const now = this.entries.get(key);
+      if (!now || now === e) return;
     }
   }
 
