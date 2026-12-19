@@ -161,6 +161,44 @@ test('the format bar’s buttons say what they are: toggles pressed or not, High
   expect(await highlight.getAttribute('aria-controls')).toBe(await palette.getAttribute('id'));
 });
 
+test('the link field opened from the format bar by the keyboard gives focus back to the Link button; from Ctrl+K, to the text', async ({ page, api }) => {
+  await openPage(page, api, 'Link focus page');
+  await startBox(page);
+  await page.keyboard.type('see the wiki');
+  await selectBack(page, 'wiki'.length);
+  const bar = formatBar(page);
+  await expect(bar).toBeVisible();
+  const linkButton = bar.getByRole('button', { name: 'Link' });
+  const dialog = page.getByRole('dialog', { name: 'Link' });
+  const field = dialog.getByRole('textbox', { name: 'Link' });
+
+  // Alt+F10 into the bar, to Link, Enter: the field; Escape goes back to Link
+  await page.keyboard.press('Alt+F10');
+  await linkButton.focus();
+  await page.keyboard.press('Enter');
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(linkButton).toBeFocused();
+
+  // Again, and applied: the link is made, focus on Link
+  await page.keyboard.press('Enter');
+  await expect(field).toBeFocused();
+  await field.fill('wiki.example.org');
+  await field.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(linkButton).toBeFocused();
+  await expect(text(page).locator('a')).toHaveAttribute('href', 'https://wiki.example.org');
+
+  // Ctrl+K from the text: back to the text
+  await page.keyboard.press('Escape');
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press('Control+k');
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(text(page)).toBeFocused();
+});
+
 test('```yaml + Enter makes a YAML code block', async ({ page, api }) => {
   const p = await openPage(page, api, 'Config page');
   await startBox(page);

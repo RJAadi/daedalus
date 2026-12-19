@@ -410,9 +410,21 @@
     popup = null;
   }
 
+  /** The bar's Link button: where the link field gives focus back when it was opened from it by the keyboard. */
+  const linkButton = () => bar?.querySelector<HTMLButtonElement>('[data-b="link"]') ?? null;
+
   function linkDone(command: Command) {
+    const back = viaKeys ? linkButton() : null;
+    const view = editor?.view;
+    if (!back || !view) {
+      popup = null;
+      return run(command, true);
+    }
+    // Focus out of the field first, while the field is still there to give it up
+    back.focus();
     popup = null;
-    run(command, true);
+    command(view.state, view.dispatch, view);
+    version++;
   }
 
   // ---- The buttons ----
@@ -560,6 +572,7 @@
                 aria-haspopup={b.popup ? 'dialog' : undefined}
                 aria-expanded={b.popup ? popup === b.popup : undefined}
                 aria-keyshortcuts={b.aria ? key(...b.aria) : undefined}
+                data-b={b.id}
                 disabled={b.disabled}
                 tabindex={index === focusIndex ? 0 : -1}
                 data-tip={b.label}
@@ -627,7 +640,7 @@
       {#if anchor}
         <LinkPopover
           {anchor}
-          opener={editor.view.dom}
+          opener={(viaKeys && linkButton()) || editor.view.dom}
           href={linkHref}
           onapply={(href) => linkDone(setLink(href))}
           onremove={() => linkDone(setLink(null))}
