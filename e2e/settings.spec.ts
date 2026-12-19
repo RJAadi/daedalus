@@ -309,7 +309,7 @@ test('Trash restore and delete forever', async ({ page, api }) => {
   expect(await api.get<TrashEntry[]>('/api/trash')).toEqual([]);
   await expect(page.getByRole('navigation', { name: 'Notebooks' }).getByRole('button', { name: 'Trash', exact: true })).toBeVisible();
 
-  // Settings → Trash: retention, and Empty trash, which asks first
+  // Settings → Trash: retention, and Empty Trash, which asks first
   const gone = await api.post<Page>('/api/pages', { sectionId: first.id, title: 'Draft' });
   await api.delete(`/api/pages/${gone.id}`);
   await expect(rows).toHaveCount(1);
@@ -317,10 +317,10 @@ test('Trash restore and delete forever', async ({ page, api }) => {
   await sheet(page).getByRole('radio', { name: '14 days' }).click();
   await expect.poll(async () => (await api.settings()).trash.retentionDays).toBe(14);
   await expect(page.getByText('Deleted notebooks, sections and pages stay here for 14 days, then they are deleted for good.')).toBeAttached();
-  await sheet(page).getByRole('button', { name: 'Empty trash' }).click();
-  const empty = page.getByRole('alertdialog', { name: 'Empty trash?' });
+  await sheet(page).getByRole('button', { name: 'Empty Trash', exact: true }).click();
+  const empty = page.getByRole('alertdialog', { name: 'Empty Trash?', exact: true });
   await expect(empty).toContainText('The 1 item in Trash, and everything in it, are deleted for good.');
-  await empty.getByRole('button', { name: 'Empty trash' }).click();
+  await empty.getByRole('button', { name: 'Empty Trash', exact: true }).click();
   await expect(snackbar(page)).toContainText('Trash emptied');
   expect(await api.get<TrashEntry[]>('/api/trash')).toEqual([]);
 });

@@ -13,7 +13,7 @@
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import { deleteForever, restoreEntry, trash } from './trash.svelte.ts';
-  import { daysLeft, deletedWords, leftWords, locationLine } from './words.ts';
+  import { daysLeft, deletedWords, leftWords, locationLine, nameOf } from './words.ts';
 
   const retention = $derived(app.settings.trash.retentionDays);
   const entries = $derived(trash.entries);
@@ -73,7 +73,7 @@
             {/if}
           </span>
           <span class="tr-text">
-            <span class="tr-name">{entry.name || 'Untitled page'}</span>
+            <span class="tr-name">{nameOf(entry)}</span>
             <span class="tr-meta">{locationLine(entry)}</span>
           </span>
           <span class="tr-when">
@@ -85,7 +85,7 @@
               variant="tonal"
               icon="restore_from_trash"
               small
-              ariaLabel="Restore {entry.name || 'Untitled page'}"
+              ariaLabel="Restore {nameOf(entry)}"
               onclick={() => void act(entry, () => restoreEntry(trash, app, entry))}
             >
               Restore
@@ -93,7 +93,7 @@
             <Button
               variant="danger"
               small
-              ariaLabel="Delete forever {entry.name || 'Untitled page'}"
+              ariaLabel="Delete forever {nameOf(entry)}"
               onclick={() => void act(entry, () => deleteForever(trash, entry))}
             >
               Delete forever

@@ -7,7 +7,7 @@
  * good, something in the list coming back, a notebook or section renamed (a
  * row's location line), a backup restored.
  *
- * Restore, Delete forever and Empty trash act on it; the last two ask first.
+ * Restore, Delete forever and Empty Trash act on it; the last two ask first.
  * A row leaves the list as soon as its request succeeds, ahead of the events.
  */
 
@@ -18,6 +18,7 @@ import type { AppState } from '../lib/state.svelte.ts';
 import { count } from '../lib/words.ts';
 import { confirm } from '../ui/confirm.svelte.ts';
 import { snackbar } from '../ui/snackbar.svelte.ts';
+import { nameOf } from './words.ts';
 
 /** How long a burst of events has to rest before the list loads again. */
 const REFRESH_MS = 150;
@@ -116,10 +117,10 @@ function placeOf(app: AppState, entry: TrashEntry) {
 /** A refusal in words; one that says the entry is gone loads the list again. */
 function refused(store: TrashStore, entry: TrashEntry, error: unknown, doing: string): void {
   if (error instanceof ApiError && error.status === 404) {
-    snackbar.show({ text: [{ strong: entry.name }, ' is no longer in Trash.'] });
+    snackbar.show({ text: [{ strong: nameOf(entry) }, ' is no longer in Trash.'] });
     store.refresh();
   } else {
-    snackbar.show({ text: [`Couldn’t ${doing} `, { strong: entry.name }, '. Try again.'] });
+    snackbar.show({ text: [`Couldn’t ${doing} `, { strong: nameOf(entry) }, '. Try again.'] });
   }
 }
 
@@ -133,7 +134,7 @@ export async function restoreEntry(store: TrashStore, app: AppState, entry: Tras
   }
   store.drop(entry);
   snackbar.show({
-    text: ['Restored ', { strong: entry.name }],
+    text: ['Restored ', { strong: nameOf(entry) }],
     action: {
       label: 'Open',
       run: () => {
@@ -149,7 +150,7 @@ export async function restoreEntry(store: TrashStore, app: AppState, entry: Tras
 export async function deleteForever(store: TrashStore, entry: TrashEntry): Promise<boolean> {
   const ok = await confirm({
     title: 'Delete forever?',
-    message: [{ strong: entry.name }, entry.kind === 'page' ? ' and its subpages are' : ' and everything in it are', ' deleted for good. This can’t be undone.'],
+    message: [{ strong: nameOf(entry) }, entry.kind === 'page' ? ' and its subpages are' : ' and everything in it are', ' deleted for good. This can’t be undone.'],
     confirmLabel: 'Delete forever',
     danger: true,
   });
@@ -161,17 +162,17 @@ export async function deleteForever(store: TrashStore, entry: TrashEntry): Promi
     return false;
   }
   store.drop(entry);
-  snackbar.show({ text: ['Deleted ', { strong: entry.name }, ' for good'] });
+  snackbar.show({ text: ['Deleted ', { strong: nameOf(entry) }, ' for good'] });
   return true;
 }
 
-/** Empty trash, once confirmed. Whether it went. */
+/** Empty Trash, once confirmed. Whether it went. */
 export async function emptyTrash(store: TrashStore): Promise<boolean> {
   const n = store.count;
   const ok = await confirm({
-    title: 'Empty trash?',
+    title: 'Empty Trash?',
     message: `${n ? `The ${count(n, 'item')} in Trash, and everything in ${n === 1 ? 'it' : 'them'}, are` : 'Everything in Trash is'} deleted for good. This can’t be undone.`,
-    confirmLabel: 'Empty trash',
+    confirmLabel: 'Empty Trash',
     danger: true,
   });
   if (!ok) return false;

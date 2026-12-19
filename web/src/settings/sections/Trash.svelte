@@ -1,7 +1,7 @@
 <!--
   Settings → Trash: how long deleted notebooks, sections and pages stay in
   Trash before the daily cleanup deletes them for good, the way to the Trash
-  view (the one list, with Restore and Delete forever), and Empty trash,
+  view (the one list, with Restore and Delete forever), and Empty Trash,
   which asks first.
 -->
 <script lang="ts">
@@ -59,9 +59,9 @@
 
   <div class="st-row">
     <span class="st-label">
-      <span class="st-cap">Empty trash</span>
+      <span class="st-cap">Empty Trash</span>
       <span class="st-hint">Deletes everything in Trash for good, now. This can’t be undone.</span>
     </span>
-    <Button variant="danger" icon="delete_forever" disabled={!n} onclick={() => void emptyTrash(trash)}>Empty trash</Button>
+    <Button variant="danger" icon="delete_forever" disabled={!n} onclick={() => void emptyTrash(trash)}>Empty Trash</Button>
   </div>
 </section>

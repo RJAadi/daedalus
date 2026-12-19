@@ -1,5 +1,6 @@
 /**
- * What a Trash row says: where the item was ("Page in Work › Identity",
+ * What a Trash row says: its name ("Untitled page" for a page with none),
+ * where the item was ("Page in Work › Identity",
  * "Section in Work · 4 pages", "Notebook · 2 sections, 11 pages"), when it
  * was deleted ("Deleted 16 Dec 2026 · 14:20") and how long it has left
  * before the daily cleanup deletes it for good ("28 days left").
@@ -12,6 +13,11 @@ import { count } from '../lib/words.ts';
 const DAY_MS = 86_400_000;
 
 const KIND = { notebook: 'Notebook', section: 'Section', page: 'Page' } as const;
+
+/** Its name; a page with none is "Untitled page" (as the page list says), here and in what Trash asks and says. */
+export function nameOf(entry: Pick<TrashEntry, 'kind' | 'name'>): string {
+  return entry.name || `Untitled ${entry.kind}`;
+}
 
 /** Where it was, and what went with it. */
 export function locationLine(entry: TrashEntry): string {

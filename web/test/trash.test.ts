@@ -2,7 +2,7 @@
  * Trash: what each row says (where the item was, when it was deleted, how
  * long it has left), and the list kept live (loaded when the app is, again
  * when an event changes what is in Trash), with Restore, Delete forever and
- * Empty trash, the last two only once confirmed.
+ * Empty Trash, the last two only once confirmed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
@@ -13,7 +13,7 @@ import { AppState } from '../src/lib/state.svelte.ts';
 import { confirms } from '../src/ui/confirm.svelte.ts';
 import { snackbar } from '../src/ui/snackbar.svelte.ts';
 import { deleteForever, emptyTrash, restoreEntry, TrashStore } from '../src/trash/trash.svelte.ts';
-import { daysLeft, deletedWords, leftWords, locationLine } from '../src/trash/words.ts';
+import { daysLeft, deletedWords, leftWords, locationLine, nameOf } from '../src/trash/words.ts';
 import { bootstrap, notebook, page, section } from './fixtures/tree.ts';
 
 const DAY = 86_400_000;
@@ -28,6 +28,11 @@ const entry = (over: Partial<TrashEntry>): TrashEntry => ({
 });
 
 describe('what a Trash row says', () => {
+  it('its name: a page with none is “Untitled page”', () => {
+    expect(nameOf(entry({}))).toBe('Old IRSA notes');
+    expect(nameOf(entry({ name: '' }))).toBe('Untitled page');
+  });
+
   it('where it was: a page in its notebook and section, a section in its notebook with its pages, a notebook with its sections and pages', () => {
     expect(locationLine(entry({}))).toBe('Page in Work › Identity');
     expect(locationLine(entry({ path: ['Work', 'Identity', 'Troubleshooting'] }))).toBe('Page in Work › Identity › Troubleshooting');
@@ -137,7 +142,21 @@ describe('the Trash list', () => {
     expect(calls).toHaveBeenCalledTimes(2);
   });
 
-  it('Delete forever and Empty trash ask first, and do nothing on Cancel', async () => {
+  it('a page with no name is “Untitled page” in the confirm and the snackbars, as in the list', async () => {
+    follow([entry({ name: '' }), entry({ id: 'p9', name: '' })]);
+    await store.load();
+    vi.spyOn(api.trash, 'purge').mockResolvedValue({ ok: true });
+    const done = deleteForever(store, store.entries![0]);
+    expect(confirms.current!.message).toEqual([{ strong: 'Untitled page' }, ' and its subpages are', ' deleted for good. This can’t be undone.']);
+    confirms.current!.answer(true);
+    await done;
+    expect(snackbar.message).toBe('Deleted Untitled page for good');
+    vi.spyOn(api.trash, 'restore').mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+    await restoreEntry(store, app, store.entries![0]);
+    expect(snackbar.message).toBe('Untitled page is no longer in Trash.');
+  });
+
+  it('Delete forever and Empty Trash ask first, and do nothing on Cancel', async () => {
     follow([entry({}), entry({ id: 'p9', name: 'kind cluster setup' })]);
     await store.load();
     const purge = vi.spyOn(api.trash, 'purge').mockResolvedValue({ ok: true });
@@ -156,7 +175,7 @@ describe('the Trash list', () => {
     expect(store.entries!.map((e) => e.id)).toEqual(['p9']);
 
     const emptied = emptyTrash(store);
-    expect(confirms.current).toMatchObject({ title: 'Empty trash?', confirmLabel: 'Empty trash', danger: true });
+    expect(confirms.current).toMatchObject({ title: 'Empty Trash?', confirmLabel: 'Empty Trash', danger: true });
     confirms.current!.answer(true);
     expect(await emptied).toBe(true);
     expect(empty).toHaveBeenCalledTimes(1);

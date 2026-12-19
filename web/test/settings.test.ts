@@ -169,8 +169,8 @@ describe('the Settings sheet', () => {
 
   it('leaves the focus alone when a confirm dialog is open above it', async () => {
     render(ConfirmHost);
-    void confirms.ask({ title: 'Empty trash?', confirmLabel: 'Empty trash', danger: true });
-    const dialog = await question('Empty trash?');
+    void confirms.ask({ title: 'Empty Trash?', confirmLabel: 'Empty Trash', danger: true });
+    const dialog = await question('Empty Trash?');
     const cancel = screen.getByRole('button', { name: 'Cancel' });
     expect(document.activeElement).toBe(cancel);
     cancel.blur();
@@ -369,6 +369,9 @@ describe('About', () => {
     expect(screen.getByText('33.0.2, served from this server')).toBeTruthy();
     expect(screen.getByText('4 notebooks · 9 sections · 31 pages · 3 diagrams · 1 image')).toBeTruthy();
     expect(screen.getByText('156 KB')).toBeTruthy();
+    // The version once, in the facts; the intro says what the app is
+    expect(container.querySelector('.st-intro')!.textContent).toBe('Self-hosted notes for one person, with all of their data on this server.');
+    expect(screen.getByText('Version').nextElementSibling!.textContent).toBe('0.1.0');
     expect(screen.getByRole('row', { name: /draw\.io Apache-2\.0/ })).toBeTruthy();
     for (const el of Array.from(container.querySelectorAll('[href], [src]'))) {
       expect(el.getAttribute('href') ?? el.getAttribute('src')).not.toMatch(/^(https?:)?\/\//);

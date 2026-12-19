@@ -163,7 +163,7 @@ The passcode and sessions: see [Passcode and sessions](#passcode-and-sessions).
 |---|---|---|
 | Keep items for | 30 days | 7, 14, 30, 60 or 90 days. Then the daily cleanup deletes them for good. |
 
-**Open Trash** opens the Trash view; **Empty trash** deletes everything in Trash for good, after asking. See [Trash](usage.md#trash).
+**Open Trash** opens the Trash view; **Empty Trash** deletes everything in Trash for good, after asking. See [Trash](usage.md#trash).
 
 ### About
 

@@ -6,7 +6,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type About } from '../../lib/api.ts';
-  import { app } from '../../lib/state.svelte.ts';
   import { count, sizeWords } from '../../lib/words.ts';
   import Button from '../../ui/Button.svelte';
   import Icon from '../../ui/Icon.svelte';
@@ -51,7 +50,7 @@
 
 <section class="st-section" aria-labelledby="st-h-about">
   <h2 id="st-h-about">About</h2>
-  <p class="st-intro">Daedalus {app.version}. Self-hosted notes for one person, with all of their data on this server.</p>
+  <p class="st-intro">Self-hosted notes for one person, with all of their data on this server.</p>
 
   {#if about}
     <dl class="st-facts">

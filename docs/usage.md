@@ -241,7 +241,7 @@ Deleted notebooks, sections and pages go to Trash with everything under them. **
 
 **Restore** puts the item back where it was. If its notebook or section has gone (deleted for good, or itself in Trash), a section goes to a notebook named "Restored" and a page to a section named "Restored" in the first notebook, each made if needed; a subpage whose parent page has gone goes to the top level of its section.
 
-Items stay in Trash for 30 days (Settings → Trash → **Keep items for**: 7, 14, 30, 60 or 90 days); the daily cleanup at 03:30 server time then deletes them for good. **Empty trash** in Settings → Trash deletes everything in it now, after asking.
+Items stay in Trash for 30 days (Settings → Trash → **Keep items for**: 7, 14, 30, 60 or 90 days); the daily cleanup at 03:30 server time then deletes them for good. **Empty Trash** in Settings → Trash deletes everything in it now, after asking.
 
 Boxes have no Trash entry: a deleted box comes back with **Undo** in the snackbar or the page's undo (`Ctrl+Z`). The daily cleanup also removes diagrams and images that no box uses any more, once they are a day old; those still shown on a page in Trash stay until that page is deleted for good.
 
