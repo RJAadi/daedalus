@@ -116,6 +116,27 @@ export function nextSlot(now: number, zone: string, hhmm: string, fallback: stri
   return slot > now ? slot : instantOf(y, m, d + ahead + (weekday === null ? 1 : 7), h, mi, zone);
 }
 
+/**
+ * latestSlot and nextSlot of one rule in `zone`, worked out again only when
+ * the rule changes or `now` leaves the span between them: inside it both stay
+ * the same (no slot falls between), and the Intl arithmetic is most of what a
+ * check costs.
+ */
+export function slotsFor(zone: string) {
+  let rule: string | null = null;
+  let latest = 0;
+  let next = 0;
+  return (now: number, hhmm: string, fallback: string, weekday: number | null): { latest: number; next: number } => {
+    const key = `${hhmm}|${fallback}|${weekday}`;
+    if (key !== rule || now < latest || now >= next) {
+      rule = key;
+      latest = latestSlot(now, zone, hhmm, fallback, weekday);
+      next = nextSlot(now, zone, hhmm, fallback, weekday);
+    }
+    return { latest, next };
+  };
+}
+
 /** `tz` when Intl knows it, else the host's zone, else UTC (with a warning). */
 export function usableZone(tz: string): string {
   const valid = (zone: string) => {
@@ -174,22 +195,30 @@ export function startScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
-  function check(now: number, settings: Settings): void {
+  const backupSlots = slotsFor(tz);
+  const cleanupSlots = slotsFor(tz);
+
+  /** Runs what is due at `now`; returns when the next slot is. */
+  function check(now: number, settings: Settings): number {
     const backup = backupRule(settings);
+    const cleanup = cleanupSlots(now, CLEANUP_AT, CLEANUP_AT, null);
+    let next = cleanup.next;
     if (backup) {
-      const slot = latestSlot(now, tz, backup.at, DEFAULT_SETTINGS.backup.at, backup.weekday);
-      runIfDue('backup', slot, now, () => {
+      const slots = backupSlots(now, backup.at, DEFAULT_SETTINGS.backup.at, backup.weekday);
+      next = Math.min(next, slots.next);
+      runIfDue('backup', slots.latest, now, () => {
         exportZip(db, dataDir, now);
         pruneBackups(backupDirFor(dataDir), settings.backup.retention);
       });
     }
-    runIfDue('cleanup', latestSlot(now, tz, CLEANUP_AT, CLEANUP_AT), now, () => {
+    runIfDue('cleanup', cleanup.latest, now, () => {
       const report = runCleanup(db, dataDir, now, settings);
       if (bus) {
         emitPurged(bus, report.purged);
         for (const id of report.diagrams) bus.emit({ type: 'delete', entity: 'diagram', id });
       }
     });
+    return next;
   }
 
   let stopped = false;
@@ -207,11 +236,7 @@ export function startScheduler(deps: SchedulerDeps): Scheduler {
     const now = clock.now();
     let next = now + TICK_MS;
     try {
-      const settings = readSettings();
-      check(now, settings);
-      const backup = backupRule(settings);
-      if (backup) next = Math.min(next, nextSlot(now, tz, backup.at, DEFAULT_SETTINGS.backup.at, backup.weekday));
-      next = Math.min(next, nextSlot(now, tz, CLEANUP_AT, CLEANUP_AT));
+      next = Math.min(next, check(now, readSettings()));
     } catch (error) {
       console.error('Scheduler check failed:', error);
     }

@@ -4,7 +4,7 @@ import { ulid } from 'ulid';
 import type { ServerEvent } from '@daedalus/shared';
 import { createTestClock, makeApp, textDoc, type MakeAppResult, type TestClock } from './helpers.ts';
 import { backupDirFor, listBackups } from '../src/backup/backup.ts';
-import { latestSlot, lastRun, nextSlot, startScheduler, usableZone, type Scheduler } from '../src/scheduler.ts';
+import { latestSlot, lastRun, nextSlot, slotsFor, startScheduler, usableZone, type Scheduler } from '../src/scheduler.ts';
 import * as notebooks from '../src/repo/notebooks.ts';
 import * as sections from '../src/repo/sections.ts';
 import * as pages from '../src/repo/pages.ts';
@@ -16,6 +16,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const ZONE = 'Europe/Amsterdam'; // UTC+1 in December
+const WEEKLY_MONDAY = 1;
 /** Friday 2026-12-18, 12:00 in Amsterdam. */
 const START = Date.UTC(2026, 11, 18, 11, 0, 0);
 /** Saturday 03:00 and 03:30 in Amsterdam. */
@@ -151,8 +152,11 @@ describe('scheduler', () => {
 
     // Off: no more backups; the cleanup still runs daily
     expect((await patch({ schedule: 'off' })).statusCode).toBe(200);
+    advanceTo(MONDAY + DAY);
+    expect(lastRun(ctx.db, 'cleanup')).toBe(Date.UTC(2026, 11, 22, 2, 30));
+    // Past the next Monday's slot, the 28th
     advanceTo(MONDAY + 8 * DAY);
-    expect(backups()).toHaveLength(2);
+    expect(backups()).toEqual(['daedalus-20261221-120000.zip', 'daedalus-20261218-120000.zip']);
     expect(lastRun(ctx.db, 'cleanup')).toBe(Date.UTC(2026, 11, 29, 2, 30));
 
     // An invalid HH:MM (stored before the schema checked it) falls back to 03:00
@@ -200,6 +204,23 @@ describe('scheduler', () => {
     expect(iso(nextSlot(START, ZONE, '03:00', '03:00', 1))).toBe('2026-12-21T02:00:00.000Z');
     // In UTC
     expect(iso(latestSlot(START, 'UTC', '03:00', '03:00'))).toBe('2026-12-18T03:00:00.000Z');
+  });
+
+  it('› slots kept between checks are the slots worked out afresh: across DST, a rule change and the clock going back', () => {
+    const rules: Array<[string, number | null]> = [
+      ['03:00', null],
+      ['02:30', null],
+      ['03:00', WEEKLY_MONDAY],
+    ];
+    const kept = slotsFor(ZONE);
+    const check = (now: number, [at, weekday]: [string, number | null]) =>
+      expect(kept(now, at, '03:00', weekday)).toEqual({ latest: latestSlot(now, ZONE, at, '03:00', weekday), next: nextSlot(now, ZONE, at, '03:00', weekday) });
+    // Four days around each DST change, every 10 minutes, the rule changing now and then; then the clock set back a day
+    for (const from of [Date.UTC(2026, 2, 27), Date.UTC(2026, 9, 23)]) {
+      for (let now = from, i = 0; now < from + 4 * DAY; now += 10 * MIN, i++) check(now, rules[Math.floor(i / 50) % rules.length]);
+      check(from + 3 * DAY, rules[0]);
+      check(from + 2 * DAY, rules[0]);
+    }
   });
 
   it('› a time zone Intl does not know falls back, with a warning', () => {
