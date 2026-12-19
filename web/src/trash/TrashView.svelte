@@ -124,7 +124,9 @@
     outline: 0;
   }
 
+  /* A measure that reads: about 72 characters, not the list's 960 px */
   .tr-head p {
+    max-width: 72ch;
     margin: 4px 0 0;
     font: 400 14px/20px var(--font-ui);
     color: var(--md-sys-color-on-surface-variant);
@@ -159,11 +161,12 @@
     color: var(--md-sys-color-on-surface-variant);
   }
 
+  /* A notebook's mark: a 28 px disc with its initial; a section's: a 10 px dot, both in its colour */
   .tr-disc {
     display: grid;
     place-items: center;
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
     background: var(--tn, var(--md-sys-color-outline));
     color: var(--tn-on, var(--md-sys-color-surface));
@@ -171,8 +174,8 @@
   }
 
   .tr-dot {
-    width: 14px;
-    height: 14px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     background: var(--tn, var(--md-sys-color-outline));
   }

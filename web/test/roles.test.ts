@@ -104,3 +104,11 @@ describe('roles.test.ts', () => {
     }
   });
 });
+
+describe('the scrim', () => {
+  it('is black at 40% in both modes', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      expect(rolesFor(BRAND_RAMPS.communication, NEUTRALS, mode, false)['--md-sys-color-scrim'], mode).toBe('rgba(0, 0, 0, 0.4)');
+    }
+  });
+});

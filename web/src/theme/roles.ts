@@ -99,7 +99,7 @@ function baseRoles(ramp: Record<number, string>, neutrals: Record<number, string
       '--md-sys-color-inverse-on-surface': neutrals[14],
       '--md-sys-color-inverse-primary': ramp[80],
 
-      '--md-sys-color-scrim': 'rgba(0, 0, 0, 0.5)',
+      '--md-sys-color-scrim': 'rgba(0, 0, 0, 0.4)',
     };
   }
 }
