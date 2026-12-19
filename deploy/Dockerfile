@@ -19,7 +19,7 @@ COPY . .
 # fetch:drawio, then the web app into server/public and the server into server/dist
 RUN npm run build
 
-RUN test -f server/public/index.html && test -f server/dist/main.js && \
+RUN test -f server/public/index.html && test -f server/public/THIRD-PARTY-LICENSES.txt && test -f server/dist/main.js && \
     test -f "server/vendor/drawio/$(node -p "require('./scripts/drawio.json').version")/index.html"
 
 # Runtime dependencies: the server's and those of the shared code it bundles
@@ -36,19 +36,30 @@ RUN npm ci --omit=dev --workspace=server --workspace=shared --ignore-scripts
 # Runtime stage
 FROM node:24-alpine
 
-# The data directory, owned by the node user, before switching to it
+# The data directory, the one place the node user can write
 RUN mkdir -p /data && chown -R node:node /data
 
-USER node
+# The app's files are root's (COPY's default) and read-only to the node user, so the running server can't change its own code
 WORKDIR /app
 
-COPY --chown=node:node --from=deps /build/node_modules ./node_modules
-COPY --chown=node:node --from=builder /build/package.json ./
+COPY --from=deps /build/node_modules ./node_modules
+COPY --from=builder /build/package.json ./
 
 # The server bundle (with its migrations and seed files), the web app and draw.io
-COPY --chown=node:node --from=builder /build/server/dist ./server/dist
-COPY --chown=node:node --from=builder /build/server/public ./server/public
-COPY --chown=node:node --from=builder /build/server/vendor/drawio ./server/vendor/drawio
+COPY --from=builder /build/server/dist ./server/dist
+COPY --from=builder /build/server/public ./server/public
+COPY --from=builder /build/server/vendor/drawio ./server/vendor/drawio
+
+# The licences, in /app/licenses: Daedalus's (LICENSE) and NOTICE; LICENSES/ (the full Apache License 2.0 and
+# guesslang's); the fonts' and the icons'; and the web build's list of every bundled package with its licence texts
+COPY --from=builder /build/LICENSE /build/NOTICE ./licenses/
+COPY --from=builder /build/LICENSES/ ./licenses/
+COPY --from=builder /build/web/src/assets/fonts/LICENSE-google-sans-flex.txt \
+    /build/web/src/assets/fonts/LICENSE-google-sans-code.txt \
+    /build/web/src/assets/icons/LICENSE-material-symbols.txt \
+    /build/server/public/THIRD-PARTY-LICENSES.txt ./licenses/
+
+USER node
 
 ENV HOST=0.0.0.0 \
     PORT=4790 \
