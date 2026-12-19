@@ -333,6 +333,56 @@ describe('detection and Copy in a code block', () => {
     expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'go', languageSource: 'user' });
   });
 
+  it('two detections that overlap: the later one names the block, whichever answers first', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const asked: Array<{ text: string; answer: (found: Detection) => void }> = [];
+    const detect = vi.fn((text: string) => new Promise<Detection>((answer) => asked.push({ text, answer })));
+    const { view } = boxWith(doc(code('')), { services: { ...services, detect } });
+    const cm = cmIn(view.dom);
+    cm.focus();
+    const GO: Detection = { id: 'go', confidence: 0.9, by: 'model' };
+    const PY: Detection = { id: 'python', confidence: 0.8, by: 'model' };
+    /** All of the block's text replaced by a paste, and its detection asked. */
+    const pasteOver = async (text: string) => {
+      cm.dispatch({ selection: { anchor: 0, head: cm.state.doc.length } });
+      paste(cm.contentDOM, { 'text/plain': text });
+      await vi.advanceTimersByTimeAsync(300);
+    };
+
+    // The earlier answers first
+    await pasteOver('package main\nfunc main() {}');
+    await pasteOver('def main():\n    pass');
+    expect(asked.map((a) => a.text)).toEqual(['package main\nfunc main() {}', 'def main():\n    pass']);
+    asked[0].answer(GO);
+    await vi.advanceTimersByTimeAsync(0);
+    asked[1].answer(PY);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'python', languageSource: 'auto' });
+
+    // The later answers first: the earlier one, answering after it, is too late
+    await pasteOver('func main() {}\npackage main');
+    await pasteOver('import os\nprint(os.name)');
+    asked[3].answer(SHELL);
+    await vi.advanceTimersByTimeAsync(0);
+    asked[2].answer(GO);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'shell', languageSource: 'auto' });
+    expect(view.state.doc.firstChild!.textContent).toBe('import os\nprint(os.name)');
+  });
+
+  it('a language picked another way (an undo, another tab) also beats a detection still answering', async () => {
+    let answer!: (found: Detection) => void;
+    const detect = vi.fn(() => new Promise<Detection>((resolve) => (answer = resolve)));
+    const { view } = boxWith(doc(code('kubectl get pods')), { services: { ...services, detect } });
+    await openLanguageMenu(view.dom);
+    item('Detect again')!.click();
+    // The block's language set as the user's, not through the menu
+    view.dispatch(view.state.tr.setNodeMarkup(0, undefined, { ...view.state.doc.firstChild!.attrs, language: 'sql', languageSource: 'user' }));
+    answer(SHELL);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'sql', languageSource: 'user' });
+  });
+
   it('Detect again that fails says so, and the language stays', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const detect = vi.fn(async () => Promise.reject(new Error('no worker')));

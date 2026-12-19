@@ -19,7 +19,8 @@
  *   names it again 300 ms after a paste into the block, and when a paste
  *   into the text brings the block in (the box asks, `detectFromPaste`). A
  *   language the user picked is never changed; nor is one picked while
- *   detection was still answering.
+ *   detection was still answering. Only the latest detection's answer
+ *   counts: an earlier one that answers late is dropped.
  * - A block starts as a plain `<pre>` of its text and becomes a CodeMirror
  *   editor once it comes within 600 px of the visible part of the page, or
  *   the caret or focus goes into it. It stays an editor after that.
@@ -202,6 +203,8 @@ export class CodeBlockView implements NodeView {
   private indent: IndentInfo = { unit: '    ' };
   private indentTimer: ReturnType<typeof setTimeout> | null = null;
   private detectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Counts detections asked, and languages the user picked: only an answer to the latest ask is applied. */
+  private detection = 0;
   private stopWatching: (() => void) | null = null;
   private readonly unregister: () => void;
   private destroyed = false;
@@ -432,6 +435,9 @@ export class CodeBlockView implements NodeView {
   }
 
   private attrsChanged(before: PmNode) {
+    // The user's language (from the menu, an undo, another tab): a detection still answering is too late
+    const now = this.node.attrs as LanguageAttrs;
+    if (now.languageSource === 'user' && (before.attrs.languageSource !== 'user' || before.attrs.language !== now.language)) this.detection++;
     const lines = this.lineNumbersFor(this.host.settings());
     const linesChanged = lines !== this.lines;
     this.lines = lines;
@@ -567,16 +573,21 @@ export class CodeBlockView implements NodeView {
   }
 
   /**
-   * The language detection's answer for the text now, or null when the
-   * block went, or its language changed (the user picked one) while it was
-   * answering. A detection that fails rejects.
+   * The language detection's answer for the text now, or null when it is
+   * no longer wanted: the block went, a later detection was asked, or the
+   * user picked a language while it was answering. A detection that fails
+   * rejects (quietly null when it is no longer wanted either).
    */
   private async detected(): Promise<Detection | null> {
-    const asked = this.languageAttrs();
-    const found = await this.host.detect(this.node.textContent);
-    const now = this.languageAttrs();
-    if (this.destroyed || now.language !== asked.language || now.languageSource !== asked.languageSource) return null;
-    return found;
+    const ask = ++this.detection;
+    const wanted = () => !this.destroyed && ask === this.detection;
+    try {
+      const found = await this.host.detect(this.node.textContent);
+      return wanted() ? found : null;
+    } catch (error) {
+      if (wanted()) throw error;
+      return null;
+    }
   }
 
   /** The detected language, as a guess, unless it is the one the block has. */

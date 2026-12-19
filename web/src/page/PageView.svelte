@@ -454,8 +454,10 @@
     will-change: transform;
   }
 
-  /* The page goes on past the clipped edge: it fades rather than cutting a box off */
+  /* The page goes on past the clipped edge: it fades rather than cutting a box off. What pins to the
+     visible right edge (a code block's Copy) stays clear of the fade: --sheet-fade-r */
   .sheet-scroll.more-r {
+    --sheet-fade-r: 72px;
     mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 4px));
   }
 
@@ -464,6 +466,7 @@
   }
 
   .sheet-scroll.more-l.more-r {
+    --sheet-fade-r: 48px;
     mask-image: linear-gradient(to right, transparent 4px, #000 48px, #000 calc(100% - 48px), transparent calc(100% - 4px));
   }
 

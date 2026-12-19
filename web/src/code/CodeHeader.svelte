@@ -182,10 +182,13 @@
     <span class="cb-lang-t">{label}{#if detected}<span class="cb-det">{' · detected'}</span>{/if}</span>
     <Icon name="arrow_drop_down" size={20} />
   </button>
-  <button type="button" class="cb-copy sl" class:is-done={copied} onclick={copy}>
-    <Icon name={copied ? 'check' : 'content_copy'} size={18} />
-    <span class="cb-copy-t" aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-  </button>
+  <!-- The rest of the header, right of the pill: Copy keeps to this when it pins to the sheet's visible edge -->
+  <span class="cb-end">
+    <button type="button" class="cb-copy sl" class:is-done={copied} onclick={copy}>
+      <Icon name={copied ? 'check' : 'content_copy'} size={18} />
+      <span class="cb-copy-t" aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+    </button>
+  </span>
 </div>
 
 {#if open}
@@ -307,14 +310,24 @@
     --sl: 10%;
   }
 
-  /* ---- Copy, at the right end; "Copied" in the success colour ---- */
+  /* ---- Copy, at the right end; "Copied" in the success colour ----
+     A block wider than the visible sheet: Copy pins inside the sheet's visible right edge (clear of
+     its fade, --sheet-fade-r from the page), never further left than the pill's end, and is back at
+     the header's end once that is in view. */
+  .cb-end {
+    display: flex;
+    flex: 1 0 auto;
+    justify-content: flex-end;
+  }
+
   .cb-copy {
+    position: sticky;
+    right: var(--sheet-fade-r, 0px);
     display: inline-flex;
     flex: none;
     align-items: center;
     gap: 6px;
     height: 32px;
-    margin-left: auto;
     padding: 0 14px 0 10px;
     border: 0;
     border-radius: var(--shape-full);

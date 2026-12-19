@@ -31,13 +31,13 @@ const codeNode = (text: string, attrs: Partial<Attrs> = {}) => ({
 });
 const codeDoc = (...blocks: ReturnType<typeof codeNode>[]): DocJSON => ({ type: 'doc', content: blocks });
 
-/** A new page in the first-run section with these boxes (one box per document), opened. */
-async function openPage(page: PwPage, api: Api, name: string, docs: DocJSON[] = []) {
+/** A new page in the first-run section with these boxes (one box per document, `width` wide or automatic), opened. */
+async function openPage(page: PwPage, api: Api, name: string, docs: DocJSON[] = [], width: number | null = null) {
   const boot = await api.bootstrap();
   const section = boot.sections[0];
   const made = await api.post<Page>('/api/pages', { sectionId: section.id, title: name });
   for (const [i, doc] of docs.entries()) {
-    await api.post<Box>('/api/boxes', { id: ulid(), pageId: made.id, x: 40, y: 40 + i * 400, width: null, z: i, doc });
+    await api.post<Box>('/api/boxes', { id: ulid(), pageId: made.id, x: 40, y: 40 + i * 400, width, z: i, doc });
   }
   await openApp(page, `/n/${section.notebookId}/s/${section.id}/p/${made.id}`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
@@ -162,6 +162,33 @@ test('Copy puts the exact corpus text on the clipboard (granted permissions)', a
   // Copying changed nothing in the box
   const kept = (await serverBoxes(api, made.id))[0].doc.content;
   expect(kept).toEqual(corpus.map((text) => codeNode(text)));
+});
+
+test('in a block wider than the visible sheet, Copy stays inside the visible edge; with the whole header in view it is back at the end', async ({ page, api }) => {
+  const text = 'aws eks describe-cluster --name demo --query "cluster.identity.oidc.issuer" --output text';
+  await openPage(page, api, 'Wide page', [codeDoc(codeNode(text, { language: 'shell', languageSource: 'user' }))], 1000);
+  const scroller = page.locator('.sheet-scroll');
+  const head = codeBlocks(page).first().locator('.cb-head');
+  const view = (await scroller.boundingBox())!;
+  // The header runs past the sheet's right edge (which fades)
+  expect((await head.boundingBox())!.x + (await head.boundingBox())!.width).toBeGreaterThan(view.x + view.width);
+  await expect(scroller).toHaveClass(/more-r/);
+  const copy = (await copyButton(page).boundingBox())!;
+  expect(copy.x).toBeGreaterThanOrEqual(view.x);
+  expect(copy.x + copy.width).toBeLessThanOrEqual(view.x + view.width - 72 + 0.5);
+  // Reachable where it is: pressing it scrolls nothing
+  await copyButton(page).click();
+  await expect(copyButton(page)).toHaveText('Copied');
+  expect(await scroller.evaluate((el) => el.scrollLeft)).toBe(0);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+
+  // Scrolled to the page's right end, the header fits: Copy is at its end again (the header's 4 px padding)
+  await scroller.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
+  await expect(scroller).not.toHaveClass(/more-r/);
+  const end = (await head.boundingBox())!;
+  const back = (await copyButton(page).boundingBox())!;
+  expect(end.x + end.width).toBeLessThanOrEqual(view.x + view.width);
+  expect(back.x + back.width).toBeCloseTo(end.x + end.width - 4, 0);
 });
 
 test('Copy works with navigator.clipboard removed (init script)', async ({ page, api }) => {

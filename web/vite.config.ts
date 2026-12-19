@@ -43,6 +43,9 @@ export default defineConfig({
     plugins: () => [languageDetection()],
   },
   optimizeDeps: {
+    // Only the detection worker imports it, and Vite's scan doesn't follow workers: found on first use,
+    // it would be bundled then and the page reloaded, losing that detection
+    include: ['@vscode/vscode-languagedetection'],
     esbuildOptions: {
       plugins: [
         {
