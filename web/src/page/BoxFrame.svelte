@@ -12,6 +12,10 @@
   ring and a note on its top edge saying why (out of the box's flow, so
   the box keeps its height); its text stays here until it is changed.
 
+  For assistive tech each box is a group named by its first line
+  (boxName.ts), described as "box", and "Selected" while it is; the page
+  says what the keys do once one is selected.
+
   The page above owns geometry, selection and saving; this frame reports
   presses, the editor's changes and focus, and its rendered size. A newer
   document from the server goes into the editor keeping its caret; the page
@@ -24,12 +28,15 @@
   import { REFUSED, TOO_LARGE, type Refusal } from '../sync/saver.svelte.ts';
   import Icon from '../ui/Icon.svelte';
   import ConflictChip from './ConflictChip.svelte';
+  import { boxName } from './boxName.ts';
   import { autoMaxWidth } from './geometry.ts';
   import type { Size } from '../types.ts';
 
   interface Props {
     box: Box;
     selected: boolean;
+    /** Being typed in (also while a menu opened from its text has focus). */
+    focused?: boolean;
     /** Being dragged: lifted, with the selected ring. */
     dragging: boolean;
     /** Its place in the stack (the focused and dragged boxes go on top). */
@@ -57,6 +64,7 @@
   let {
     box,
     selected,
+    focused = false,
     dragging,
     layer,
     menuOpen,
@@ -82,6 +90,7 @@
   let emitted: DocJSON | null = null;
 
   const wide = $derived(autoMaxWidth(box.doc) === WIDE_AUTO_MAX);
+  const name = $derived(boxName(box.doc));
 
   onMount(() => {
     editor = createBoxEditor({
@@ -154,11 +163,14 @@
   class:is-wide={wide}
   class:has-w={box.width !== null}
   class:is-sel={selected || dragging}
+  class:is-focused={focused}
   class:is-drag={dragging}
   class:is-conflict={!!box.conflictOf || !!refused}
   data-id={box.id}
   role="group"
-  aria-label={box.conflictOf ? 'Conflicting copy' : 'Box'}
+  aria-roledescription="box"
+  aria-label={box.conflictOf ? `Conflicting copy: ${name}` : name}
+  aria-description={selected ? 'Selected' : undefined}
   aria-describedby={refused ? `refused-${box.id}` : undefined}
   tabindex="-1"
   style:left="{box.x}px"
@@ -168,7 +180,8 @@
   onpointerdown={pressBody}
   onmousedown={holdFocus}
 >
-  <!-- A pointer handle: with the keyboard, a selected box moves with the arrow keys and its menu opens with Shift+F10 -->
+  <!-- A pointer handle: with the keyboard, a selected box moves with the arrow keys, Shift+Left and Shift+Right set
+       its width, and its menu opens with Shift+F10 -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="grip" onpointerdown={pressGrip} oncontextmenu={gripMenu}>
     <span class="grip-handle" aria-hidden="true"></span>
@@ -223,8 +236,10 @@
     box-shadow: inset 0 0 0 1px var(--md-sys-color-outline-variant);
   }
 
-  /* Being typed in: lifted over any box it overlaps, so its own text is the one that reads */
-  .box:focus-within {
+  /* Being typed in: lifted over any box it overlaps, so its own text is the one that reads (a menu opened from its
+     text, rendered elsewhere, still counts) */
+  .box:focus-within,
+  .box.is-focused {
     box-shadow: inset 0 0 0 1px var(--md-sys-color-outline);
     background: var(--sheet);
   }
@@ -316,6 +331,7 @@
 
   .box:hover > .grip,
   .box:focus-within > .grip,
+  .box.is-focused > .grip,
   .box:focus > .grip,
   .box.is-sel > .grip {
     opacity: 1;

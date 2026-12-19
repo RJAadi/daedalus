@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { undo } from 'prosemirror-history';
 import { NodeSelection, TextSelection } from 'prosemirror-state';
 import { DEFAULT_SETTINGS, schema, type DocJSON } from '@daedalus/shared';
@@ -163,5 +163,66 @@ describe('the box editor', () => {
     editor.setSettings(DEFAULT_SETTINGS);
     expect(dom.getAttribute('spellcheck')).toBe('true');
     editor.destroy();
+  });
+});
+
+describe('Enter on a selected picture', () => {
+  const DIAGRAM = '01JDIAGRAM0000000000000000';
+  const ASSET = '01JASSET000000000000000000';
+
+  it('opens the diagram’s editor, and changes nothing in the text', async () => {
+    const openDiagram = vi.fn();
+    const mount = document.createElement('div');
+    document.body.append(mount);
+    const start: DocJSON = { type: 'doc', content: [{ type: 'diagram', attrs: { diagramId: DIAGRAM, displayWidth: null } }, { type: 'paragraph' }] };
+    const editor = createBoxEditor({ mount, doc: start, settings: DEFAULT_SETTINGS, services: { ...services, openDiagram }, onChange: () => {}, onFocus: () => {} });
+    try {
+      editor.view.dispatch(editor.view.state.tr.setSelection(NodeSelection.create(editor.view.state.doc, 0)));
+      const before = editor.view.state.doc;
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      expect(editor.view.someProp('handleKeyDown', (f) => f(editor.view, enter))).toBe(true);
+      expect(openDiagram).toHaveBeenCalledTimes(1);
+      expect(openDiagram.mock.calls[0][0]).toBe(DIAGRAM);
+      expect(editor.view.state.doc.eq(before)).toBe(true);
+    } finally {
+      editor.destroy();
+      mount.remove();
+    }
+  });
+
+  it('opens the image full size; Enter in the text still splits it', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+    const mount = document.createElement('div');
+    document.body.append(mount);
+    const start: DocJSON = {
+      type: 'doc',
+      content: [{ type: 'image', attrs: { assetId: ASSET, displayWidth: null, alt: 'Rack diagram' } }, { type: 'paragraph', content: [{ type: 'text', text: 'ab' }] }],
+    };
+    const editor = createBoxEditor({ mount, doc: start, settings: DEFAULT_SETTINGS, services, onChange: () => {}, onFocus: () => {} });
+    try {
+      editor.view.dispatch(editor.view.state.tr.setSelection(NodeSelection.create(editor.view.state.doc, 0)));
+      const enter = () => editor.view.someProp('handleKeyDown', (f) => f(editor.view, new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+      expect(enter()).toBe(true);
+      const viewer = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(viewer).not.toBeNull();
+      expect(viewer!.textContent).toContain('Rack diagram');
+      expect(editor.view.state.doc.childCount).toBe(2);
+      // In the text, Enter is a new paragraph as ever
+      editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, 3)));
+      expect(enter()).toBe(true);
+      expect(editor.view.state.doc.childCount).toBe(3);
+    } finally {
+      editor.destroy();
+      mount.remove();
+      document.querySelectorAll('.dialog, .portal-home').forEach((d) => d.remove());
+      vi.unstubAllGlobals();
+    }
   });
 });

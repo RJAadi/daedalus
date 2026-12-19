@@ -87,6 +87,16 @@ export function resizedTo(width: number, snapOn: boolean): number {
   return Math.min(COORD_MAX, Math.max(MIN_WIDTH, Math.round(snap(width, snapOn))));
 }
 
+/**
+ * A width set from the keyboard (Shift+Left and Shift+Right on a selected
+ * box): one grid step narrower or wider, onto the grid, with snapping on;
+ * a pixel with it off. 120 px at least.
+ */
+export function widened(width: number, dir: 1 | -1, snapOn: boolean): number {
+  const next = snapOn ? (dir > 0 ? Math.floor(width / SNAP) + 1 : Math.ceil(width / SNAP) - 1) * SNAP : Math.round(width) + dir;
+  return Math.min(COORD_MAX, Math.max(MIN_WIDTH, next));
+}
+
 /** Geometry as the server takes it. */
 export function fromGeometry(g: Geometry): Geometry {
   return {

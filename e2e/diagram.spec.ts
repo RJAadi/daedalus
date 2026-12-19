@@ -163,6 +163,20 @@ test('double-click reopens with the shape', async ({ page, api }) => {
   expect((await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).version).toBe(diagram.version);
 });
 
+test('Enter on a selected diagram opens its editor, and leaves the box as it was', async ({ page, api }) => {
+  const diagram = await seedDiagram(api);
+  const made = await openPage(page, api, 'Diagram Enter page', [diagramDoc(diagram.id)]);
+  await expectLoaded(previews(page));
+  await previews(page).click();
+  await page.keyboard.press('Enter');
+  await editorReady(page);
+  await drawio(page).getByRole('button', { name: 'Exit', exact: true }).click();
+  await expect(editor(page)).toHaveCount(0);
+  // Enter opened it: no paragraph took the diagram's place
+  const boxesNow = (await content(api, made.page.id)).boxes;
+  expect(boxesNow.map((b) => (b.doc.content ?? []).map((n) => (n as { type: string }).type))).toEqual([['diagram']]);
+});
+
 test('the diagram menu lists Edit, each download and Delete diagram, with no submenu', async ({ page, api }) => {
   const diagram = await seedDiagram(api);
   await openPage(page, api, 'Diagram menu', [diagramDoc(diagram.id)]);

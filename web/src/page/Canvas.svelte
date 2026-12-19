@@ -272,6 +272,7 @@
     <BoxFrame
       {box}
       selected={selection.has(box.id)}
+      focused={focusedId === box.id}
       dragging={dragging.has(box.id)}
       layer={layers.get(box.id) ?? 1}
       menuOpen={menuFor === box.id}

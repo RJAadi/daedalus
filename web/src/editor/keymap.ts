@@ -14,6 +14,8 @@
  *   typed before it, and after ```` ``` ```` makes a code block;
  *   Shift-Enter is a line break; Mod-Enter checks or unchecks a checklist item
  *   (in a code block it leaves the block);
+ * - Enter on a selected diagram opens its editor, on a selected image its
+ *   full-size view (`OPEN_FIGURE`, which the node views hear);
  * - Backspace straight after a Markdown shortcut undoes it, and at the start
  *   of a heading, list item or quote undoes that block;
  * - Mod-z undo, Mod-Shift-z and Mod-y redo.
@@ -30,7 +32,7 @@ import { undoInputRule } from 'prosemirror-inputrules';
 import { keymap } from 'prosemirror-keymap';
 import type { Schema } from 'prosemirror-model';
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list';
-import { Plugin, type Command, type EditorState } from 'prosemirror-state';
+import { NodeSelection, Plugin, type Command, type EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { isMac } from '../lib/keyboard.ts';
 import { codeBlockFromSelection, listKindAt, resetBlockAtStart, toggleTask } from './commands.ts';
@@ -72,14 +74,27 @@ function then(first: Command, rest: Command): Command {
   };
 }
 
+/** Asked of a picture's node view (its DOM element hears it): open it (a diagram's editor, an image full size). */
+export const OPEN_FIGURE = 'daedalus:open-figure';
+
+const FIGURES = new Set(['diagram', 'image']);
+
+/** Enter on a selected diagram or image: it opens; nothing in the text changes. */
+const openFigure: Command = (state, dispatch, view) => {
+  const sel = state.selection;
+  if (!(sel instanceof NodeSelection) || !FIGURES.has(sel.node.type.name)) return false;
+  if (dispatch && view) view.nodeDOM(sel.from)?.dispatchEvent(new CustomEvent(OPEN_FIGURE));
+  return true;
+};
+
 export function buildKeymap(schema: Schema, hooks: KeymapHooks): Plugin[] {
   const { nodes, marks } = schema;
   const items = [nodes.list_item, nodes.task_item];
 
-  const enter = then(
+  const enter = chainCommands(openFigure, then(
     autolinkOnEnter,
     chainCommands(newlineInCode, fenceOnEnter, splitListItem(nodes.list_item), splitListItem(nodes.task_item, { checked: false }), baseKeymap.Enter)
-  );
+  ));
 
   const keys: Record<string, Command> = {
     'Mod-z': undo,

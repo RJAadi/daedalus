@@ -4,7 +4,8 @@
  * preview through <img> only (DiagramFigure.svelte), from
  * `/api/diagrams/:id/preview.svg?v=<version>-<updatedAtMs>`: the version and
  * the save time, so a newer save (here, in another tab, a restore) loads a
- * new picture. A click selects it, a double-click or Edit opens the editor,
+ * new picture. A click selects it, a double-click, Edit or Enter (selected)
+ * opens the editor,
  * the corner handle sets its display width (an edit of the box, undone
  * with the box's undo), and Delete removes it from the box.
  *
@@ -19,6 +20,7 @@ import { mount, unmount } from 'svelte';
 import type { DiagramMeta, Id } from '@daedalus/shared';
 import { FigureState } from '../editor/Figure.svelte';
 import { api } from '../lib/api.ts';
+import { OPEN_FIGURE } from '../editor/keymap.ts';
 import DiagramFigure from './DiagramFigure.svelte';
 import type { DownloadFormat } from './download.ts';
 
@@ -104,6 +106,7 @@ export class DiagramView implements NodeView {
     this.dom.contentEditable = 'false';
     this.show();
     this.unwatch = host.index.watch(this.id, () => this.show());
+    this.dom.addEventListener(OPEN_FIGURE, () => host.edit(this.id));
     this.app = mount(DiagramFigure, {
       target: this.dom,
       props: {

@@ -25,7 +25,7 @@
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { ulid } from 'ulid';
-import type { Box, DiagramMeta, DocJSON, Geometry, Id, PageContent } from '@daedalus/shared';
+import { MIN_WIDTH, type Box, type DiagramMeta, type DocJSON, type Geometry, type Id, type PageContent } from '@daedalus/shared';
 import { api, ApiError, type BoxCreate } from '../lib/api.ts';
 import { docIsEmpty, EMPTY_DOC } from '../editor/createBoxEditor.ts';
 import { saver as appSaver, type BoxSink, type Saver } from '../sync/saver.svelte.ts';
@@ -488,6 +488,30 @@ export class PageBoxes {
       last.at = now;
     } else {
       const op: PageOp = { kind: 'move', before: live, after };
+      this.undoStack.push(op);
+      this.lastNudge = { op, ids: key, at: now };
+    }
+    live.forEach((b, i) => this.saver.queueGeometry(b, geometryOf(after[i])));
+  }
+
+  /**
+   * Set boxes' widths from the keyboard: `step` gets each one's width (a box
+   * without one set: the width it shows at) and gives the new one. Steps in
+   * a row are one op to undo, as nudges are.
+   */
+  widen(ids: Id[], step: (width: number) => number): void {
+    const live = ids.map((id) => this.boxes.get(id)).filter((b): b is Box => !!b);
+    if (!live.length) return;
+    const after = live.map((b) => ({ ...b, width: fromGeometry({ ...b, width: step(b.width ?? this.measure(b.id) ?? MIN_WIDTH) }).width }));
+    const key = `width ${[...ids].sort().join(' ')}`;
+    const now = Date.now();
+    const last = this.lastNudge;
+    for (const b of after) this.boxes.set(b.id, b);
+    if (last && last.ids === key && last.op === this.undoStack.peek() && now - last.at < NUDGE_JOIN_MS) {
+      last.op.after = after;
+      last.at = now;
+    } else {
+      const op: PageOp = { kind: 'resize', before: live, after };
       this.undoStack.push(op);
       this.lastNudge = { op, ids: key, at: now };
     }

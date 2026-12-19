@@ -650,3 +650,21 @@ describe('PageBoxes and the saver', () => {
     expect(model.boxes.get('a')?.x).toBe(16);
   });
 });
+
+describe('a width set from the keyboard', () => {
+  it('sets the width of each box, saves it, and steps in a row are one op to undo', async () => {
+    const model = await loaded(box('a', { width: 200 }), box('b'));
+    calls.geometry.mockImplementation(savedGeometry);
+    model.measure = (id) => (id === 'b' ? 150 : null);
+    model.widen(['a', 'b'], (w) => w + 8);
+    expect(model.boxes.get('a')!.width).toBe(208);
+    // A box without a set width starts from the width it shows at
+    expect(model.boxes.get('b')!.width).toBe(158);
+    model.widen(['a', 'b'], (w) => w + 8);
+    expect(model.boxes.get('a')!.width).toBe(216);
+    await vi.waitFor(() => expect(calls.geometry.mock.calls.some(([id, g]) => id === 'a' && g.width === 216)).toBe(true));
+    model.undo();
+    expect(model.boxes.get('a')!.width).toBe(200);
+    expect(model.boxes.get('b')!.width).toBeNull();
+  });
+});

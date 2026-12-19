@@ -56,7 +56,7 @@ Dropping files on an empty spot makes a box there holding them: images, and draw
 
 Hovering a box shows its grip, a thin bar along its top. Drag the grip to move the box. Positions snap to an 8 px grid; hold `Alt` while dragging to place it freely, or turn **Snap to grid** off in Settings → Editor. With the **Ruled** page background, a box made or moved snaps so its lines of text sit on the rules (24 px apart); boxes placed before Ruled was chosen stay where they are. `Escape` during a drag puts the box back. Near the edge of the view the page scrolls along.
 
-Drag the box's right edge to set its width (120 px at least). Height always follows the content. A box without a set width grows with its content up to 640 px and then wraps its text; a box that holds a code block or a diagram grows up to 1000 px, after which code scrolls sideways. A set width overrides both.
+Drag the box's right edge to set its width (120 px at least), or select the box and press `Shift+Right` or `Shift+Left` to widen or narrow it by a grid step (8 px; 1 px with **Snap to grid** off). Height always follows the content. A box without a set width grows with its content up to 640 px and then wraps its text; a box that holds a code block or a diagram grows up to 1000 px, after which code scrolls sideways. A set width overrides both.
 
 The page grows right and down to fit its boxes plus 400 px, and scrolls both ways. There is no zoom; use the browser's.
 
@@ -67,12 +67,15 @@ Boxes may overlap. The box being typed in is drawn on top; **Bring to front** an
 Click a box's grip to select it; `Shift`+click adds more boxes. With no box being typed in:
 
 - the arrow keys move the selected boxes one grid step (8 px); with the Ruled background, `Up` and `Down` move them a line (24 px);
+- `Shift+Right` and `Shift+Left` widen and narrow them by 8 px (1 px with snapping off); presses in quick succession undo as one step, as arrow moves do;
 - `Delete` or `Backspace` deletes them, with **Undo** in the snackbar;
 - `Enter` puts the caret in the selected box;
 - `Shift+F10` or the menu key opens its menu;
 - `Escape` clears the selection.
 
 The box menu (the button at the right end of the grip) has **Bring to front**, **Send to back** and **Delete box**.
+
+For screen readers, each box is named by its first line of text (or "Code: …", "Diagram", "Image: ‹alt text›" when it starts with one of those), and a selected box is described as selected. When the selection changes, a status line reads the keys that act on it.
 
 The snackbar's buttons can take focus while it shows. When it goes with focus on one of them, focus returns to where it was before (or to the page, if that is gone); a snackbar on its way out takes no focus and is not read.
 
@@ -193,7 +196,7 @@ The editor opens in a dialog over the page, with draw.io's own interface; its th
 
 ### In the page
 
-A diagram shows as its SVG preview, scaled to its display width. Click it to select it; drag the corner handle to resize it (the aspect ratio is kept). Double-click it, or **Edit** in the bar under it, to open the editor. Its menu (**Diagram options**) has **Edit**, **Download .drawio**, **Download .svg**, **Download .png** and **Delete diagram**; `Delete` with the diagram selected removes it too, and the box's undo brings it back.
+A diagram shows as its SVG preview, scaled to its display width. Click it to select it; drag the corner handle to resize it (the aspect ratio is kept). Double-click it, **Edit** in the bar under it, or `Enter` while it is selected, to open the editor. From the keyboard: in its box, the arrow keys move onto the diagram and select it. Its menu (**Diagram options**) has **Edit**, **Download .drawio**, **Download .svg**, **Download .png** and **Delete diagram**; `Delete` with the diagram selected removes it too, and the box's undo brings it back.
 
 In the dark theme the preview's colours follow the app's mode.
 
@@ -205,7 +208,7 @@ The diagram source (XML) and the preview are stored in the database; the preview
 
 Paste an image, drop an image file on a box or an empty spot, or use **Image** in the insert toolbar to pick a file. PNG, JPEG, GIF and WebP are taken, up to 25 MB each; the file's first bytes decide its type, not its name. Other files are refused with "Only PNG, JPEG, GIF and WebP images can be added."; larger ones with "Images can be up to 25 MB."
 
-An image goes in at its own width, scaled down to fit the box. A PNG that declares 144 DPI (as screenshots from a 2× display do) goes in at half its pixel width, one at 216 DPI at a third. Click an image to select it and drag its corner to resize it. Double-click it to open it full size. An image larger than the window is fitted to it, and a click switches between fitted and actual size, keeping the point clicked under the pointer; the bar's **Actual size** button shows the middle of the image. `Escape`, **Close** or a click outside closes the view.
+An image goes in at its own width, scaled down to fit the box. A PNG that declares 144 DPI (as screenshots from a 2× display do) goes in at half its pixel width, one at 216 DPI at a third. Click an image to select it and drag its corner to resize it. Double-click it, or press `Enter` while it is selected, to open it full size. An image larger than the window is fitted to it, and a click switches between fitted and actual size, keeping the point clicked under the pointer; the bar's **Actual size** button shows the middle of the image. `Escape`, **Close** or a click outside closes the view.
 
 Each image is stored once, by the SHA-256 of its bytes, in the data directory's `assets/` folder.
 
@@ -285,6 +288,7 @@ On the page, with no box being typed in:
 | Keys | Action |
 |---|---|
 | Arrow keys | Move the selected boxes 8 px (`Up` and `Down` 24 px with the Ruled background) |
+| `Shift+Right`, `Shift+Left` | Widen, narrow the selected boxes 8 px (1 px with snapping off) |
 | `Delete`, `Backspace` | Delete the selected boxes (Undo in the snackbar) |
 | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo, redo page operations |
 | `Enter` | Type in the selected box |
@@ -303,6 +307,7 @@ In a box:
 | `Ctrl+Alt+C` | Code block from the selection or line |
 | `Alt+F10` | Focus the format bar |
 | `Ctrl+Enter` | Check or uncheck a checklist item; in a code block, leave it |
+| `Enter` on a selected diagram or image | Open the diagram's editor, or the image's full-size view |
 | `Shift+Enter` | Line break |
 | `Tab`, `Shift+Tab` | Nest, lift a list item; in a code block, indent, outdent |
 | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo, redo in the box |

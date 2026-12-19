@@ -122,3 +122,18 @@ describe('box geometry', () => {
     expect(stackOrder(boxes)).toEqual(['b', 'a', 'c']);
   });
 });
+
+describe('a width set from the keyboard', () => {
+  it('goes a grid step at a time onto the grid (snap on), a pixel at a time (snap off), never under 120 px', async () => {
+    const { widened } = await import('../src/page/geometry.ts');
+    expect(widened(200, 1, true)).toBe(208);
+    expect(widened(200, -1, true)).toBe(192);
+    // Off the grid: to the next grid line that way
+    expect(widened(203, 1, true)).toBe(208);
+    expect(widened(203, -1, true)).toBe(200);
+    expect(widened(200, 1, false)).toBe(201);
+    expect(widened(200.6, -1, false)).toBe(200);
+    expect(widened(124, -1, true)).toBe(120);
+    expect(widened(120, -1, false)).toBe(120);
+  });
+});

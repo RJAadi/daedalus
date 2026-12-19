@@ -142,6 +142,18 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* Read by assistive tech, not shown (live regions that say what the screen already shows) */
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--md-sys-color-on-surface) 22%, transparent) transparent;

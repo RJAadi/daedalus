@@ -335,6 +335,20 @@ test('viewer opens and closes', async ({ page, api }) => {
   await expect(images(page)).toHaveCount(1);
 });
 
+test('Enter on a selected image opens the viewer; Escape gives focus back to the box', async ({ page, api }) => {
+  await openApp(page);
+  const asset = await seedImage(page, api, 400, 300);
+  const made = await openPage(page, api, 'Image Enter page', [imageDoc(asset.id, 300)]);
+  await expectLoaded(images(page));
+  await images(page).click();
+  await page.keyboard.press('Enter');
+  await expect(viewer(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(viewer(page)).toHaveCount(0);
+  await expect(boxes(page).first().locator('.ProseMirror')).toBeFocused();
+  expect((await serverBoxes(api, made.id)).map((b) => nodeTypes(b.doc))).toEqual([['image']]);
+});
+
 /** A PNG with a pHYs chunk at these pixels per metre (macOS writes 5669, 144 DPI, for a Retina screenshot), as base64. */
 function withDensity(b64: string, perMetre: number): string {
   const png = Buffer.from(b64, 'base64');

@@ -375,6 +375,52 @@ test('the title saves as typed, and a rename from elsewhere waits until it is le
   await expect(page.getByRole('heading', { level: 1, name: 'Untitled page' })).toBeVisible();
 });
 
+test('a box is named by its first line and says when it is selected; the keys are said too', async ({ page, api }) => {
+  const { ids } = await openPage(page, api, 'Named boxes', [
+    { x: 16, y: 16, text: 'Rotate the SA keys' },
+    { x: 16, y: 200, text: 'Check the pods' },
+  ]);
+  await expect(page.getByRole('group', { name: 'Rotate the SA keys', exact: true })).toHaveAttribute('aria-roledescription', 'box');
+  await expect(boxById(page, ids[1])).toHaveAccessibleName('Check the pods');
+  const status = page.locator('.sheet-scroll ~ [role="status"]');
+  await expect(status).toHaveText('');
+
+  // Selected from its text with Escape: described as selected, and the status says what the keys do
+  await boxById(page, ids[0]).locator('.ProseMirror').click();
+  await page.keyboard.press('Escape');
+  await expect(boxById(page, ids[0])).toBeFocused();
+  await expect(boxById(page, ids[0])).toHaveAccessibleDescription('Selected');
+  await expect(status).toHaveText('Box selected. Arrows move it, Shift+Left and Shift+Right change its width, Enter edits it, Delete removes it.');
+  await expect(boxById(page, ids[1])).toHaveAccessibleDescription('');
+  await page.keyboard.press('Escape');
+  await expect(status).toHaveText('');
+  await expect(boxById(page, ids[0])).toHaveAccessibleDescription('');
+});
+
+test('Shift+Left and Shift+Right set a selected box’s width a grid step at a time; a pixel with snapping off', async ({ page, api }) => {
+  const { page: p, ids } = await openPage(page, api, 'Keyboard widths', [{ x: 16, y: 16, width: 240, text: 'Wider and narrower' }]);
+  const box = boxById(page, ids[0]);
+  await box.locator('.ProseMirror').click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(async () => (await serverBox(api, ids[0], p.id))?.width).toBe(256);
+  await expect.poll(async () => Math.round((await box.boundingBox())!.width)).toBe(256);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect.poll(async () => (await serverBox(api, ids[0], p.id))?.width).toBe(248);
+  // The place stays; the height follows the text
+  expect((await serverBox(api, ids[0], p.id))?.x).toBe(16);
+  // Steps in a row are one undo
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await serverBox(api, ids[0], p.id))?.width).toBe(240);
+
+  await api.patchSettings({ editor: { snap: false } });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains('box'))).toBe(true);
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(async () => (await serverBox(api, ids[0], p.id))?.width).toBe(241);
+  await api.patchSettings({ editor: { snap: true } });
+});
+
 test('a box deleted from the keyboard: the snackbar takes no focus once gone, and focus on it goes back', async ({ page, api }) => {
   const { ids } = await openPage(page, api, 'Snackbar focus', [
     { x: 16, y: 16, text: 'Goes' },

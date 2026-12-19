@@ -6,10 +6,15 @@
   Keys on the canvas (when no box is being typed in):
   - arrows nudge the selected boxes one grid step (8 px); with the Ruled
     background (and snapping on), Up and Down go a line (24 px), onto the rules;
+  - Shift+Left and Shift+Right make them narrower and wider, a grid step at a
+    time onto the grid (a pixel with snapping off), 120 px at least;
   - Delete (or Backspace) deletes them, with "Undo" in the snackbar;
   - Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) undo and redo page operations;
   - Enter types in the selected box; Shift+F10 or the menu key opens its menu;
   - Escape deselects.
+  A polite status says what is selected and what the keys do with it.
+  Inside a box, Enter on a selected diagram opens its editor, and on a
+  selected image its full-size view (editor/keymap.ts).
   Inside a box, Escape leaves it (it stays selected), and Ctrl+Z is the
   text's own undo. The app's chords (Ctrl+Alt+N, Ctrl+\, Ctrl+E, …) are not
   taken here.
@@ -134,7 +139,7 @@
   import Canvas from './Canvas.svelte';
   import PageHeader from './PageHeader.svelte';
   import { PageBoxes } from './boxes.svelte.ts';
-  import { nudged, pointToBox } from './geometry.ts';
+  import { nudged, pointToBox, widened } from './geometry.ts';
   import { centrePlacement } from './placement.ts';
   import { Selection } from './selection.svelte.ts';
 
@@ -531,6 +536,14 @@
     snackbar.show({ text: n > 1 ? `${n} boxes deleted` : 'Box deleted', action: { label: 'Undo', run: () => model.undoOp(op) } });
   }
 
+  /** What is selected, and what the keys do with it: said politely as it changes. */
+  const selectionStatus = $derived.by(() => {
+    const n = [...selection.ids].filter((id) => model.boxes.has(id)).length;
+    if (!n) return '';
+    if (n === 1) return 'Box selected. Arrows move it, Shift+Left and Shift+Right change its width, Enter edits it, Delete removes it.';
+    return `${n} boxes selected. Arrows move them, Shift+Left and Shift+Right change their width, Delete removes them.`;
+  });
+
   // ---- The box menu ----
 
   function openMenu(id: Id, anchor: HTMLElement, at?: { x: number; y: number }) {
@@ -589,6 +602,14 @@
       if (!selected.length) return;
       e.preventDefault();
       model.nudge(selected, (b) => nudged(b, arrow[0], arrow[1], ruled));
+      return;
+    }
+    // Shift+Left / Shift+Right: the width (the height follows the content)
+    if (arrow && e.shiftKey && arrow[0]) {
+      if (!selected.length) return;
+      e.preventDefault();
+      const dir = arrow[0] as 1 | -1;
+      model.widen(selected, (w) => widened(w, dir, snapOn));
       return;
     }
     switch (e.key) {
@@ -753,6 +774,8 @@
     />
   </div>
 </div>
+
+<p class="vh" role="status" aria-live="polite">{selectionStatus}</p>
 
 <FormatBar editor={formatEditor} bounds={scroller} />
 

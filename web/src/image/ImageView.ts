@@ -4,8 +4,8 @@
  * figure (editor/Figure.svelte): at its own size, scaled down to fit the
  * box, or at the display width the corner handle set (an edit of the box,
  * undone with the box's undo). A click selects it and Delete removes it, as
- * any selected node; a double-click opens it full size (Viewer.svelte), and
- * Escape closes that.
+ * any selected node; a double-click, or Enter while it is selected, opens it
+ * full size (Viewer.svelte), and Escape closes that.
  */
 
 import type { Node as PmNode } from 'prosemirror-model';
@@ -13,6 +13,7 @@ import type { EditorView, NodeView } from 'prosemirror-view';
 import { mount, unmount } from 'svelte';
 import type { Id } from '@daedalus/shared';
 import Figure, { FigureState } from '../editor/Figure.svelte';
+import { OPEN_FIGURE } from '../editor/keymap.ts';
 import { api } from '../lib/api.ts';
 import Viewer from './Viewer.svelte';
 
@@ -36,6 +37,7 @@ export class ImageView implements NodeView {
     this.dom.className = 'image';
     this.dom.contentEditable = 'false';
     this.show();
+    this.dom.addEventListener(OPEN_FIGURE, () => this.open());
     this.app = mount(Figure, {
       target: this.dom,
       props: { state: this.figure, icon: 'image', onresize: (width: number) => this.setWidth(width), onopen: () => this.open() },
