@@ -25,7 +25,9 @@
   - Exit (draw.io's, Escape, the scrim) with unsaved changes asks "Discard
     changes to this diagram?" (Discard / Keep editing), the app's confirm.
   - No editor within 15 s: "The diagram editor didn't load." with Retry and
-    Close; nothing is made or changed.
+    Close; nothing is made or changed. The diagram itself not loaded: "This
+    diagram was deleted." with Close only (404), else "Couldn't load the
+    diagram." with Retry and Close.
   - A save the server refuses (over 10 MB) or that can't reach it says so
     above the editor; the editor stays open with the changes.
 -->
@@ -84,6 +86,9 @@
   let notice = $state<string | null>(null);
   let frame = $state<HTMLIFrameElement | null>(null);
   let retryButton = $state<HTMLButtonElement>();
+  let closeButton = $state<HTMLButtonElement>();
+  /** What did not load, once the phase is 'failed': draw.io, the diagram, or the diagram is gone (404). */
+  let failure = $state<'editor' | 'diagram' | 'gone'>('editor');
   let restoreButton = $state<HTMLButtonElement>();
   /** The last saved version, for the Restore question: its preview and when it was saved. */
   let saved = $state<{ url: string; at: string } | null>(null);
@@ -141,8 +146,9 @@
       if (closed) return;
       if (error instanceof ApiError && error.status === 401) return;
       console.warn('Couldn’t open the diagram', error);
+      failure = error instanceof ApiError && error.status === 404 ? 'gone' : 'diagram';
       phase = 'failed';
-      void tick().then(() => retryButton?.focus());
+      void tick().then(() => (failure === 'gone' ? closeButton : retryButton)?.focus());
     }
   }
 
@@ -210,6 +216,7 @@
           else close();
           break;
         case 'failed':
+          failure = 'editor';
           phase = 'failed';
           void tick().then(() => retryButton?.focus());
           break;
@@ -434,11 +441,13 @@
       </div>
     {:else if phase === 'failed'}
       <div class="de-state" role="alert">
-        <Icon name="cloud_alert" size={32} />
-        <p>The diagram editor didn’t load.</p>
+        <Icon name={failure === 'gone' ? 'delete' : 'cloud_alert'} size={32} />
+        <p>{failure === 'gone' ? 'This diagram was deleted.' : failure === 'diagram' ? 'Couldn’t load the diagram.' : 'The diagram editor didn’t load.'}</p>
         <div class="de-actions">
-          <Button variant="text" onclick={close}>Close</Button>
-          <Button variant="tonal" icon="restart_alt" bind:el={retryButton} onclick={retry}>Retry</Button>
+          <Button variant={failure === 'gone' ? 'tonal' : 'text'} bind:el={closeButton} onclick={close}>Close</Button>
+          {#if failure !== 'gone'}
+            <Button variant="tonal" icon="restart_alt" bind:el={retryButton} onclick={retry}>Retry</Button>
+          {/if}
         </div>
       </div>
     {/if}

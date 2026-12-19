@@ -103,6 +103,44 @@ async function open(
   return { ...on, posted, send, save, status };
 }
 
+describe('a diagram that can’t be opened', () => {
+  it('deleted (404): says so, with only Close, focused', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    diagrams.get.mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+    const on = { oninsert: vi.fn(), onconflict: vi.fn(), onsaved: vi.fn(), onclose: vi.fn() };
+    render(DiagramEditor, { props: { mode: 'light', id: 'D1', ...on } });
+    const alert = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('.de-state[role="alert"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(alert.querySelector('p')?.textContent).toBe('This diagram was deleted.');
+    const buttons = Array.from(alert.querySelectorAll('button')).map((b) => b.textContent?.trim());
+    expect(buttons).toEqual(['Close']);
+    await tick();
+    expect(document.activeElement?.textContent?.trim()).toBe('Close');
+    expect(document.querySelector('iframe')).toBeNull();
+  });
+
+  it('not loaded for another reason (the server unreachable): says the diagram didn’t load, with Close and Retry', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    diagrams.get.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(full('D1', 1));
+    const on = { oninsert: vi.fn(), onconflict: vi.fn(), onsaved: vi.fn(), onclose: vi.fn() };
+    render(DiagramEditor, { props: { mode: 'light', id: 'D1', ...on } });
+    const alert = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('.de-state[role="alert"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(alert.querySelector('p')?.textContent).toBe('Couldn’t load the diagram.');
+    const buttons = Array.from(alert.querySelectorAll('button'));
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(['Close', 'Retry']);
+    buttons[1].click();
+    await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
+    expect(diagrams.get).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the diagram editor’s saves', () => {
   it('a save over a newer version: the copy is made, and the original’s draft from here goes', async () => {
     diagrams.get.mockResolvedValue(full('D1', 1, XML));

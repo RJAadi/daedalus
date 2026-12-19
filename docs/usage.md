@@ -193,14 +193,14 @@ The editor opens in a dialog over the page, with draw.io's own interface; its th
 
 - **Save** stores the diagram and its SVG preview and keeps editing. **Save & Exit** saves and closes. **Exit** (also `Escape` or a click outside the dialog) with unsaved changes asks "Discard changes to this diagram?" (**Discard** or **Keep editing**).
 - While the editor is open, its changes are kept as a draft, 2 s after they pause and at once when the tab closes. Opening a diagram that has a draft asks "Restore unsaved diagram changes?" (**Restore** or **Discard**), under a preview of the last saved version and the time it was saved; **Discard** keeps that version. For a new diagram it says when the changes are from, and that **Discard** removes the diagram, as it was never saved. A new diagram's draft is kept in this browser until its first save, and the page offers it back when it next opens.
-- If the editor doesn't load within 15 s, the dialog says "The diagram editor didn’t load." with **Retry** and **Close**. Nothing is made or changed.
+- If the editor doesn't load within 15 s, the dialog says "The diagram editor didn’t load." with **Retry** and **Close**. Nothing is made or changed. If the diagram itself can't be fetched it says "Couldn’t load the diagram." (with **Retry**), or "This diagram was deleted." with **Close** only when the server no longer has it.
 - A save the server refuses (over 10 MB) or that can't reach it is reported above the editor, which stays open with the changes.
 
 ### In the page
 
 A diagram shows as its SVG preview, scaled to its display width. Click it to select it; drag the corner handle to resize it (the aspect ratio is kept). Double-click it, **Edit** in the bar under it, or `Enter` while it is selected, to open the editor. From the keyboard: in its box, the arrow keys move onto the diagram and select it. Its menu (**Diagram options**) has **Edit**, **Download .drawio**, **Download .svg**, **Download .png** and **Delete diagram**; `Delete` with the diagram selected removes it too, and the box's undo brings it back.
 
-In the dark theme the preview's colours follow the app's mode.
+In the dark theme the preview's colours follow the app's mode. A preview that can't be fetched shows a frame saying "Couldn’t load the diagram."; an image, "Couldn’t load the image.", in the box and in the full-size view alike.
 
 Search finds the text labels of diagrams. If a save meets a newer version saved elsewhere (another tab), it isn't lost: it goes on as a new diagram in a conflicting copy of the box (see [Saving and other tabs](#saving-and-other-tabs)).
 
@@ -233,6 +233,8 @@ Pages in Trash are not searched.
 `Ctrl+F` on an open page, or **Find on page** in the page menu, opens the find bar in the sheet bar, where the insert tools were (they come back when it closes); it covers neither the title nor the page. It searches the page's boxes, text and code alike, case-insensitive, including code lines that are not drawn yet (the browser's own find can't see those). It shows the count ("2 of 7", or "No matches"); `Enter` and `Shift+Enter` go to the next and previous match, and `Escape` closes it. It opens on the text selected on the page, when that is a short piece of one line. With no page open, `Ctrl+F` is the browser's.
 
 ## Saving and other tabs
+
+If the app can't load at all, it says why: "Couldn’t load Daedalus", then "Can’t reach the server." or "The server answered with an error." with the error code on a line of its own (for example "Error 500 · internal_error"), and **Retry**.
 
 There is no Save button. A box saves a moment after typing stops (600 ms) and when it loses focus; moves and resizes save on drop; titles save as typed. The status in the top bar reads **Saving…**, **Saved**, **Offline** (the server can't be reached; changes wait and go when it is back. The app tries again after a pause that grows from 1 s to 30 s, and at once when the browser's network comes back or the tab is shown again) or **Not saved** (the server refused a box: a note on the box's top edge says why, for example "This box is too large to save (5 MB limit).").
 

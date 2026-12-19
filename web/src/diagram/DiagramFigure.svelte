@@ -23,6 +23,7 @@
 
 <script lang="ts">
   import Figure, { type FigureState } from '../editor/Figure.svelte';
+  import { DIAGRAM_FAILED } from '../editor/figureWords.ts';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import Menu, { type MenuEntry } from '../ui/Menu.svelte';
@@ -48,7 +49,7 @@
   ];
 </script>
 
-<Figure state={figure} icon="schema" onresize={(width) => actions.resize(width)} onopen={() => actions.edit()}>
+<Figure state={figure} icon="schema" failed={DIAGRAM_FAILED} onresize={(width) => actions.resize(width)} onopen={() => actions.edit()}>
   <div class="dg-tools" class:is-open={menuOpen} role="toolbar" aria-label="Diagram">
     <Button variant="tonal" small icon="edit" onclick={() => actions.edit()}>Edit</Button>
     <button

@@ -8,7 +8,8 @@
   the handle stays under the pointer, and the width kept is the width shown.
   Wider than that is the box's own right edge. A double-click on the picture
   opens it (`onopen`). A picture that can't be fetched shows as a quiet
-  frame saying so, with the kind's icon (`icon`), until its address changes.
+  frame saying so (`failed`, figureWords.ts), with the kind's icon (`icon`),
+  until its address changes.
 
   `children` floats with it (the diagram's tools); the node view keeps
   `state` up to date and does what `onresize` and `onopen` ask.
@@ -37,6 +38,8 @@
     state: FigureState;
     /** The kind's icon, for a picture that didn't load. */
     icon: string;
+    /** What a picture that didn't load says (figureWords.ts). */
+    failed: string;
     /** A new display width, from the corner handle. */
     onresize: (width: number) => void;
     /** A double-click on the picture. */
@@ -44,7 +47,7 @@
     children?: Snippet;
   }
 
-  let { state: figure, icon, onresize, onopen, children }: Props = $props();
+  let { state: figure, icon, failed, onresize, onopen, children }: Props = $props();
 
   let img = $state<HTMLImageElement>();
   let broken = $state(false);
@@ -115,9 +118,9 @@
 <div class="fig" class:is-selected={figure.selected} class:is-sizing={sizing !== null}>
   <div class="fig-frame">
     {#if broken}
-      <p class="fig-broken" role="img" aria-label="{figure.alt} didn’t load">
+      <p class="fig-broken" role="img" aria-label={failed}>
         <Icon name={icon} size={24} />
-        <span>{figure.alt} didn’t load</span>
+        <span>{failed}</span>
       </p>
     {:else}
       <img

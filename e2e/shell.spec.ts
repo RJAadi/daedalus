@@ -88,6 +88,26 @@ test('light/dark follows the setting', async ({ page, api }) => {
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
 });
 
+test('a first load that fails says why, in words, with the code on a line of its own; Retry loads it', async ({ page }) => {
+  // The server answers with an error
+  await page.route('**/api/bootstrap', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"internal_error"}' }));
+  await page.goto('/');
+  const alert = page.getByRole('alert');
+  await expect(alert).toBeVisible();
+  await expect(alert.locator('p')).toHaveText(['Couldn’t load Daedalus', 'The server answered with an error.', 'Error 500 · internal_error']);
+
+  // Not reached at all
+  await page.unroute('**/api/bootstrap');
+  await page.route('**/api/bootstrap', (route) => route.abort('connectionrefused'));
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect(alert.locator('p')).toHaveText(['Couldn’t load Daedalus', 'Can’t reach the server.']);
+
+  await page.unroute('**/api/bootstrap');
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.locator('.shell[data-live]')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+});
+
 test('the network back after a long drop: Offline goes at once, not after the pause the retries had grown to', async ({ page, context, server }) => {
   await openApp(page);
   const status = page.getByRole('banner').getByRole('status');

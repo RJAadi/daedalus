@@ -13,6 +13,7 @@ import type { EditorView, NodeView } from 'prosemirror-view';
 import { mount, unmount } from 'svelte';
 import type { Id } from '@daedalus/shared';
 import Figure, { FigureState } from '../editor/Figure.svelte';
+import { IMAGE_FAILED } from '../editor/figureWords.ts';
 import { OPEN_FIGURE } from '../editor/keymap.ts';
 import { api } from '../lib/api.ts';
 import Viewer from './Viewer.svelte';
@@ -40,7 +41,7 @@ export class ImageView implements NodeView {
     this.dom.addEventListener(OPEN_FIGURE, () => this.open());
     this.app = mount(Figure, {
       target: this.dom,
-      props: { state: this.figure, icon: 'image', onresize: (width: number) => this.setWidth(width), onopen: () => this.open() },
+      props: { state: this.figure, icon: 'image', failed: IMAGE_FAILED, onresize: (width: number) => this.setWidth(width), onopen: () => this.open() },
     });
   }
 

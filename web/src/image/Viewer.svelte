@@ -9,6 +9,7 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { IMAGE_FAILED } from '../editor/figureWords.ts';
   import Dialog from '../ui/Dialog.svelte';
   import Icon from '../ui/Icon.svelte';
   import IconButton from '../ui/IconButton.svelte';
@@ -88,7 +89,7 @@
       {#if broken}
         <p class="iv-broken" role="status">
           <Icon name="image" size={32} />
-          Couldn’t load the image.
+          {IMAGE_FAILED}
         </p>
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->

@@ -106,10 +106,10 @@
     else start();
   });
 
-  /** What went wrong with a load, in a few words. */
-  function loadFailure(error: unknown): string {
-    if (error instanceof ApiError) return `The server answered ${error.status} (${error.code}).`;
-    return 'The server can’t be reached.';
+  /** What went wrong with a load: the cause in words, and the server's code (when it answered) for a line of its own. */
+  function loadFailure(error: unknown): { cause: string; code: string | null } {
+    if (error instanceof ApiError) return { cause: 'The server answered with an error.', code: `Error ${error.status} · ${error.code}` };
+    return { cause: 'Can’t reach the server.', code: null };
   }
 
   /** Go live: the stream opens, and its first open loads the tree. */
@@ -493,7 +493,9 @@
 {:else if loadError}
   <div class="loading">
     <div class="load-failed" role="alert">
-      <p>Couldn’t load Daedalus. {loadError}</p>
+      <p class="lf-title">Couldn’t load Daedalus</p>
+      <p>{loadError.cause}</p>
+      {#if loadError.code}<p class="lf-code">{loadError.code}</p>{/if}
       <Button variant="filled" onclick={retry}>Retry</Button>
     </div>
   </div>
@@ -648,9 +650,26 @@
   .load-failed {
     display: grid;
     justify-items: center;
-    gap: 16px;
+    gap: 4px;
     max-width: 40ch;
     text-align: center;
     color: var(--md-sys-color-on-surface);
+  }
+
+  .load-failed p {
+    margin: 0;
+  }
+
+  .lf-title {
+    font: 500 22px/28px var(--font-ui);
+  }
+
+  .lf-code {
+    font: 400 14px/20px var(--font-ui);
+    color: var(--md-sys-color-on-surface-3);
+  }
+
+  .load-failed :global(.btn) {
+    margin-top: 16px;
   }
 </style>
