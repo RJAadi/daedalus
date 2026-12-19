@@ -17,7 +17,8 @@
   The sheet bar ends in the page menu (Page options): Find on page, Move to…,
   Change date and time, and Delete page, the same actions as the page list's
   row menu and the date under the title, so they are there with the
-  navigation hidden too. With no page to show, the sheet says what is empty
+  navigation hidden too. Find on page opens in this row, in the insert
+  tools' place. With no page to show, the sheet says what is empty
   ("Networking has no pages yet") and offers its first page, section or
   notebook.
 
@@ -555,6 +556,11 @@
 
   .sheet-bar.is-scrolled {
     box-shadow: 0 1px 0 var(--md-sys-color-outline-variant);
+  }
+
+  /* Find on page takes the insert tools' place in the row while it is open */
+  .sheet:has(:global(.find-bar)) .sheet-bar :global(.insert) {
+    display: none;
   }
 
   .spacer {

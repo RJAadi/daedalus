@@ -1,7 +1,9 @@
 <!--
-  Find on the page (Ctrl+F, ⌘F on a Mac): a bar at the top right of the page
-  with "Find on page", the count ("2 of 7", or "No matches") and the previous,
-  next and close buttons. The browser's own find can't see code lines
+  Find on the page (Ctrl+F, ⌘F on a Mac): a bar in the sheet bar's row, in
+  the insert tools' place (the sheet hides them while it is open) and before
+  the page menu, so it covers neither the title nor a box. It holds "Find on
+  page", the count ("2 of 7", or "No matches") and the previous, next and
+  close buttons. The browser's own find can't see code lines
   CodeMirror hasn't drawn, so this one goes through the boxes' documents
   (find.ts): text and code alike, case-insensitive, in page order.
 
@@ -263,15 +265,17 @@
 {/if}
 
 <style>
+  /* In the sheet bar's row (56 px high): its 12 px end padding, the page menu's 40 px button and the row's 8 px gap
+     to the right, the panel button's room to the left */
   .find-bar {
     position: absolute;
-    top: 64px;
-    right: 16px;
+    top: 4px;
+    right: 60px;
     z-index: 5;
     display: flex;
     align-items: center;
     gap: 2px;
-    width: min(440px, calc(100% - 32px));
+    width: min(440px, calc(100% - 120px));
     height: 48px;
     padding: 0 4px 0 16px;
     border-radius: var(--shape-full);

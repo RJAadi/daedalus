@@ -31,8 +31,8 @@
   file dropped on an empty spot becomes a box there holding it, as a diagram
   file does (editor/incoming.ts tells them apart).
 
-  Find on the page (search/FindBar.svelte): Ctrl+F opens it over the page
-  (`openFind`); a search result opened on this page comes here once its
+  Find on the page (search/FindBar.svelte): Ctrl+F opens it in the sheet
+  bar's row (`openFind`); a search result opened on this page comes here once its
   boxes are in (search/jump.ts) and finds there.
 
   A page that went to Trash while open here stays open with "This page is in

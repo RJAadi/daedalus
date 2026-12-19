@@ -160,6 +160,36 @@ test('scope chips narrow results', async ({ page, api }) => {
   await expect(page.getByRole('button', { name: 'Search notes' })).toBeFocused();
 });
 
+test('the find bar sits in the sheet bar, in the insert tools’ place, clear of a long title and the page', async ({ page, api }) => {
+  const boot = await api.bootstrap();
+  const section = boot.sections[0];
+  const title = 'Workload identity federation between service accounts and the cloud: the whole checklist, step by step';
+  const made = await makePage(api, section.id, title, [{ x: 600, y: 8, doc: textDoc('A wombat at the top right.') }]);
+  await openPage(page, section, made);
+  const bar = page.locator('.sheet-bar');
+  const insert = bar.getByRole('toolbar', { name: 'Insert' });
+  await expect(insert).toBeVisible();
+
+  await page.keyboard.press('Control+f');
+  await expect(findInput(page)).toBeFocused();
+  await page.keyboard.type('wombat');
+  await expect(findBar(page)).toContainText('1 of 1');
+  const rect = (sel: string) => page.locator(sel).first().evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+  const [find, row, heading, scroll] = await Promise.all([rect('.find-bar'), rect('.sheet-bar'), rect('.page h1'), rect('.sheet-scroll')]);
+  // In the sheet bar's row, above the scrolling page, so it covers neither the title nor a box
+  expect(find.top).toBeGreaterThanOrEqual(row.top);
+  expect(find.bottom).toBeLessThanOrEqual(row.bottom);
+  expect(find.bottom).toBeLessThanOrEqual(scroll.top);
+  expect(find.bottom).toBeLessThanOrEqual(heading.top);
+  // The insert tools give it their place; the page menu stays at the end of the row
+  await expect(insert).toBeHidden();
+  const more = await page.getByRole('button', { name: 'Page options' }).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+  expect(find.right).toBeLessThanOrEqual(more.left);
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(insert).toBeVisible();
+});
+
 test('Ctrl+F steps to a match inside an offscreen code block', async ({ page, api }) => {
   const boot = await api.bootstrap();
   const section = boot.sections[0];
