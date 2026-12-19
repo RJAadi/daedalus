@@ -1,8 +1,9 @@
 <!--
   Settings → About: the version and the draw.io version, where the data lives
   on the server and how big the database and the assets are, what is in it,
-  and the licences, as text bundled with the app. When those details can't be
-  loaded, the version the app loaded with still shows.
+  and the licences, as text bundled with the app, with a link to the build's
+  licence file of every bundled package (THIRD-PARTY-LICENSES.txt). When those
+  details can't be loaded, the version the app loaded with still shows.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -12,7 +13,7 @@
   import Button from '../../ui/Button.svelte';
   import Icon from '../../ui/Icon.svelte';
   import { snackbar } from '../../ui/snackbar.svelte.ts';
-  import { COMPONENTS, LICENCES } from '../licences.ts';
+  import { COMPONENTS, LICENCES, THIRD_PARTY_FILE } from '../licences.ts';
 
   let about = $state<About | null>(null);
   let loadFailed = $state(false);
@@ -109,12 +110,16 @@
           <p class="ab-text">{l.text}</p>
         </details>
       {/each}
+      <p class="st-hint ab-all">
+        Every package bundled into the web app, with its version and its own licence files:
+        <a href={THIRD_PARTY_FILE} target="_blank" rel="noopener">THIRD-PARTY-LICENSES.txt</a>
+      </p>
     </div>
   </div>
 </section>
 
 <style>
-  /* The sheet is a raised surface: primary as it reads there (4.5:1 in dark mode too), for Copy and the licence names */
+  /* The sheet is a raised surface: primary as it reads there (4.5:1 in dark mode too), for Copy, the licence names and the link */
   .ab-dir,
   .ab-texts {
     --md-sys-color-primary: var(--primary-raised);
@@ -175,6 +180,10 @@
     gap: 2px;
     width: 100%;
     max-width: 640px;
+  }
+
+  .ab-all {
+    margin: 8px 12px 0;
   }
 
   summary {

@@ -74,6 +74,6 @@ npm run dev         # server on :4790 (data in ./data-dev) and the Vite dev serv
 
 ## Licence
 
-MIT; see [LICENSE](LICENSE). Third-party components and their licences are listed in [NOTICE](NOTICE) and in Settings → About.
+MIT; see [LICENSE](LICENSE). Third-party components and their licences are listed in [NOTICE](NOTICE) and in Settings → About, and the full Apache License 2.0 is in [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt). The web build also writes `THIRD-PARTY-LICENSES.txt` beside the app: every npm package bundled into the web app, with its version and the licence files it ships. The Docker image has all of these in `/app/licenses/`.
 
 draw.io is under the Apache License 2.0. Its icon sets and stencil libraries carry an extra term, in their `LICENSE` files: they "may not be used as software assets in, distributed for use with, or incorporated into Atlassian products or products distributed through the Atlassian marketplace or plugin ecosystem, without explicit written permission". The term does not apply to diagrams made with the software (exported images or documents).

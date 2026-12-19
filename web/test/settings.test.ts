@@ -418,6 +418,20 @@ describe('About', () => {
     }
   });
 
+  it('shows the whole Apache License, the new rows, and links the build’s licence file of every bundled package', async () => {
+    render(About);
+    for (const name of ['TensorFlow.js (inside vscode-languagedetection)', 'guesslang (its detection model)']) {
+      expect(screen.getByRole('row', { name: new RegExp(name.replace(/[().]/g, '\\$&')) }), name).toBeTruthy();
+    }
+    const apache = screen.getByText('Apache License 2.0', { selector: 'summary' }).closest('details')!;
+    expect(apache.querySelector('.ab-text')!.textContent).toContain('END OF TERMS AND CONDITIONS');
+    const link = screen.getByRole('link', { name: 'THIRD-PARTY-LICENSES.txt' });
+    expect(link.getAttribute('href')).toBe('/THIRD-PARTY-LICENSES.txt');
+    expect(link.closest('p')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      'Every package bundled into the web app, with its version and its own licence files: THIRD-PARTY-LICENSES.txt'
+    );
+  });
+
   it('when its details can’t be loaded, still shows the version the app loaded with, and says the rest couldn’t be', async () => {
     vi.mocked(api.about).mockRejectedValueOnce(new TypeError('Failed to fetch'));
     app.version = '0.1.0-rc.2';

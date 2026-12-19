@@ -8,9 +8,11 @@
  */
 
 import type { Locator, Page as PwPage } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ulid } from 'ulid';
 import type { BackupEntry, Box, Page, PageContent, Section, TrashEntry } from '@daedalus/shared';
-import { expect, mode, openApp, snackbar, test, type Api } from './fixtures.ts';
+import { expect, mode, openApp, ROOT, snackbar, test, type Api } from './fixtures.ts';
 
 const canvas = (page: PwPage) => page.locator('.canvas');
 const boxes = (page: PwPage) => canvas(page).locator('.box');
@@ -121,7 +123,7 @@ const textContrast = (els: Locator) =>
     });
   });
 
-test('in dark mode, About’s licence names and Copy, and a backup’s Download, read at 4.5:1; a licence text keeps to a readable measure', async ({ page, api }) => {
+test('in dark mode, About’s licence names, Copy and licence file link, and a backup’s Download, read at 4.5:1; a licence text keeps to a readable measure', async ({ page, api }) => {
   await api.patchSettings({ theme: { mode: 'dark' } });
   await api.post('/api/backups');
   await openApp(page);
@@ -129,8 +131,13 @@ test('in dark mode, About’s licence names and Copy, and a backup’s Download,
   await page.getByRole('banner').getByRole('button', { name: 'Settings' }).click();
   await sheet(page).getByRole('button', { name: 'About' }).click();
   await expect(sheet(page).getByText('Data directory')).toBeVisible();
-  const ratios = await textContrast(sheet(page).locator('summary').or(sheet(page).getByRole('button', { name: 'Copy the data directory' })));
-  expect(ratios.length).toBeGreaterThanOrEqual(5);
+  const ratios = await textContrast(
+    sheet(page)
+      .locator('summary')
+      .or(sheet(page).getByRole('button', { name: 'Copy the data directory' }))
+      .or(sheet(page).getByRole('link', { name: 'THIRD-PARTY-LICENSES.txt' }))
+  );
+  expect(ratios.length).toBeGreaterThanOrEqual(6);
   for (const r of ratios) expect(r).toBeGreaterThanOrEqual(4.5);
 
   // A licence text: about 75 characters a line at most
@@ -150,6 +157,32 @@ test('in dark mode, About’s licence names and Copy, and a backup’s Download,
   const download = sheet(page).getByRole('link', { name: /^Download / }).first();
   await expect(download).toBeVisible();
   for (const r of await textContrast(download)) expect(r).toBeGreaterThanOrEqual(4.5);
+});
+
+test('About links the build’s licence file: every bundled package, the workers’ included, with the texts it ships', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('banner').getByRole('button', { name: 'Settings' }).click();
+  await sheet(page).getByRole('button', { name: 'About' }).click();
+  await expect(sheet(page).getByRole('link', { name: 'THIRD-PARTY-LICENSES.txt' })).toHaveAttribute('href', '/THIRD-PARTY-LICENSES.txt');
+  await sheet(page).getByText('Apache License 2.0', { exact: true }).click();
+  await expect(sheet(page).locator('details[open] .ab-text')).toContainText('END OF TERMS AND CONDITIONS');
+
+  const response = await page.request.get('/THIRD-PARTY-LICENSES.txt');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/^text\/plain/);
+  const text = await response.text();
+  const listed = /^Packages: (.*)\.$/m.exec(text)![1].split(', ');
+  // Every dependency of the web app, and what they bring (the detection package is in the detection worker only)
+  const declared = Object.keys((JSON.parse(readFileSync(join(ROOT, 'web', 'package.json'), 'utf8')) as { dependencies: object }).dependencies);
+  for (const name of [...declared, '@lezer/common', '@lezer/lr', 'orderedmap', 'rope-sequence', 'w3c-keyname', 'style-mod', 'crelt']) {
+    expect(listed, name).toContain(name);
+    expect(text, name).toMatch(new RegExp(`\\n${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} \\d+\\.\\d+\\.\\d+\\S*\\nLicence: `));
+  }
+  expect(listed.filter((name) => name.startsWith('prosemirror-'))).toHaveLength(11);
+  // The TensorFlow.js notices the detection package carries, and guesslang's licence
+  expect(text).toContain('\ndist/lib/index.js.LICENSE.txt\n');
+  expect(text).toContain('Copyright 2017 Google LLC. All Rights Reserved.');
+  expect(text).toContain('Copyright (c) 2021 Y. SOMDA');
 });
 
 test('theme and mode switch', async ({ page, api }) => {

@@ -3,6 +3,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { thirdPartyLicences } from './thirdPartyLicences.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -35,12 +36,22 @@ function languageDetection(): Plugin {
   };
 }
 
+/**
+ * THIRD-PARTY-LICENSES.txt beside index.html: every bundled npm package's licence, the workers' included. guesslang's
+ * licence (its model is in @vscode/vscode-languagedetection) isn't in that package, so it comes from LICENSES/.
+ */
+const licences = thirdPartyLicences({
+  '@vscode/vscode-languagedetection': [
+    { title: 'guesslang (the model in model/, https://github.com/yoeo/guesslang): LICENSE', file: resolve(__dirname, '../LICENSES/guesslang.txt') },
+  ],
+});
+
 export default defineConfig({
-  plugins: [svelte({ compilerOptions: { runes: true } }), languageDetection()],
+  plugins: [svelte({ compilerOptions: { runes: true } }), languageDetection(), licences.main],
   root: __dirname,
   worker: {
     format: 'es',
-    plugins: () => [languageDetection()],
+    plugins: () => [languageDetection(), licences.worker()],
   },
   optimizeDeps: {
     // Only the detection worker imports it, and Vite's scan doesn't follow workers: found on first use,
