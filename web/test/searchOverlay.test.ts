@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import type { SearchHit } from '@daedalus/shared';
-import { api } from '../src/lib/api.ts';
+import { api, ApiError } from '../src/lib/api.ts';
+import { app } from '../src/lib/state.svelte.ts';
 import SearchOverlay from '../src/search/SearchOverlay.svelte';
 import { openHit, snippetParts } from '../src/search/jump.ts';
+import { bootstrap, notebook, page, section } from './fixtures/tree.ts';
 
 vi.mock('../src/search/jump.ts', async (original) => ({
   ...(await original<typeof import('../src/search/jump.ts')>()),
@@ -22,9 +24,12 @@ function later() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // The tree the results' pages are in (p1, p2 and p3 in Work › Ops)
+  app.load(bootstrap({ notebooks: [notebook('nb')], sections: [section('sec', 'nb')], pages: [page('p1', 'sec'), page('p2', 'sec'), page('p3', 'sec')] }));
 });
 
 afterEach(() => {
+  app.unload();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.mocked(openHit).mockClear();
@@ -174,5 +179,72 @@ describe('nothing found', () => {
     answers.at(-1)!([]);
     await vi.advanceTimersByTimeAsync(0);
     expect(note()).toBe('No matches for “zephyrine q” Search all notebooks');
+  });
+});
+
+describe('what search says, and to whom', () => {
+  async function typed(q: string) {
+    const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    input.value = q;
+    await fireEvent.input(input);
+    await vi.advanceTimersByTimeAsync(200);
+    return input;
+  }
+  const status = () => document.querySelector('.sv-body [role="status"]');
+  const rowTitles = () => Array.from(document.querySelectorAll('[role="option"] .sv-title')).map((r) => r.textContent);
+
+  it('the count, or that nothing matched, goes to a polite status once the answer has rested', async () => {
+    const answers: Array<(hits: SearchHit[]) => void> = [];
+    vi.spyOn(api, 'search').mockImplementation(() => new Promise<SearchHit[]>((resolve) => answers.push(resolve)));
+    render(SearchOverlay, { props: { canFind: false, onclose: vi.fn(), onfind: vi.fn() } });
+    expect(status()?.getAttribute('aria-live')).toBe('polite');
+    expect(status()?.textContent).toBe('');
+
+    await typed('needle');
+    answers.at(-1)!([hit({ boxId: 'b1' }), hit({ boxId: 'b2' }), hit({ boxId: 'b3' })]);
+    await vi.advanceTimersByTimeAsync(0);
+    // Not at once: an answer replaced while typing goes on is never read
+    expect(status()?.textContent).toBe('');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(status()?.textContent).toBe('3 results');
+
+    await typed('zz');
+    answers.at(-1)!([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(status()?.textContent).toBe('No matches for “zz”');
+
+    await typed('');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(status()?.textContent).toBe('');
+  });
+
+  it('a result whose page has gone to Trash isn’t shown, also once it goes while the results show', async () => {
+    vi.spyOn(api, 'search').mockResolvedValue([
+      hit({ pageId: 'p1', boxId: 'b1', title: 'Kept' }),
+      hit({ pageId: 'gone', boxId: 'b2', title: 'Purged' }),
+      hit({ pageId: 'p2', boxId: 'b3', title: 'Trashed later' }),
+    ]);
+    render(SearchOverlay, { props: { canFind: false, onclose: vi.fn(), onfind: vi.fn() } });
+    await typed('needle');
+    expect(rowTitles()).toEqual(['Kept', 'Trashed later']);
+    expect(document.querySelector('.sv-label')?.textContent).toBe('2 results');
+
+    const p2 = app.pages.get('p2')!;
+    app.applyEvent({ type: 'upsert', entity: 'page', data: { ...p2, deletedAt: '2026-12-19T10:00:00.000Z', version: p2.version + 1 } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rowTitles()).toEqual(['Kept']);
+    expect(document.querySelector('.sv-label')?.textContent).toBe('1 result');
+  });
+
+  it('a search that fails shows only that it failed, not the results of the one before', async () => {
+    const search = vi.spyOn(api, 'search').mockResolvedValueOnce([hit({ title: 'Before' })]).mockRejectedValueOnce(new ApiError(500, { error: 'internal_error' }));
+    render(SearchOverlay, { props: { canFind: false, onclose: vi.fn(), onfind: vi.fn() } });
+    await typed('before');
+    expect(rowTitles()).toEqual(['Before']);
+    await typed('before and');
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('Couldn’t search. Try again.');
+    expect(rowTitles()).toEqual([]);
+    expect(document.querySelector('.sv-label')).toBeNull();
   });
 });

@@ -224,6 +224,8 @@ Each image is stored once, by the SHA-256 of its bytes, in the data directory's 
 - Every word typed must match, and the last one matches as the start of a word, so results follow typing. Punctuation is searched for as typed: `--output`, `a*b`, `NOT` and `(` are text, not query syntax. Matching ignores case and accents.
 - Each result shows the page's title, "Notebook › Section" and a snippet with the match marked; its icon says whether the title, text, code or a diagram's labels matched. Up to 50 results.
 - With nothing found it says "No matches for “‹query›”"; while **This notebook** or **This section** is on, **Search all notebooks** widens it.
+- A result on a page that has gone to Trash (or was deleted) is not listed, also when it goes while the results are open. If a search fails, only "Couldn’t search. Try again." shows, not the results of the search before.
+- For screen readers, the number of results or "No matches for “‹query›”" is read once the results have settled (half a second after they arrive).
 - `Up` and `Down` move through the results; `Enter` opens one, scrolls to its box and marks the matches there. `Ctrl+F` finds the query on the open page instead. `Escape` closes search.
 
 Pages in Trash are not searched.

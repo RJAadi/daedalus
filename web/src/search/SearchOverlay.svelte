@@ -8,7 +8,11 @@
   - Nothing typed, it lists the recent pages (in the scope), the most
     recently changed first. A query with nothing found says so, naming it
     ("No matches for “zephyr”"), with "Search all notebooks" while a scope
-    chip narrows it.
+    chip narrows it. Once an answer has rested a moment, a polite status
+    says the count ("3 results") or that nothing matched. A search that
+    fails says so alone, without the rows of the one before.
+  - A result whose page is no longer in the tree (gone to Trash, deleted,
+    also while the results show) isn't listed.
   - Each result shows its page's title, "Notebook › Section" and a snippet
     with what matched marked (the server's markers become <mark> elements
     through text, never as HTML). Its icon says what matched: text (or the
@@ -100,7 +104,9 @@
 
   const rows = $derived.by((): Row[] => {
     if (!q) return recent.map((page) => ({ id: `${uid}-r-${page.id}`, kind: 'page', page, path: pathOf(page) }));
-    return (answer?.hits ?? []).map((hit, i) => ({ id: `${uid}-h-${i}`, kind: 'hit', hit }));
+    if (failed) return [];
+    // A page gone from the tree (to Trash, or deleted) has nothing to open
+    return (answer?.hits ?? []).flatMap((hit, i) => (app.pages.has(hit.pageId) ? [{ id: `${uid}-h-${i}`, kind: 'hit' as const, hit }] : []));
   });
 
   const answered = $derived(!q || answer?.key === key);
@@ -109,6 +115,21 @@
   // No label over "No matches": it says it already
   const label = $derived(!rows.length ? '' : !q ? 'Recent pages' : rows.length === 1 ? '1 result' : `${rows.length} results`);
   const activeId = $derived(rows[active]?.id);
+
+  // A row gone from under the active one (its page went to Trash): the last one left is active
+  $effect(() => {
+    if (active > 0 && active >= rows.length) active = Math.max(0, rows.length - 1);
+  });
+
+  /** What the status reads once the answer has rested: the count, or that nothing matched ("Couldn't search" is an alert). */
+  const ANNOUNCE_MS = 500;
+  const outcome = $derived(!q || failed || !answer ? '' : label || `No matches for “${answeredQuery}”`);
+  let announced = $state('');
+  $effect(() => {
+    const text = outcome;
+    const timer = setTimeout(() => (announced = text), ANNOUNCE_MS);
+    return () => clearTimeout(timer);
+  });
 
   // Typing rests, or the scope changes: search (an answer to an older query is dropped)
   $effect(() => {
@@ -308,6 +329,7 @@
   </div>
 
   <div class="sv-body">
+    <p class="vh" role="status" aria-live="polite">{announced}</p>
     {#if label}<p class="sv-label">{label}</p>{/if}
     {#if failed}
       <p class="sv-note" role="alert">Couldn’t search. Try again.</p>
