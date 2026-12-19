@@ -167,4 +167,4 @@ The passcode and sessions: see [Passcode and sessions](#passcode-and-sessions).
 
 ### About
 
-The version, the draw.io version, the data directory (with Copy), the size of the database and of the image files, the number of notebooks, sections, pages, diagrams and images, and the licences of everything the app bundles, with their texts.
+The version, the draw.io version, the data directory (with Copy), the size of the database and of the image files, the number of notebooks, sections, pages, diagrams and images, and the licences of everything the app bundles, with their texts. If the server's details can't be loaded, the version still shows (the one the app loaded with), with "Couldn’t load the data directory, sizes and contents. Open About again to retry."; the licences are bundled with the app and always show.

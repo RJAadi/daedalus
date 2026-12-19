@@ -413,4 +413,13 @@ describe('About', () => {
       expect(el.getAttribute('href') ?? el.getAttribute('src')).not.toMatch(/^(https?:)?\/\//);
     }
   });
+
+  it('when its details can’t be loaded, still shows the version the app loaded with, and says the rest couldn’t be', async () => {
+    vi.mocked(api.about).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    app.version = '0.1.0-rc.2';
+    render(About);
+    await waitFor(() => screen.getByText('Couldn’t load the data directory, sizes and contents. Open About again to retry.'));
+    expect(screen.getByText('Version').nextElementSibling!.textContent).toBe('0.1.0-rc.2');
+    expect(screen.queryByText('Data directory')).toBeNull();
+  });
 });

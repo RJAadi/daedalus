@@ -1,11 +1,13 @@
 <!--
   Settings → About: the version and the draw.io version, where the data lives
   on the server and how big the database and the assets are, what is in it,
-  and the licences, as text bundled with the app.
+  and the licences, as text bundled with the app. When those details can't be
+  loaded, the version the app loaded with still shows.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type About } from '../../lib/api.ts';
+  import { app } from '../../lib/state.svelte.ts';
   import { count, sizeWords } from '../../lib/words.ts';
   import Button from '../../ui/Button.svelte';
   import Icon from '../../ui/Icon.svelte';
@@ -73,7 +75,13 @@
       <dd>{contents}</dd>
     </dl>
   {:else if loadFailed}
-    <p class="st-hint err ab-failed">Couldn’t load these details.</p>
+    {#if app.version}
+      <dl class="st-facts">
+        <dt>Version</dt>
+        <dd>{app.version}</dd>
+      </dl>
+    {/if}
+    <p class="st-hint err ab-failed">Couldn’t load the data directory, sizes and contents. Open About again to retry.</p>
   {/if}
 
   <hr class="st-sep" />
