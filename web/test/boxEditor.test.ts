@@ -81,7 +81,8 @@ describe('the box editor', () => {
     });
     const dom = editor.view.dom;
     expect(dom.getAttribute('spellcheck')).toBe('true');
-    expect(dom.querySelector('pre')?.getAttribute('spellcheck')).toBe('false');
+    // The code block's editor (CodeMirror)
+    expect(dom.querySelector('.code-block .cm-content')?.getAttribute('spellcheck')).toBe('false');
     expect(dom.querySelector('p code')?.getAttribute('spellcheck')).toBe('false');
     editor.setSettings({ ...DEFAULT_SETTINGS, editor: { ...DEFAULT_SETTINGS.editor, spellcheck: false } });
     expect(dom.getAttribute('spellcheck')).toBe('false');

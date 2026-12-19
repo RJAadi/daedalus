@@ -6,6 +6,10 @@
  * - Mod-Alt-c the selection (or the line) as a code block;
  * - Tab and Shift-Tab nest and lift list items (in a list the keys stay
  *   there; elsewhere Tab is the browser's and moves focus on);
+ * - in a code block, the code editor has the keys (code/CodeBlockView.ts):
+ *   should one reach the box (the block not shown as an editor yet), Enter
+ *   is a plain new line and Tab and Shift-Tab are not the list's, so a code
+ *   block in a list item never splits or moves the item;
  * - Enter continues a list (an empty item leaves it), links an address
  *   typed before it, and after ```` ``` ```` makes a code block;
  *   Shift-Enter is a line break; Mod-Enter checks or unchecks a checklist item
@@ -53,8 +57,11 @@ export function isCodeBlockChord(e: KeyboardEvent, mac = isMac()): boolean {
 /** The label for the code block chord, for tooltips. */
 export const codeBlockChordLabel = (mac = isMac()) => (mac ? '⌘⌥C' : 'Ctrl+Alt+C');
 
-/** In a list: Tab and Shift-Tab are the list's, whether or not the item can move. */
-const inList = (state: EditorState) => listKindAt(state) !== null;
+/** In a list (and not in its code): Tab and Shift-Tab are the list's, whether or not the item can move. */
+const inList = (state: EditorState) => listKindAt(state) !== null && !inCode(state);
+
+/** The caret in a code block. */
+const inCode = (state: EditorState) => !!state.selection.$head.parent.type.spec.code;
 
 /** Run commands one after another, each on the state the one before left (an Enter that links, then splits). */
 function then(first: Command, rest: Command): Command {
@@ -71,7 +78,7 @@ export function buildKeymap(schema: Schema, hooks: KeymapHooks): Plugin[] {
 
   const enter = then(
     autolinkOnEnter,
-    chainCommands(fenceOnEnter, splitListItem(nodes.list_item), splitListItem(nodes.task_item, { checked: false }), baseKeymap.Enter)
+    chainCommands(newlineInCode, fenceOnEnter, splitListItem(nodes.list_item), splitListItem(nodes.task_item, { checked: false }), baseKeymap.Enter)
   );
 
   const keys: Record<string, Command> = {

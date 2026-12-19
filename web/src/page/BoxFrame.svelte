@@ -107,10 +107,10 @@
     };
   });
 
-  // Settings changed while the box is open (spell-check in the text)
+  // Settings changed while the box is open (spell-check in the text; line numbers, indent width and font size in code)
   $effect(() => {
     const current = settings;
-    void current.editor.spellcheck;
+    void [current.editor.spellcheck, current.editor.lineNumbers, current.editor.indentWidth, current.page.codeFontSize];
     editor?.setSettings(current);
   });
 
@@ -535,14 +535,35 @@
     -webkit-box-decoration-break: clone;
   }
 
-  /* A code block as it is (exact text, no wrapping) until the code editor takes over */
-  .box-body :global(.box-doc pre) {
-    margin: 4px 0;
-    padding: 12px 16px;
-    overflow-x: auto;
+  /* A code block: the tonal code surface, its header, and the code (CodeMirror, or the plain preview
+     before it comes near the visible page). The code never wraps; the block scrolls sideways. */
+  .box-body :global(.box-doc .code-block) {
+    position: relative;
+    min-width: 0;
+    margin: 0;
     border-radius: var(--shape-md);
     background: var(--code-bg);
     color: var(--md-sys-color-on-surface);
+    /* The editor's break-spaces would turn the space between header and code into a line of its own;
+       the code sets its own white-space */
+    white-space: normal;
+  }
+
+  .box-body :global(.box-doc > * + .code-block),
+  .box-body :global(.box-doc > .code-block + *),
+  .box-body :global(.box-doc li > * + .code-block) {
+    margin-top: 8px;
+  }
+
+  .box-body :global(.box-doc .cb-body) {
+    overflow: hidden;
+    border-radius: 0 0 var(--shape-md) var(--shape-md);
+  }
+
+  .box-body :global(.box-doc .cb-static) {
+    margin: 0;
+    padding: 4px 16px 12px;
+    overflow-x: auto;
     font: 400 var(--code-size, 14px) / var(--code-line, 20px) var(--font-code);
     text-rendering: geometricPrecision;
     font-variant-ligatures: none;
@@ -552,7 +573,7 @@
     overflow-wrap: normal;
   }
 
-  .box-body :global(.box-doc pre code) {
+  .box-body :global(.box-doc .cb-static code) {
     padding: 0;
     border-radius: 0;
     background: none;

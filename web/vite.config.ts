@@ -35,9 +35,13 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       output: {
-        // The text editor's libraries in a chunk of their own: cached apart from the app's code, which changes more often
+        // The text and code editors' libraries in chunks of their own: cached apart from the app's code, which changes
+        // more often. Only CodeMirror's core goes in its chunk; each language stays a chunk loaded when a block needs it.
         manualChunks(id) {
           if (/[\\/]node_modules[\\/](prosemirror-[^\\/]+|orderedmap|rope-sequence|w3c-keyname)[\\/]/.test(id)) return 'prosemirror';
+          if (/[\\/]node_modules[\\/](@codemirror[\\/](state|view|language|commands)|@lezer[\\/](common|highlight)|style-mod|crelt|@marijn[\\/]find-cluster-break)[\\/]/.test(id)) {
+            return 'codemirror';
+          }
         },
       },
     },

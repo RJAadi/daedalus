@@ -147,13 +147,14 @@ test('```yaml + Enter makes a YAML code block', async ({ page, api }) => {
 
   await page.keyboard.type('```yaml');
   await page.keyboard.press('Enter');
-  const block = text(page).locator('pre');
+  const block = text(page).locator('.code-block');
   await expect(block).toHaveAttribute('data-language', 'yaml');
+  await expect(block.locator('.cm-content')).toBeFocused();
   // Typed into the block exactly: no shortcuts, no marks, spaces kept
   await typeLine(page, 'key: value  ');
   await typeLine(page, '# not a heading');
   await page.keyboard.type('list: [**a**, `b`, https://example.com]');
-  await expect(block).toHaveAttribute('spellcheck', 'false');
+  await expect(block.locator('.cm-content')).toHaveAttribute('spellcheck', 'false');
   await expect(block.locator('strong, em, a, code code, mark')).toHaveCount(0);
 
   // No format bar for a selection in code
@@ -167,5 +168,7 @@ test('```yaml + Enter makes a YAML code block', async ({ page, api }) => {
     .toEqual([[{ type: 'code_block', attrs: { language: 'yaml', languageSource: 'user', lineNumbers: null }, content: [{ type: 'text', text: code }] }]]);
 
   await page.reload();
-  await expect(text(page).locator('pre[data-language="yaml"]')).toHaveText(code);
+  const shown = text(page).locator('.code-block[data-language="yaml"] .cm-line');
+  await expect(shown).toHaveCount(3);
+  expect(await shown.evaluateAll((lines) => lines.map((l) => l.textContent).join('\n'))).toBe(code);
 });

@@ -1,0 +1,134 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EditorView } from '@codemirror/view';
+import { LANGUAGES, type LanguageId } from '@daedalus/shared';
+import { CODE_KEYS, lineHeightFor } from '../src/code/cmSetup.ts';
+import { loadLanguage, looksLikeHtml } from '../src/code/languages.ts';
+import { installShortcuts } from '../src/lib/keyboard.ts';
+import { cmView, key, paste, typeText } from './cmKit.ts';
+
+const views: EditorView[] = [];
+const track = (view: EditorView) => (views.push(view), view);
+
+afterEach(() => {
+  for (const v of views.splice(0)) {
+    v.dom.parentElement?.remove();
+    v.destroy();
+  }
+});
+
+describe('the code editor setup', () => {
+  it('typing ( and " inserts only that character', async () => {
+    const typed = '(" \'[{`<div>a</div>\n*x* # - [ ] ``` ...';
+    const ids: LanguageId[] = LANGUAGES.map((l) => l.id);
+    for (const id of ids) {
+      await loadLanguage(id);
+      const view = track(cmView('', { language: id }));
+      // Nothing hooks typing: no auto-closing brackets, quotes or tags, no completion
+      expect(view.state.facet(EditorView.inputHandler), id).toHaveLength(0);
+      typeText(view, typed);
+      expect(view.state.doc.toString(), id).toBe(typed);
+    }
+    // HTML-looking XML loads the HTML mode, which doesn't close tags either
+    expect(looksLikeHtml('<!doctype html>\n<html><body><p>x</p></body></html>')).toBe(true);
+    expect(looksLikeHtml('<?xml version="1.0"?><project/>')).toBe(false);
+    await loadLanguage('xml', '<div class="a"><p>x</p></div>');
+    const html = track(cmView('', { language: 'xml' }));
+    typeText(html, '<p>');
+    expect(html.state.doc.toString()).toBe('<p>');
+  });
+
+  it('a URL pasted over a selection in Markdown is the URL, not a link', async () => {
+    await loadLanguage('markdown');
+    const view = track(cmView('see docs here', { language: 'markdown' }));
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+    paste(view.contentDOM, { 'text/plain': 'https://example.com/docs' });
+    expect(view.state.doc.toString()).toBe('see https://example.com/docs here');
+  });
+
+  it("Enter keeps the line's indentation", async () => {
+    // Not the language's idea of the next line (one more level after a brace): the line's own
+    await loadLanguage('javascript');
+    const js = track(cmView('    if (x) {', { language: 'javascript' }));
+    expect(key(js, 'Enter')).toBe(true);
+    expect(js.state.doc.toString()).toBe('    if (x) {\n    ');
+    const tabs = track(cmView('\t\tfoo()'));
+    key(tabs, 'Enter');
+    expect(tabs.state.doc.toString()).toBe('\t\tfoo()\n\t\t');
+    await loadLanguage('python');
+    const py = track(cmView('def f():', { language: 'python' }));
+    key(py, 'Enter');
+    expect(py.state.doc.toString()).toBe('def f():\n');
+    // Mid-line: the rest moves down, after the same indentation
+    const mid = track(cmView('  a b', {}, 3));
+    key(mid, 'Enter');
+    expect(mid.state.doc.toString()).toBe('  a\n   b');
+  });
+
+  it('Tab indents selected lines by the unit and Shift-Tab removes it', () => {
+    for (const unit of ['    ', '  ', '\t']) {
+      const view = track(cmView('a\nb\nc', { indent: { unit } }));
+      view.dispatch({ selection: { anchor: 0, head: 3 } });
+      expect(key(view, 'Tab')).toBe(true);
+      expect(view.state.doc.toString()).toBe(`${unit}a\n${unit}b\nc`);
+      expect(key(view, 'Tab', { shiftKey: true })).toBe(true);
+      expect(view.state.doc.toString()).toBe('a\nb\nc');
+    }
+    // No selection: the unit goes in at the caret (spaces up to the next stop), and Shift-Tab takes the line's back out
+    const caret = track(cmView('x = 1', { indent: { unit: '    ' } }, 0));
+    key(caret, 'Tab');
+    expect(caret.state.doc.toString()).toBe('    x = 1');
+    const stop = track(cmView('ab', { indent: { unit: '    ' } }, 1));
+    key(stop, 'Tab');
+    expect(stop.state.doc.toString()).toBe('a   b');
+    key(stop, 'Tab', { shiftKey: true });
+    expect(stop.state.doc.toString()).toBe('a   b');
+    const tab = track(cmView('\tx', { indent: { unit: '\t' } }, 2));
+    key(tab, 'Tab');
+    expect(tab.state.doc.toString()).toBe('\tx\t');
+    key(tab, 'Tab', { shiftKey: true });
+    expect(tab.state.doc.toString()).toBe('x\t');
+  });
+
+  it('no lineWrapping', () => {
+    const view = track(cmView('x'.repeat(500)));
+    expect(view.contentDOM.classList.contains('cm-lineWrapping')).toBe(false);
+    expect(view.lineWrapping).toBe(false);
+    // Nothing in the content rewrites what is typed
+    expect(view.contentDOM.getAttribute('spellcheck')).toBe('false');
+    expect(view.contentDOM.getAttribute('autocorrect')).toBe('off');
+    expect(view.contentDOM.getAttribute('autocapitalize')).toBe('off');
+  });
+
+  it("the app's chords pass through: search, navigation, new page", () => {
+    // None of the code keys is one of the app's (on any platform, Ctrl+E included: it is a Mac editing key elsewhere)
+    const taken = ['Ctrl-e', 'Mod-e', 'Cmd-e', 'Ctrl-\\', 'Mod-\\', 'Cmd-\\', 'Ctrl-Alt-n', 'Ctrl-Alt-]', 'Ctrl-Alt-[', 'Escape'];
+    for (const binding of CODE_KEYS) {
+      for (const name of [binding.key, binding.mac, binding.win, binding.linux]) expect(taken).not.toContain(name);
+    }
+    const view = track(cmView('code'));
+    const host = { search: vi.fn(), newPage: vi.fn(), nestPage: vi.fn(), unnestPage: vi.fn(), toggleNav: vi.fn() };
+    const stop = installShortcuts(host);
+    try {
+      key(view, 'e', { ctrlKey: true });
+      key(view, '\\', { ctrlKey: true, code: 'Backslash' });
+      key(view, 'n', { ctrlKey: true, altKey: true, code: 'KeyN' });
+      key(view, ']', { ctrlKey: true, altKey: true, code: 'BracketRight' });
+      key(view, '[', { ctrlKey: true, altKey: true, code: 'BracketLeft' });
+    } finally {
+      stop();
+    }
+    expect(host.search).toHaveBeenCalledTimes(1);
+    expect(host.toggleNav).toHaveBeenCalledTimes(1);
+    expect(host.newPage).toHaveBeenCalledTimes(1);
+    expect(host.nestPage).toHaveBeenCalledTimes(1);
+    expect(host.unnestPage).toHaveBeenCalledTimes(1);
+    expect(view.state.doc.toString()).toBe('code');
+  });
+
+  it('the line height follows the font size, rounded to an even pixel', () => {
+    expect(lineHeightFor(14)).toBe(20);
+    expect(lineHeightFor(12)).toBe(18);
+    expect(lineHeightFor(16)).toBe(22);
+    expect(lineHeightFor(18)).toBe(26);
+  });
+});

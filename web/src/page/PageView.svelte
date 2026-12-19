@@ -448,6 +448,9 @@
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
+    /* A layer of its own: without it, Chromium paints the masked sheet (below) black while a code
+       block's sticky line numbers sit inside it */
+    will-change: transform;
   }
 
   /* The page goes on past the clipped edge: it fades rather than cutting a box off */

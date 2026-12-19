@@ -97,7 +97,8 @@ p {
   margin: 0;
 }
 
-::selection {
+/* Code keeps its token colours under a selection (its own tint comes from code/cmSetup.ts) */
+:not(.cm-content, .cm-content *)::selection {
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
 }
