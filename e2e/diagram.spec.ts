@@ -100,6 +100,7 @@ async function openDiagramMenu(page: PwPage, item: string) {
   await more.scrollIntoViewIfNeeded();
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await more.click();
+  await expect(page.getByRole('menu', { name: 'Diagram options' }), 'the diagram menu is open').toBeVisible();
   await page.getByRole('menuitem', { name: item }).click();
 }
 
@@ -638,6 +639,9 @@ test('no outside requests', async ({ page, api, outsideRequests }) => {
   await addRectangle(page, 'Offline');
   await saveAndExit(page);
   await expect(editor(page)).toHaveCount(0);
+  // The save has landed: the preview shows version 2 (nothing of the editor's is still under way)
+  await expect(previews(page)).toHaveAttribute('src', new RegExp(`^/api/diagrams/${diagram.id}/preview\\.svg\\?v=2-`));
+  await expectLoaded(previews(page));
   // A PNG drawn by the hidden editor
   await openDiagramMenu(page, 'Download');
   const downloading = page.waitForEvent('download');
