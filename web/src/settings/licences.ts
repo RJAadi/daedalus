@@ -1,9 +1,16 @@
 /**
  * The licences Settings → About shows: Daedalus's own and those of what it
  * bundles, as text that ships with the app (nothing is fetched to show them).
+ * Every npm package in the build, with its own licence files, is listed in
+ * THIRD-PARTY-LICENSES.txt, which the build writes beside index.html
+ * (web/thirdPartyLicences.ts).
  */
 
 import oflText from '../assets/fonts/LICENSE-google-sans-flex.txt?raw';
+import apacheText from '../../../LICENSES/Apache-2.0.txt?raw';
+
+/** The build's list of every bundled npm package and its licence texts, served beside the app. */
+export const THIRD_PARTY_FILE = '/THIRD-PARTY-LICENSES.txt';
 
 export type LicenceId = 'MIT' | 'Apache-2.0' | 'OFL-1.1' | 'CC0-1.0';
 
@@ -15,7 +22,7 @@ export interface Component {
 
 export const COMPONENTS: Component[] = [
   { name: 'Daedalus', licence: 'MIT', copyright: 'Copyright (c) 2026 Aadithyan JR' },
-  { name: 'draw.io', licence: 'Apache-2.0', copyright: 'Copyright (c) JGraph Ltd' },
+  { name: 'draw.io', licence: 'Apache-2.0', copyright: 'Copyright (c) JGraph Holdings Ltd, draw.io AG' },
   { name: 'Google Sans Flex', licence: 'OFL-1.1', copyright: 'Copyright 2025 The Google Sans Flex Project Authors' },
   { name: 'Google Sans Code', licence: 'OFL-1.1', copyright: 'Copyright 2025 The Google Sans Code Project Authors' },
   { name: 'Material Symbols', licence: 'Apache-2.0', copyright: 'Copyright 2023 Google LLC' },
@@ -24,7 +31,9 @@ export const COMPONENTS: Component[] = [
   { name: 'ProseMirror', licence: 'MIT', copyright: 'Copyright (C) 2015-2017 by Marijn Haverbeke and others' },
   { name: 'CodeMirror and Lezer', licence: 'MIT', copyright: 'Copyright (C) 2018-2021 by Marijn Haverbeke and others' },
   { name: 'codemirror-lang-hcl', licence: 'MIT', copyright: 'Copyright (C) 2021 by Marijn Haverbeke and others' },
-  { name: 'vscode-languagedetection (guesslang model)', licence: 'MIT', copyright: 'Copyright (c) Microsoft Corporation' },
+  { name: 'vscode-languagedetection', licence: 'MIT', copyright: 'Copyright (c) Microsoft Corporation' },
+  { name: 'guesslang (its detection model)', licence: 'MIT', copyright: 'Copyright (c) 2021 Y. SOMDA' },
+  { name: 'TensorFlow.js (inside vscode-languagedetection)', licence: 'Apache-2.0', copyright: 'Copyright 2017-2022 Google LLC' },
   { name: 'Fastify', licence: 'MIT', copyright: 'Copyright (c) 2016-present The Fastify team' },
   { name: 'Zod', licence: 'MIT', copyright: 'Copyright (c) 2025 Colin McDonnell' },
   { name: 'fflate', licence: 'MIT', copyright: 'Copyright (c) 2026 Arjun Barrett' },
@@ -38,20 +47,17 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 
-const APACHE = `Licensed under the Apache License, Version 2.0 (the "License"); you may not use these files except in compliance with the License. You may obtain a copy of the License at www.apache.org/licenses/LICENSE-2.0.
-
-Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.`;
-
 const CC0 = `fractional-indexing is dedicated to the public domain under Creative Commons CC0 1.0 Universal: to the extent possible under law, its author has waived all copyright and related or neighbouring rights to it.`;
 
 /**
  * The text of each licence. The OFL's is the fonts' own: both font files
  * (LICENSE-google-sans-flex.txt, LICENSE-google-sans-code.txt) carry the same
- * text after their copyright lines, which are listed above.
+ * text after their copyright lines, which are listed above. The Apache
+ * License's is the whole licence, as LICENSES/Apache-2.0.txt has it.
  */
 export const LICENCES: { id: LicenceId; name: string; text: string }[] = [
   { id: 'MIT', name: 'MIT License', text: MIT },
-  { id: 'Apache-2.0', name: 'Apache License 2.0', text: APACHE },
+  { id: 'Apache-2.0', name: 'Apache License 2.0', text: apacheText.trimEnd() },
   { id: 'OFL-1.1', name: 'SIL Open Font License 1.1', text: oflText.replace(/^Copyright[^\n]*\n+/, '').trim() },
   { id: 'CC0-1.0', name: 'CC0 1.0 Universal', text: CC0 },
 ];

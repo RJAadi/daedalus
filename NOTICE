@@ -5,6 +5,13 @@ Daedalus is licensed under the MIT License (LICENSE). It bundles the
 third-party components below, each under its own licence. Settings → About
 in the app lists them with the rest of its dependencies.
 
+The full text of the Apache License, Version 2.0 is in
+LICENSES/Apache-2.0.txt. The web build also writes THIRD-PARTY-LICENSES.txt
+beside the app (server/public/; served at /THIRD-PARTY-LICENSES.txt): every
+npm package bundled into the web app and its workers, with its version,
+its declared licence and the licence and notice files it ships. The Docker
+image has LICENSE, NOTICE and these texts in /app/licenses/.
+
 
 draw.io
 -------
@@ -17,8 +24,7 @@ files the embedded editor never loads (the TRIM list in the script). No file
 is changed.
 
 Copyright (c) JGraph Holdings Ltd, draw.io AG.
-Licensed under the Apache License, Version 2.0:
-https://www.apache.org/licenses/LICENSE-2.0
+Licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt).
 
 Its icon sets and stencil libraries carry an extra term (not for use in
 Atlassian products), in stencils/LICENSE, shapes/LICENSE and img/LICENSE:
@@ -66,11 +72,21 @@ MIT License.
 Language detection
 ------------------
 
-The guesslang model (https://github.com/yoeo/guesslang), MIT License, as
-packaged by @vscode/vscode-languagedetection
+@vscode/vscode-languagedetection
 (https://github.com/microsoft/vscode-languagedetection).
 Copyright (c) Microsoft Corporation.
 MIT License.
+
+Its model is guesslang's (https://github.com/yoeo/guesslang).
+Copyright (c) 2021 Y. SOMDA
+MIT License; guesslang's own licence file is LICENSES/guesslang.txt.
+
+Its prebuilt file (dist/lib/) bundles TensorFlow.js 3.21.0: tfjs-core,
+tfjs-converter and tfjs-backend-cpu (https://github.com/tensorflow/tfjs).
+Copyright 2017-2022 Google LLC
+Licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt).
+Its notices are in the package's dist/lib/*.LICENSE.txt, which
+THIRD-PARTY-LICENSES.txt carries.
 
 
 Fonts
@@ -93,4 +109,5 @@ Icons
 Material Symbols (a subset, web/src/assets/icons/material-symbols.svg).
 Copyright 2023 Google LLC.
 Licensed under the Apache License, Version 2.0:
-web/src/assets/icons/LICENSE-material-symbols.txt
+web/src/assets/icons/LICENSE-material-symbols.txt (LICENSES/Apache-2.0.txt
+has the full text).
