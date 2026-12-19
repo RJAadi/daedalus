@@ -13,9 +13,9 @@
     "web"
   ],
   "scripts": {
-    "dev": "concurrently -n server,web \"PORT=4790 DATA_DIR=./data-dev tsx watch server/src/main.ts\" \"vite --config web/vite.config.ts\"",
+    "dev": "concurrently -n server,web \"PORT=4790 DATA_DIR=./data-dev tsx watch server/src/main.ts\" \"npm run dev -w web\"",
     "build": "npm run fetch:drawio && npm run build:web && npm run build:server",
-    "build:web": "cd web && vite build",
+    "build:web": "npm run build -w web",
     "build:server": "node server/build.mjs",
     "fetch:drawio": "node scripts/fetch-drawio.mjs",
     "start": "node server/dist/main.js",

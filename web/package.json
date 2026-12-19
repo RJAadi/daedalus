@@ -2,6 +2,10 @@
   "name": "@daedalus/web",
   "version": "0.1.0",
   "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
   "dependencies": {
     "svelte": "^5.17.0",
     "ulid": "^2.3.0",
