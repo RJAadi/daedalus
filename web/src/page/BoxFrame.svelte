@@ -170,8 +170,7 @@
   role="group"
   aria-roledescription="box"
   aria-label={box.conflictOf ? `Conflicting copy: ${name}` : name}
-  aria-description={selected ? 'Selected' : undefined}
-  aria-describedby={refused ? `refused-${box.id}` : undefined}
+  aria-describedby={[selected && `sel-${box.id}`, refused && `refused-${box.id}`].filter(Boolean).join(' ') || undefined}
   tabindex="-1"
   style:left="{box.x}px"
   style:top="{box.y}px"
@@ -201,6 +200,7 @@
   {#if box.conflictOf}
     <ConflictChip at={editedAt ?? box.createdAt} {onkeep} ondelete={ondeletecopy} />
   {/if}
+  {#if selected}<span id="sel-{box.id}" hidden>Selected</span>{/if}
   {#if refused}
     <p id="refused-{box.id}" class="refused">
       <Icon name="cloud_alert" size={16} /><span>{refused === 'too_large' ? TOO_LARGE : REFUSED}</span>

@@ -46,7 +46,7 @@
 
 <script lang="ts">
   import { tick } from 'svelte';
-  import { LANGUAGES, type LanguageId } from '@daedalus/shared';
+  import { LANGUAGES } from '@daedalus/shared';
   import { count } from '../lib/words.ts';
   import Icon from '../ui/Icon.svelte';
   import { ownLayer } from '../ui/layers.ts';

@@ -55,7 +55,7 @@ describe('the snackbar', () => {
     const status = screen.getByRole('status');
     // `inert` as Chromium reflects it (jsdom keeps the property only)
     const inert = (el: Element) => el.hasAttribute('inert') || (el as HTMLElement & { inert?: boolean }).inert === true;
-    for (const el of status.children) {
+    for (const el of Array.from(status.children)) {
       expect(el.getAttribute('aria-hidden')).toBeNull();
       expect(inert(el)).toBe(false);
     }
@@ -64,7 +64,7 @@ describe('the snackbar', () => {
     // The live region stays, so the next message is announced; what is left of this one is out of the tree
     expect(screen.getByRole('status')).toBe(status);
     expect(status.children.length).toBeGreaterThan(0);
-    for (const el of status.children) {
+    for (const el of Array.from(status.children)) {
       expect(el.getAttribute('aria-hidden')).toBe('true');
       expect(inert(el)).toBe(true);
     }

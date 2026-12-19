@@ -459,9 +459,10 @@
           />
           {#if hidden && crumbs.length}
             <nav class="crumbs" aria-label="Location">
+              <span id="crumbs-do" hidden>Show navigation</span>
               {#each crumbs as crumb, i (crumb.id)}
                 {#if i}<span class="cr-sep" aria-hidden="true">›</span>{/if}
-                <button type="button" class="sl" data-tone={crumb.color} aria-description="Show navigation" onclick={toggleHidden}>
+                <button type="button" class="sl" data-tone={crumb.color} aria-describedby="crumbs-do" onclick={toggleHidden}>
                   <span class="cr-dot" aria-hidden="true"></span>{crumb.name}
                 </button>
               {/each}
