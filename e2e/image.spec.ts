@@ -449,6 +449,24 @@ test('the insert bar’s Image: a picked file goes in a new box at the view’s 
   expect((await serverBoxes(api, made.id)).length).toBe(2);
 });
 
+test('the insert bar’s Image, its box deleted elsewhere while the picker is open: the image goes in a new box where it was', async ({ page, api }) => {
+  const text = (t: string): DocJSON => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] });
+  const made = await openPage(page, api, 'Image gone box page', [text('Deleted elsewhere')]);
+  const [box] = await serverBoxes(api, made.id);
+  const png = Buffer.from(await drawPng(page, 160, 100, 120), 'base64');
+  await boxes(page).first().locator('.box-doc').click();
+  const chooser = page.waitForEvent('filechooser');
+  await insertImage(page).click();
+  const picker = await chooser;
+  // Another tab deletes the box while the picker is open
+  await api.delete(`/api/boxes/${box.id}`);
+  await expect(boxes(page)).toHaveCount(0);
+  await picker.setFiles({ name: 'kept.png', mimeType: 'image/png', buffer: png });
+  await expect(images(page)).toHaveCount(1);
+  await expectLoaded(images(page));
+  await expect.poll(async () => (await serverBoxes(api, made.id)).map((b) => [nodeTypes(b.doc), b.x, b.y])).toEqual([[['image'], box.x, box.y]]);
+});
+
 test('a file that isn’t an image, or an upload that fails, leaves nothing behind and says so', async ({ page, api }) => {
   const made = await openPage(page, api, 'Image refused page', [
     { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Keep this text' }] }] },

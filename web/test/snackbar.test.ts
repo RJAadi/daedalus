@@ -198,4 +198,23 @@ describe('the snackbar’s time', () => {
     store.dismiss(first);
     expect(store.message).toBe('Second');
   });
+
+  it('says when it goes, by its time or dismissed, but not when a newer one replaces it', () => {
+    vi.useFakeTimers();
+    const store = new SnackbarStore();
+    const gone = vi.fn();
+    store.show({ text: 'Timed', ondismiss: gone });
+    vi.advanceTimersByTime(SNACK_MS);
+    expect(gone).toHaveBeenCalledTimes(1);
+
+    const id = store.show({ text: 'Dismissed', ondismiss: gone });
+    store.dismiss(id);
+    expect(gone).toHaveBeenCalledTimes(2);
+
+    store.show({ text: 'Replaced', ondismiss: gone });
+    store.show({ text: 'Newer' });
+    store.dismiss();
+    vi.advanceTimersByTime(SNACK_MS);
+    expect(gone).toHaveBeenCalledTimes(2);
+  });
 });

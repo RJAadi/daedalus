@@ -8,9 +8,12 @@
  *   25 MB: "Images can be up to 25 MB." The server's 413 and 415 say the same.
  * - An upload that runs longer than a moment shows "Uploading image…" until
  *   the last one running is done; a quick one shows nothing, so the snackbar
- *   that was up (an Undo, say) stays.
- * - Any other failure (no connection, the server's error, a session that
- *   ended) says "Couldn’t upload the image. Try again."
+ *   that was up (an Undo, say) stays. A refusal said while uploads run
+ *   replaces the notice for its time; once it goes, the notice comes back if
+ *   any are still running.
+ * - Any other failure (no connection, the server's error) says "Couldn’t
+ *   upload the image. Try again." A session that ended (401) says nothing:
+ *   Login is up, as for any other call.
  * - A file that can't be read says "Couldn’t read the file." That covers a
  *   folder dropped as a file, and a file changed or gone since it was dropped.
  * - The width it goes in at: its own, or half its pixels for a PNG made for a
@@ -66,7 +69,7 @@ export interface UploadedImage {
 export interface UploaderDeps {
   /** Send the bytes (labelled with their type) under the file's name: the asset the server keeps. */
   send(file: Blob, filename: string): Promise<Asset>;
-  snackbar: Pick<SnackbarStore, 'show' | 'dismiss'>;
+  snackbar: Pick<SnackbarStore, 'show' | 'dismiss' | 'current'>;
 }
 
 /** An `uploadImage` that sends through `send` and speaks through `snackbar`. */
@@ -74,12 +77,18 @@ export function createUploader({ send, snackbar }: UploaderDeps): (file: File) =
   let running = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let notice: number | null = null;
+  /** The refusal last said: while it is up, the notice waits for it to go. */
+  let refusal: number | null = null;
+
+  const showNotice = () => {
+    if (running) notice = snackbar.show({ text: UPLOADING_TEXT, timeoutMs: 0 });
+  };
 
   const begin = () => {
     if (running++) return;
     timer = setTimeout(() => {
       timer = null;
-      notice = snackbar.show({ text: UPLOADING_TEXT, timeoutMs: 0 });
+      if (refusal === null || snackbar.current?.id !== refusal) showNotice();
     }, NOTICE_AFTER_MS);
   };
 
@@ -92,8 +101,11 @@ export function createUploader({ send, snackbar }: UploaderDeps): (file: File) =
     notice = null;
   };
 
+  /** Say why, over the notice if it is up (or due); the notice comes back after, if any still run. */
   const refuse = (reason: UploadProblem, cause?: unknown) => {
-    snackbar.show({ text: TEXT[reason] });
+    if (timer) clearTimeout(timer);
+    timer = null;
+    refusal = snackbar.show({ text: TEXT[reason], ondismiss: showNotice });
     return new UploadFailed(reason, cause);
   };
 
@@ -118,6 +130,8 @@ export function createUploader({ send, snackbar }: UploaderDeps): (file: File) =
       const asset = await send(file.slice(0, file.size, mime), file.name);
       return { asset, displayWidth: imageDisplayWidth(head) };
     } catch (error) {
+      // A session that ended: Login is up, and says it
+      if (error instanceof ApiError && error.status === 401) throw new UploadFailed('failed', error);
       const code = error instanceof ApiError ? error.code : null;
       if (code === 'too_large' || code === 'unsupported_type') throw refuse(code, error);
       console.warn('Couldn’t upload the image', error);

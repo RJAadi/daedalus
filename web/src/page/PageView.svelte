@@ -103,15 +103,23 @@
         ctx.draftTarget
       ),
     // The file picker; the image picked goes in as a paste would, once uploaded. Into the box typed in, at the
-    // caret as it was at the press: the box waits from then, so the picker's blur doesn't remove an empty one
+    // caret as it was at the press: the box waits from then, so the picker's blur doesn't remove an empty one.
+    // That box's editor gone by the pick (the box deleted in another tab, the page left): where `later` says
     image: (target, ctx) => {
       const picked = pickImage();
-      if (target.kind === 'box' && insertFiles(target.editor.view, picked.then((file) => (file ? [file] : [])))) return;
-      void picked.then(async (file) => {
+      const elsewhere = (file: File | null) => {
         if (!file) return;
-        const into = ctx.later();
-        for (const node of await nodesFor(await incomingOf({ files: [file] }), ctx.services)) insertBlock(into, node, { focus: false });
-      });
+        void (async () => {
+          const into = ctx.later();
+          for (const node of await nodesFor(await incomingOf({ files: [file] }), ctx.services)) insertBlock(into, node, { focus: false });
+        })();
+      };
+      if (target.kind === 'box') {
+        const view = target.editor.view;
+        const kept = picked.then((file) => (view.isDestroyed ? (elsewhere(file), []) : file ? [file] : []));
+        if (insertFiles(view, kept)) return;
+      }
+      void picked.then(elsewhere);
     },
   };
 </script>

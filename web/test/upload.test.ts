@@ -136,6 +136,70 @@ describe('uploadImage', () => {
     expect(snackbar.current).toBeNull();
   });
 
+  it('a session that ended while it went says nothing: Login is up', async () => {
+    const { snackbar, uploadImage } = setup(() => Promise.reject(new ApiError(401, { error: 'unauthorized' })));
+    snackbar.show({ text: 'Box deleted' });
+    await expect(uploadImage(file(PNG, 'shot.png', 'image/png'))).rejects.toMatchObject({ name: 'UploadFailed', reason: 'failed' });
+    expect(snackbar.message).toBe('Box deleted');
+  });
+
+  it('one of two failing says so, then "Uploading image…" comes back while the other still goes', async () => {
+    fakeTimers();
+    const answers: { resolve: (a: Asset) => void; reject: (e: unknown) => void }[] = [];
+    const { snackbar, uploadImage } = setup(() => new Promise<Asset>((resolve, reject) => answers.push({ resolve, reject })));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = uploadImage(file(PNG, 'a.png', 'image/png'));
+    const second = uploadImage(file(JPEG, 'b.jpg', 'image/jpeg'));
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(snackbar.message).toBe(UPLOADING_TEXT);
+
+    answers[0].reject(new TypeError('Failed to fetch'));
+    await expect(first).rejects.toMatchObject({ reason: 'failed' });
+    expect(snackbar.message).toBe(FAILED_TEXT);
+    // Its time runs out (or it is dismissed): the other is still going, and says so
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(snackbar.message).toBe(UPLOADING_TEXT);
+
+    answers[1].resolve(asset({ id: '01OTHER' }));
+    await second;
+    expect(snackbar.current).toBeNull();
+    warn.mockRestore();
+  });
+
+  it('a refusal said in the moment before the notice keeps its time; the notice follows it', async () => {
+    fakeTimers();
+    let done!: (a: Asset) => void;
+    const { snackbar, uploadImage } = setup(() => new Promise<Asset>((resolve) => (done = resolve)));
+    const going = uploadImage(file(PNG, 'a.png', 'image/png'));
+    await vi.waitFor(() => expect(done).toBeTypeOf('function'));
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(uploadImage(file(new Uint8Array(IMAGE_MAX_BYTES + 1), 'big.png', 'image/png'))).rejects.toMatchObject({ reason: 'too_large' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(snackbar.message).toBe(TOO_LARGE_TEXT);
+    snackbar.dismiss(snackbar.current!.id);
+    expect(snackbar.message).toBe(UPLOADING_TEXT);
+    done(asset());
+    await going;
+    expect(snackbar.current).toBeNull();
+  });
+
+  it('a refusal just before an upload starts (two files dropped) isn’t covered by its notice', async () => {
+    fakeTimers();
+    let done!: (a: Asset) => void;
+    const { snackbar, uploadImage } = setup(() => new Promise<Asset>((resolve) => (done = resolve)));
+    await expect(uploadImage(file(new Uint8Array(IMAGE_MAX_BYTES + 1), 'big.png', 'image/png'))).rejects.toMatchObject({ reason: 'too_large' });
+    const going = uploadImage(file(PNG, 'a.png', 'image/png'));
+    await vi.waitFor(() => expect(done).toBeTypeOf('function'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(snackbar.message).toBe(TOO_LARGE_TEXT);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(snackbar.message).toBe(UPLOADING_TEXT);
+    done(asset());
+    await going;
+    expect(snackbar.current).toBeNull();
+  });
+
   it('a file that can’t be read (a folder, or one gone since it was dropped) is refused and says so', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { snackbar, send, uploadImage } = setup();
@@ -182,7 +246,6 @@ describe('uploadImage', () => {
       [new ApiError(413, { error: 'too_large' }), TOO_LARGE_TEXT, 'too_large'],
       [new ApiError(415, { error: 'unsupported_type' }), NOT_AN_IMAGE_TEXT, 'unsupported_type'],
       [new ApiError(500, { error: 'unknown' }), FAILED_TEXT, 'failed'],
-      [new ApiError(401, { error: 'unauthorized' }), FAILED_TEXT, 'failed'],
       [new TypeError('Failed to fetch'), FAILED_TEXT, 'failed'],
     ];
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -193,7 +256,7 @@ describe('uploadImage', () => {
     }
     expect(FAILED_TEXT).toBe('Couldn’t upload the image. Try again.');
     // Only the failures that aren't the image's own say more, in the console
-    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(2);
     warn.mockRestore();
   });
 });

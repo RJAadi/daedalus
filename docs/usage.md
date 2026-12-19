@@ -212,6 +212,8 @@ The diagram source (XML) and the preview are stored in the database; the preview
 
 Paste an image, drop an image file on a box or an empty spot, or use **Image** in the insert toolbar to pick a file. PNG, JPEG, GIF and WebP are taken, up to 25 MB each; the file's first bytes decide its type, not its name. Other files are refused with "Only PNG, JPEG, GIF and WebP images can be added."; larger ones with "Images can be up to 25 MB."
 
+An upload that takes longer than a moment shows "Uploading image…" until the last one running is done. Any other failed upload says "Couldn’t upload the image. Try again." and leaves nothing in the box. A refusal or a failure said while other uploads run replaces "Uploading image…" for its six seconds (or until dismissed); then "Uploading image…" comes back if any are still running. An upload refused because the session ended says nothing, since the sign-in screen is shown instead. If the box picked into is deleted in another tab while the file picker is open, the image goes into a new box where that box was.
+
 An image goes in at its own width, scaled down to fit the box. A PNG that declares 144 DPI (as screenshots from a 2× display do) goes in at half its pixel width, one at 216 DPI at a third. Click an image to select it and drag its corner to resize it. Double-click it, or press `Enter` while it is selected, to open it full size. An image larger than the window is fitted to it, and a click switches between fitted and actual size, keeping the point clicked under the pointer; the bar's **Actual size** button shows the middle of the image. `Escape`, **Close** or a click outside closes the view.
 
 Each image is stored once, by the SHA-256 of its bytes, in the data directory's `assets/` folder.

@@ -4,6 +4,8 @@
  * one on screen. It goes after `timeoutMs` (6 s by default; 0 keeps it up
  * until it is dismissed or replaced), and while it is pointed at or has focus
  * its time stands still (WCAG 2.2.1), then carries on from what was left.
+ * `ondismiss` hears when it goes (its time, Dismiss, its action), not when a
+ * newer message replaces it.
  */
 
 import { plainText, richParts, type Rich, type RichPart } from '../lib/rich.ts';
@@ -24,6 +26,8 @@ export interface SnackOptions {
   action?: SnackAction;
   /** How long it stays up; 0 keeps it up until dismissed. */
   timeoutMs?: number;
+  /** Called once when it goes by its time or is dismissed; not when replaced. */
+  ondismiss?: () => void;
 }
 
 /** The snackbar on screen. */
@@ -46,6 +50,8 @@ export class SnackbarStore {
   private due = 0;
   /** Pointed at or focused: the snackbar waits. */
   private held = false;
+  /** The `ondismiss` of the message up. */
+  private gone: (() => void) | null = null;
 
   /** The text on screen, if a snackbar is up. */
   get message(): string | null {
@@ -53,8 +59,9 @@ export class SnackbarStore {
   }
 
   /** Show a message, replacing whatever is up. Returns its id, for dismissing just that one. */
-  show({ text, action, timeoutMs = SNACK_MS }: SnackOptions): number {
+  show({ text, action, timeoutMs = SNACK_MS, ondismiss }: SnackOptions): number {
     this.stopTimer();
+    this.gone = ondismiss ?? null;
     const id = ++this.count;
     this.current = { id, message: plainText(text), parts: richParts(text), action: action ?? null };
     this.left = timeoutMs > 0 ? timeoutMs : Infinity;
@@ -79,7 +86,10 @@ export class SnackbarStore {
     if (id !== undefined && this.current?.id !== id) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    const gone = this.current ? this.gone : null;
+    this.gone = null;
     this.current = null;
+    gone?.();
   }
 
   private runTimer(): void {
