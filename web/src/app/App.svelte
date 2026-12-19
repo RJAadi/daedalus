@@ -33,6 +33,7 @@
   import NavColumns from '../nav/NavColumns.svelte';
   import InsertBar from '../page/InsertBar.svelte';
   import PageView from '../page/PageView.svelte';
+  import SearchOverlay from '../search/SearchOverlay.svelte';
   import { followAppearance } from '../theme/live.svelte.ts';
   import Button from '../ui/Button.svelte';
   import ConfirmHost from '../ui/ConfirmHost.svelte';
@@ -55,6 +56,8 @@
   let view = $state<PageView>();
   /** The page is scrolled down: the sheet bar shows its lower edge. */
   let scrolled = $state(false);
+  /** Search is open (Ctrl+E, or the top bar's search bar). */
+  let searching = $state(false);
 
   onMount(async () => {
     void saver.restore();
@@ -82,7 +85,15 @@
       },
     });
     const stopShortcuts = installShortcuts({
-      search: () => {},
+      search: () => {
+        searching = true;
+      },
+      // Find on the open page; with none open, the browser's own find
+      find: () => {
+        if (!view) return false;
+        view.openFind();
+        return true;
+      },
       newPage: () => nav?.newPage(),
       nestPage: () => nav?.nest(),
       unnestPage: () => nav?.unnest(),
@@ -293,6 +304,8 @@
     {reduced}
     ontogglerail={toggleRail}
     onhome={() => router.go({ name: 'home' })}
+    {searching}
+    onsearch={() => (searching = true)}
     onsignout={() => void signOut()}
     onsignouteverywhere={() => void signOutEverywhere()}
   />
@@ -345,6 +358,10 @@
       {/if}
     </main>
   </div>
+
+  {#if searching}
+    <SearchOverlay canFind={!!page} onclose={() => (searching = false)} onfind={(query, back) => view?.openFind({ query, returnTo: back })} />
+  {/if}
 {:else if loadError}
   <div class="loading">
     <div class="load-failed" role="alert">

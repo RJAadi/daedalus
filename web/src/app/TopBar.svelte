@@ -25,6 +25,8 @@
     /** The menu button: the notebooks drawer collapses to a rail and opens again (hidden navigation shows). */
     ontogglerail: () => void;
     onhome: () => void;
+    /** Search is open (over this bar). */
+    searching?: boolean;
     onsearch?: () => void;
     onsettings?: () => void;
     onsignout: () => void;
@@ -41,6 +43,7 @@
     reduced = false,
     ontogglerail,
     onhome,
+    searching = false,
     onsearch,
     onsettings,
     onsignout,
@@ -76,7 +79,15 @@
     </a>
   </div>
 
-  <button type="button" class="search-bar sl" aria-label="Search notes" aria-keyshortcuts={keyShortcuts('search')} onclick={() => onsearch?.()}>
+  <button
+    type="button"
+    class="search-bar sl"
+    aria-label="Search notes"
+    aria-haspopup="dialog"
+    aria-expanded={searching}
+    aria-keyshortcuts={keyShortcuts('search')}
+    onclick={() => onsearch?.()}
+  >
     <Icon name="search" />
     <span class="sb-ph">Search notes</span>
     <kbd aria-hidden="true">{shortcutLabel('search')}</kbd>

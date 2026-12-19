@@ -28,9 +28,14 @@
  *   comes from the block's text (indent.ts); the font size from Settings.
  * - Files dropped on the block go to the box (editor/incoming.ts puts an
  *   image or diagram after the block), never into the code as text.
+ * - Find on the page (search/find.ts) shows its matches here through the
+ *   editor's search query (`setFind`, kept for a preview until it becomes an
+ *   editor), and steps to one with `revealMatch`: the block becomes an
+ *   editor first if it is still a preview, then selects the match and
+ *   scrolls it into view without taking focus. Neither changes the text.
  */
 
-import { EditorState, Prec, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, Prec, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding, type ViewUpdate } from '@codemirror/view';
 import { redo, undo } from 'prosemirror-history';
 import { keymap as pmKeymap } from 'prosemirror-keymap';
@@ -41,6 +46,7 @@ import { mount, unmount } from 'svelte';
 import type { LanguageId, Settings } from '@daedalus/shared';
 import { filesOf, insertFiles } from '../editor/incoming.ts';
 import type { Detection, IndentInfo } from '../types.ts';
+import { codeFindEffects, type CodeRange } from '../search/find.ts';
 import { cmExtensions, lineHeightFor, reconfigure } from './cmSetup.ts';
 import CodeHeader, { CodeHeaderState } from './CodeHeader.svelte';
 import { copyCode } from './copy.ts';
@@ -211,6 +217,8 @@ export class CodeBlockView implements NodeView {
   private stopWatching: (() => void) | null = null;
   private readonly unregister: () => void;
   private destroyed = false;
+  /** Find on the page: the pattern shown here and its current match in this block (shown once it is an editor). */
+  private find: { pattern: string | null; current: CodeRange | null } = { pattern: null, current: null };
 
   constructor(node: PmNode, view: PmView, getPos: () => number | undefined, host: CodeBlockHost) {
     this.node = node;
@@ -317,10 +325,43 @@ export class CodeBlockView implements NodeView {
       }),
     ];
     this.cm = new EditorView({ state: EditorState.create({ doc: text, extensions }) });
+    if (this.find.pattern) this.dispatchQuiet({ effects: codeFindEffects(this.find.pattern, this.find.current) });
     this.pre = null;
     this.body.replaceChildren(this.cm.dom);
     this.language = loadedLanguage(language) ? language : '';
     this.applyLanguage();
+  }
+
+  /** A change to the editor made here that isn't the user's: not sent to the box. */
+  private dispatchQuiet(spec: TransactionSpec) {
+    this.updating = true;
+    try {
+      this.cm?.dispatch(spec);
+    } finally {
+      this.updating = false;
+    }
+  }
+
+  // ---- Find on the page ----
+
+  /** The find bar's pattern (null: none) and its current match here, in the block's own offsets (null: elsewhere). */
+  setFind(pattern: string | null, current: CodeRange | null): void {
+    const was = this.find;
+    if (was.pattern === pattern && was.current?.from === current?.from && was.current?.to === current?.to) return;
+    this.find = { pattern, current };
+    this.dispatchQuiet({ effects: codeFindEffects(pattern, current) });
+  }
+
+  /** Find stepped to a match here: an editor now if it was a preview, the match selected and in view, the focus left where it is. */
+  revealMatch(from: number, to: number): void {
+    this.mountEditor();
+    const cm = this.cm;
+    if (!cm) return;
+    const length = cm.state.doc.length;
+    const anchor = Math.min(from, length);
+    const head = Math.min(to, length);
+    const effects = EditorView.scrollIntoView(EditorSelection.range(anchor, head), { y: 'center', x: 'nearest', xMargin: 64 });
+    this.dispatchQuiet({ selection: { anchor, head }, effects });
   }
 
   /** The language's highlighting, once it is loaded (XML that looks like HTML gets the HTML mode). */

@@ -26,6 +26,8 @@
  *   point is not over text.
  * - `listen` hears every change to the editor's state (and its focus), and
  *   Mod-k asking for the link field; the format bar uses it.
+ * - `codeBlocks` are the code blocks it shows now (find on the page marks
+ *   and steps to matches in them; search/find.ts marks the text's).
  * - `insertBlock` puts a block (a code block, a diagram) where the selection
  *   is, replacing selected text: the caret goes into a code block, a diagram
  *   is selected. A selected node (a diagram) is never replaced: the block
@@ -62,6 +64,7 @@ import type { LocalDraftTarget } from '../diagram/localDraft.ts';
 import { imageView } from '../image/ImageView.ts';
 import { isMac } from '../lib/keyboard.ts';
 import type { UploadedImage } from '../image/upload.ts';
+import { findPlugin } from '../search/find.ts';
 import type { Detection } from '../types.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
 import { safeHref } from './commands.ts';
@@ -110,6 +113,7 @@ export interface BoxEditorHandle {
   setSettings(settings: Settings): void;
   focusAt(clientX: number, clientY: number): void;
   insertBlock(node: PmNode, opts?: { focus?: boolean; at?: number }): void;
+  codeBlocks(): Iterable<CodeBlockView>;
   isEmpty(): boolean;
   listen(fn: (event: EditorEvent) => void): () => void;
   destroy(): void;
@@ -331,6 +335,7 @@ function plugins(opts: { link: () => boolean; plainPaste: (text: string, from: n
     history(),
     dropCursor({ color: false, width: 2, class: 'drop-cursor' }),
     gapCursor(),
+    findPlugin(),
   ];
 }
 
@@ -526,6 +531,7 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
       view.dispatch(tr.scrollIntoView());
       if (focus) view.focus();
     },
+    codeBlocks: () => codeViews,
     isEmpty() {
       // Waiting for something pasted or dropped into it (an upload): not empty yet
       return isEmptyDoc(view.state.doc) && !incomingWaits(view.state);

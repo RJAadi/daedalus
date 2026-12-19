@@ -496,6 +496,19 @@ test('search finds a diagram label', async ({ page, api }) => {
   await expect
     .poll(async () => (await api.get<SearchHit[]>(`/api/search?q=${encodeURIComponent('zanzibar')}`)).map((h) => h.pageId))
     .toContain(p.page.id);
+
+  // In the search view too; opened, the diagram's box flashes and takes focus (no text on the page to mark)
+  await page.keyboard.press('Control+e');
+  const search = page.getByRole('dialog', { name: 'Search' });
+  await page.keyboard.type('zanzibar');
+  const hit = search.getByRole('option').filter({ hasText: 'Diagram search page' });
+  await expect(hit).toHaveCount(1);
+  await expect(hit.locator('mark')).toHaveText(['Zanzibar']);
+  await page.keyboard.press('Enter');
+  await expect(search).toHaveCount(0);
+  await expect(boxes(page).first()).toHaveClass(/is-found/);
+  await expect(boxes(page).first()).toBeFocused();
+  await expect(page.getByRole('search', { name: 'Find on page' })).toHaveCount(0);
 });
 
 test('a save over a newer version keeps both: a conflict copy holds this one', async ({ page, api }) => {

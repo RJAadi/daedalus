@@ -86,11 +86,21 @@ describe('the page surfaces, status and code colours, as the design has them', (
     expect(statusRoles('light')).toEqual({
       '--warn-bg': '#f9dcd1', '--warn-fg': '#7a2101', '--warn-ring': '#da3b01', '--danger': '#d13438', '--danger-text': '#9f282b',
       '--ok-bg': '#c9eac9', '--ok-fg': '#094509', '--mark-bg': '#f9e2ae', '--mark-fg': '#463100',
+      '--mark-cur-bg': '#eaa300', '--mark-cur-fg': '#463100',
     });
     expect(statusRoles('dark')).toEqual({
       '--warn-bg': '#7a2101', '--warn-fg': '#f9dcd1', '--warn-ring': '#e36537', '--danger': '#dc5e62', '--danger-text': '#f1bbbc',
       '--ok-bg': '#094509', '--ok-fg': '#9fd89f', '--mark-bg': '#835b00', '--mark-fg': '#fefbf4',
+      '--mark-cur-bg': '#efb839', '--mark-cur-fg': '#463100',
     });
+  });
+
+  it('a match, and the current find match, read at AA in both modes', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const r = statusRoles(mode);
+      expect(contrast(r['--mark-fg'], r['--mark-bg']), mode).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(r['--mark-cur-fg'], r['--mark-cur-bg']), mode).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('the highlight palette is the design’s, and every token reads at AA on the code surface of every preset', () => {

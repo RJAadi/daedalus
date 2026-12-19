@@ -139,7 +139,11 @@ export function surfaceRoles(ramp: Record<number, string>, mode: 'light' | 'dark
 
 const { darkOrange, red, green, marigold } = SHARED_RAMPS;
 
-/** Status from the Fluent shared ramps: conflict (warn), destructive text, "Copied" (ok), match highlight (mark). */
+/**
+ * Status from the Fluent shared ramps: conflict (warn), destructive text,
+ * "Copied" (ok), and the search and find match highlight (mark), with the
+ * find bar's current match a step stronger (mark-cur).
+ */
 export function statusRoles(mode: 'light' | 'dark'): ColorRoles {
   if (mode === 'light') {
     return {
@@ -152,6 +156,8 @@ export function statusRoles(mode: 'light' | 'dark'): ColorRoles {
       '--ok-fg': green.shade30,
       '--mark-bg': marigold.tint40,
       '--mark-fg': marigold.shade40,
+      '--mark-cur-bg': marigold.primary,
+      '--mark-cur-fg': marigold.shade40,
     };
   }
   return {
@@ -164,6 +170,8 @@ export function statusRoles(mode: 'light' | 'dark'): ColorRoles {
     '--ok-fg': green.tint40,
     '--mark-bg': marigold.shade30,
     '--mark-fg': marigold.tint60,
+    '--mark-cur-bg': marigold.tint20,
+    '--mark-cur-fg': marigold.shade40,
   };
 }
 

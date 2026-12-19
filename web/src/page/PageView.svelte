@@ -30,6 +30,10 @@
   file dropped on an empty spot becomes a box there holding it, as a diagram
   file does (editor/incoming.ts tells them apart).
 
+  Find on the page (search/FindBar.svelte): Ctrl+F opens it over the page
+  (`openFind`); a search result opened on this page comes here once its
+  boxes are in (search/jump.ts) and finds there.
+
   A page that went to Trash while open here stays open with "This page is in
   Trash." and Restore above its head; its boxes still save (the page can be
   restored). Where changes can't be kept in this browser (no IndexedDB), a
@@ -113,6 +117,8 @@
   import { motion } from '../motion/motion.svelte.ts';
   import { saver } from '../sync/saver.svelte.ts';
   import FormatBar from '../editor/FormatBar.svelte';
+  import FindBar from '../search/FindBar.svelte';
+  import { attachPage, type PageHost } from '../search/jump.ts';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import Menu, { type MenuEntry } from '../ui/Menu.svelte';
@@ -324,9 +330,31 @@
     snackbar,
   };
 
+  // ---- Find on the page, and search results opened here ----
+
+  let findBar = $state<FindBar>();
+  let stopJumps: (() => void) | null = null;
+  let closed = false;
+  const focusPage = () => canvasEl?.focus({ preventScroll: true });
+  const pageHost: PageHost = {
+    pageId: untrack(() => page.id),
+    scroller: () => scroller,
+    frame: (id) => frameOf(id),
+    find: (query, terms, boxId, back) => findBar?.jump(query, terms, boxId, back) ?? false,
+    focusPage,
+  };
+
+  /** Ctrl+F (or search's Ctrl+F, with its query). */
+  export function openFind(opts?: { query?: string; returnTo?: HTMLElement | null }) {
+    findBar?.open(opts);
+  }
+
   onMount(() => {
-    void model.load().then(() => {
+    void model.load().then(async () => {
       if (model.loaded) offerLocalDraft();
+      // The boxes and their editors are there: a search result waiting for this page can show
+      await tick();
+      if (!closed) stopJumps = attachPage(pageHost);
     });
     // Box events come through the saver; a restored backup means loading again
     const stop = app.onEvent((event) => {
@@ -341,6 +369,8 @@
     if (scroller) observer.observe(scroller);
     if (canvasEl) observer.observe(canvasEl);
     return () => {
+      closed = true;
+      stopJumps?.();
       stop();
       observer.disconnect();
       model.close(focusedId);
@@ -704,6 +734,8 @@
 </div>
 
 <FormatBar editor={formatEditor} bounds={scroller} reduced={motion.reduced} />
+
+<FindBar bind:this={findBar} {model} {editors} {scroller} onfocuspage={focusPage} />
 
 {#if editing && DiagramEditor}
   {#each [editing] as session (session.key)}

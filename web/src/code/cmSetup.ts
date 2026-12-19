@@ -36,6 +36,7 @@ import {
 } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers as gutter, type Command, type KeyBinding } from '@codemirror/view';
 import type { LanguageId } from '@daedalus/shared';
+import { findHighlight } from '../search/find.ts';
 import type { IndentInfo } from '../types.ts';
 import { codeHighlighting } from './highlight.ts';
 import { loadedLanguage } from './languages.ts';
@@ -114,10 +115,10 @@ const outdent: Command = (view) => {
 
 /**
  * Keys CodeMirror's default keymap binds that are someone else's here, or replaced below:
- * the app's chords (Ctrl-e, Escape, the line-copying Alt-Shift arrows), the keys the block
- * itself handles (Mod-Enter, Enter), and re-indenting the selection the language's way.
+ * the app's chords (Escape, the line-copying Alt-Shift arrows), the keys the block itself
+ * handles (Mod-Enter, Enter), and re-indenting the selection the language's way.
  */
-const LEFT_OUT = new Set(['Ctrl-e', 'Escape', 'Mod-Enter', 'Enter', 'Shift-Alt-ArrowUp', 'Shift-Alt-ArrowDown']);
+const LEFT_OUT = new Set(['Escape', 'Mod-Enter', 'Enter', 'Shift-Alt-ArrowUp', 'Shift-Alt-ArrowDown']);
 const REWRITES = new Set<Command>([indentSelection]);
 
 /** The code keys: CodeMirror's defaults (moving, selecting, deleting, comment toggling) minus the app's chords. */
@@ -193,6 +194,7 @@ export function cmExtensions(opts: CmOptions): Extension[] {
     asTyped,
     surface,
     codeHighlighting(),
+    findHighlight(),
   ];
 }
 

@@ -88,7 +88,7 @@ export default defineConfig({
         // more often. Only CodeMirror's core goes in its chunk; each language stays a chunk loaded when a block needs it.
         manualChunks(id) {
           if (/[\\/]node_modules[\\/](prosemirror-[^\\/]+|orderedmap|rope-sequence|w3c-keyname)[\\/]/.test(id)) return 'prosemirror';
-          if (/[\\/]node_modules[\\/](@codemirror[\\/](state|view|language|commands)|@lezer[\\/](common|highlight)|style-mod|crelt|@marijn[\\/]find-cluster-break)[\\/]/.test(id)) {
+          if (/[\\/]node_modules[\\/](@codemirror[\\/](state|view|language|commands|search)|@lezer[\\/](common|highlight)|style-mod|crelt|@marijn[\\/]find-cluster-break)[\\/]/.test(id)) {
             return 'codemirror';
           }
         },

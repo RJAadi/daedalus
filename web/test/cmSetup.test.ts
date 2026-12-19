@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getSearchQuery, SearchQuery, searchPanelOpen, setSearchQuery } from '@codemirror/search';
 import { EditorView } from '@codemirror/view';
 import { LANGUAGES, type LanguageId } from '@daedalus/shared';
 import { CODE_KEYS, lineHeightFor } from '../src/code/cmSetup.ts';
@@ -142,20 +143,29 @@ describe('the code editor setup', () => {
     expect(view.contentDOM.getAttribute('autocapitalize')).toBe('off');
   });
 
-  it("the app's chords pass through: search, navigation, new page", () => {
-    // None of the code keys is one of the app's (on any platform, Ctrl+E included: it is a Mac editing key elsewhere)
-    const taken = [
-      'Ctrl-e', 'Mod-e', 'Cmd-e', 'Ctrl-\\', 'Mod-\\', 'Cmd-\\', 'Ctrl-Alt-n', 'Ctrl-Alt-]', 'Ctrl-Alt-[', 'Escape',
-      'Shift-Alt-ArrowUp', 'Shift-Alt-ArrowDown', 'Alt-Shift-ArrowUp', 'Alt-Shift-ArrowDown',
-    ];
+  it("the app's chords pass through: search, find on the page, navigation, new page", () => {
+    // None of the code keys is one of the app's chords: Ctrl on a PC, Cmd on a Mac (and Ctrl+\\ there too).
+    // A Mac's Ctrl+E and Ctrl+F stay its own editing keys in code as in any text field (end of line, forward a character)
+    const chords = ['Mod-e', 'Mod-f', 'Mod-\\', 'Ctrl-Alt-n', 'Ctrl-Alt-]', 'Ctrl-Alt-[', 'Escape', 'Shift-Alt-ArrowUp', 'Shift-Alt-ArrowDown', 'Alt-Shift-ArrowUp', 'Alt-Shift-ArrowDown'];
+    const pc = [...chords, 'Ctrl-e', 'Ctrl-f', 'Ctrl-\\'];
+    const mac = [...chords, 'Cmd-e', 'Cmd-f', 'Cmd-\\', 'Ctrl-\\'];
     for (const binding of CODE_KEYS) {
-      for (const name of [binding.key, binding.mac, binding.win, binding.linux]) expect(taken).not.toContain(name);
+      for (const name of [binding.key, binding.win, binding.linux]) expect(pc).not.toContain(name);
+      for (const name of [binding.key, binding.mac]) expect(mac).not.toContain(name);
     }
+    expect(CODE_KEYS.some((b) => b.mac === 'Ctrl-e')).toBe(true);
+    expect(CODE_KEYS.some((b) => b.mac === 'Ctrl-f')).toBe(true);
     const view = track(cmView('code'));
-    const host = { search: vi.fn(), newPage: vi.fn(), nestPage: vi.fn(), unnestPage: vi.fn(), toggleNav: vi.fn() };
+    const host = { search: vi.fn(), find: vi.fn(() => true), newPage: vi.fn(), nestPage: vi.fn(), unnestPage: vi.fn(), toggleNav: vi.fn() };
     const stop = installShortcuts(host);
     try {
       key(view, 'e', { ctrlKey: true });
+      // Mod-f is the app's find, never CodeMirror's search panel (the find state is there, its panel and keys are not)
+      expect(key(view, 'f', { ctrlKey: true })).toBe(true);
+      expect(searchPanelOpen(view.state)).toBe(false);
+      expect(view.dom.querySelector('.cm-panels, .cm-search')).toBeNull();
+      view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'od' })) });
+      expect(getSearchQuery(view.state).search).toBe('od');
       key(view, '\\', { ctrlKey: true, code: 'Backslash' });
       key(view, 'n', { ctrlKey: true, altKey: true, code: 'KeyN' });
       key(view, ']', { ctrlKey: true, altKey: true, code: 'BracketRight' });
@@ -164,6 +174,7 @@ describe('the code editor setup', () => {
       stop();
     }
     expect(host.search).toHaveBeenCalledTimes(1);
+    expect(host.find).toHaveBeenCalledTimes(1);
     expect(host.toggleNav).toHaveBeenCalledTimes(1);
     expect(host.newPage).toHaveBeenCalledTimes(1);
     expect(host.nestPage).toHaveBeenCalledTimes(1);

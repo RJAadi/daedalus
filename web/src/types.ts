@@ -18,7 +18,7 @@ export type Size = { w: number; h: number };
 /** A section's pages as a tree: each page with its subpages. */
 export type TreeNode = { page: Page; children: TreeNode[] };
 
-/** A find-on-page match: its box, and its positions in the box's text document or code document. */
+/** A find-on-page match: its box, whether it is in text or in a code block, and its positions in the box's document (a code match's too: its block's offsets are these less where the block's text starts). */
 export type Match = { boxId: Id; kind: 'text' | 'code'; from: number; to: number };
 
 /** A code block's indent unit: a tab, or N spaces. */

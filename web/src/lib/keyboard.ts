@@ -1,13 +1,23 @@
 /**
- * App-wide shortcuts: `Ctrl+E` search, `Ctrl+Alt+N` (Mac: Ctrl+Option+N) a
- * new page after the open one, `Ctrl+Alt+]` and `Ctrl+Alt+[` nest and un-nest
- * the open page, `Ctrl+\` hides the navigation or shows it again as it was
- * (the drawer or the rail). They are chords, so they work while a box is
- * being typed in; inside a menu or dialog, which handle their own keys, they
- * are off. `Ctrl+N` stays the browser's (a new window).
+ * App-wide shortcuts: `Ctrl+E` search, `Ctrl+F` find on the open page,
+ * `Ctrl+Alt+N` (Mac: Ctrl+Option+N) a new page after the open one,
+ * `Ctrl+Alt+]` and `Ctrl+Alt+[` nest and un-nest the open page, `Ctrl+\`
+ * hides the navigation or shows it again as it was (the drawer or the rail).
+ * They are chords, so they work while a box is being typed in; inside a menu
+ * or dialog, which handle their own keys, they are off. `Ctrl+N` stays the
+ * browser's (a new window), and so does `Ctrl+F` while no page is open.
+ *
+ * On a Mac search and find are ⌘E and ⌘F only: Ctrl+E and Ctrl+F are its
+ * text fields' own keys there (end of line, forward a character).
  */
 
-export type Shortcut = { kind: 'search' } | { kind: 'newPage' } | { kind: 'nestPage' } | { kind: 'unnestPage' } | { kind: 'toggleNav' };
+export type Shortcut =
+  | { kind: 'search' }
+  | { kind: 'find' }
+  | { kind: 'newPage' }
+  | { kind: 'nestPage' }
+  | { kind: 'unnestPage' }
+  | { kind: 'toggleNav' };
 
 export interface KeyLike {
   key: string;
@@ -25,6 +35,7 @@ type ShortcutKind = Shortcut['kind'];
 
 const LABELS: Record<ShortcutKind, [pc: string, mac: string]> = {
   search: ['Ctrl+E', '⌘E'],
+  find: ['Ctrl+F', '⌘F'],
   newPage: ['Ctrl+Alt+N', '⌃⌥N'],
   nestPage: ['Ctrl+Alt+]', '⌃⌥]'],
   unnestPage: ['Ctrl+Alt+[', '⌃⌥['],
@@ -33,6 +44,7 @@ const LABELS: Record<ShortcutKind, [pc: string, mac: string]> = {
 
 const ARIA: Record<ShortcutKind, [pc: string, mac: string]> = {
   search: ['Control+E', 'Meta+E'],
+  find: ['Control+F', 'Meta+F'],
   newPage: ['Control+Alt+N', 'Control+Alt+N'],
   nestPage: ['Control+Alt+]', 'Control+Alt+]'],
   unnestPage: ['Control+Alt+[', 'Control+Alt+['],
@@ -60,10 +72,13 @@ export function shortcutFor(e: KeyLike, mac = isMac()): Shortcut | null {
     if (bracket === '[') return { kind: 'unnestPage' };
     return null;
   }
+  if (e.altKey || e.shiftKey) return null;
+  // ⌘ alone on a Mac (its Ctrl+E and Ctrl+F are editing keys); Ctrl alone elsewhere
+  const strict = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (strict && (key === 'e' || key === 'E')) return { kind: 'search' };
+  if (strict && (key === 'f' || key === 'F')) return { kind: 'find' };
   const command = mac ? e.metaKey || e.ctrlKey : e.ctrlKey && !e.metaKey;
-  if (!command || e.altKey || e.shiftKey) return null;
-  if (key === 'e' || key === 'E') return { kind: 'search' };
-  if (key === '\\' || e.code === 'Backslash') return { kind: 'toggleNav' };
+  if (command && (key === '\\' || e.code === 'Backslash')) return { kind: 'toggleNav' };
   return null;
 }
 
@@ -93,6 +108,8 @@ const LAYER = '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdia
 
 export interface ShortcutHost {
   search(): void;
+  /** False when there is nothing to find on (no page open): the browser's own find then. */
+  find(): boolean;
   newPage(): void;
   nestPage(): void;
   unnestPage(): void;
@@ -108,8 +125,8 @@ export function installShortcuts(host: ShortcutHost, doc: Document = document): 
     if (!shortcut) return;
     const target = e.target instanceof Element ? e.target : null;
     if (target?.closest(LAYER)) return;
+    if (host[shortcut.kind]() === false) return;
     e.preventDefault();
-    host[shortcut.kind]();
   };
   win.addEventListener('keydown', onKey);
   return () => win.removeEventListener('keydown', onKey);

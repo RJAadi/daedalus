@@ -249,6 +249,21 @@
     box-shadow: 0 0 0 2px var(--md-sys-color-primary);
   }
 
+  /* Found: a search result opened here (search/jump.ts). The ring shows for a moment, out of a halo that
+     settles onto it; with motion reduced it only shows, then goes */
+  .box:global(.is-found) {
+    box-shadow: 0 0 0 2px var(--md-sys-color-primary);
+    animation: found var(--dur-long1) var(--ease-emphasized-decel);
+  }
+
+  @keyframes found {
+    from {
+      box-shadow:
+        0 0 0 2px var(--md-sys-color-primary),
+        0 0 0 12px color-mix(in srgb, var(--md-sys-color-primary) 24%, transparent);
+    }
+  }
+
   /* ---- The grip strip: the top 16 px of the box ---- */
   .grip {
     position: absolute;
