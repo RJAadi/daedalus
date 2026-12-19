@@ -46,6 +46,83 @@ describe('the snackbar', () => {
     render(Snackbar, { props: { store: new SnackbarStore() } });
     expect(screen.getByRole('status').textContent?.trim()).toBe('');
   });
+
+  it('once it goes, the message still sliding away is hidden and its buttons can’t take focus', async () => {
+    const store = new SnackbarStore();
+    render(Snackbar, { props: { store } });
+    store.show({ text: 'Box deleted', action: { label: 'Undo', run: vi.fn() } });
+    await tick();
+    const status = screen.getByRole('status');
+    // `inert` as Chromium reflects it (jsdom keeps the property only)
+    const inert = (el: Element) => el.hasAttribute('inert') || (el as HTMLElement & { inert?: boolean }).inert === true;
+    for (const el of status.children) {
+      expect(el.getAttribute('aria-hidden')).toBeNull();
+      expect(inert(el)).toBe(false);
+    }
+    store.dismiss();
+    await tick();
+    // The live region stays, so the next message is announced; what is left of this one is out of the tree
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status.children.length).toBeGreaterThan(0);
+    for (const el of status.children) {
+      expect(el.getAttribute('aria-hidden')).toBe('true');
+      expect(inert(el)).toBe(true);
+    }
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+  });
+
+  it('closing with focus in it gives focus back to what had it', async () => {
+    const store = new SnackbarStore();
+    const before = document.createElement('button');
+    before.textContent = 'Before';
+    document.body.append(before);
+    render(Snackbar, { props: { store } });
+    store.show({ text: 'Box deleted', action: { label: 'Undo', run: vi.fn() } });
+    await tick();
+    before.focus();
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    dismiss.focus();
+    expect(document.activeElement).toBe(dismiss);
+    await fireEvent.click(dismiss);
+    await tick();
+    expect(document.activeElement).toBe(before);
+  });
+
+  it('closing with focus in it, when what had it is gone, focuses the page instead', async () => {
+    const store = new SnackbarStore();
+    const page = document.createElement('div');
+    page.tabIndex = -1;
+    document.body.append(page);
+    const before = document.createElement('button');
+    document.body.append(before);
+    render(Snackbar, { props: { store, fallback: () => page } });
+    store.show({ text: 'Moved to Trash', action: { label: 'Undo', run: vi.fn() } });
+    await tick();
+    before.focus();
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    undo.focus();
+    before.remove();
+    // Its time runs out with focus on it (a dismissal from elsewhere)
+    store.dismiss();
+    await tick();
+    expect(document.activeElement).toBe(page);
+  });
+
+  it('an action that puts focus somewhere keeps it there', async () => {
+    const store = new SnackbarStore();
+    const before = document.createElement('button');
+    const target = document.createElement('button');
+    document.body.append(before, target);
+    render(Snackbar, { props: { store } });
+    store.show({ text: 'Box deleted', action: { label: 'Undo', run: () => target.focus() } });
+    await tick();
+    before.focus();
+    screen.getByRole('button', { name: 'Undo' }).focus();
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await tick();
+    expect(document.activeElement).toBe(target);
+  });
 });
 
 describe('the snackbar’s time', () => {

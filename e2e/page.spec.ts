@@ -374,3 +374,26 @@ test('the title saves as typed, and a rename from elsewhere waits until it is le
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { level: 1, name: 'Untitled page' })).toBeVisible();
 });
+
+test('a box deleted from the keyboard: the snackbar takes no focus once gone, and focus on it goes back', async ({ page, api }) => {
+  const { ids } = await openPage(page, api, 'Snackbar focus', [
+    { x: 16, y: 16, text: 'Goes' },
+    { x: 16, y: 200, text: 'Stays' },
+  ]);
+  await boxById(page, ids[0]).locator('.ProseMirror').click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Delete');
+  await expect(snackbar(page)).toContainText('Box deleted');
+  await expect(canvas(page)).toBeFocused();
+  // Into the snackbar by the keyboard, and out again with Dismiss: focus goes back to the page
+  await snackbar(page).getByRole('button', { name: 'Dismiss' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(snackbar(page)).toHaveCount(0);
+  await expect(canvas(page)).toBeFocused();
+  // What is left of it while it slides away is out of the accessibility tree, and inert
+  const bar = page.locator('.snackbar');
+  await expect(bar.getByRole('button')).toHaveCount(0);
+  expect(await bar.locator('button').evaluateAll((els) => els.map((b) => (b as HTMLElement).inert))).toEqual([true, true]);
+  await bar.locator('.snackbar-close').evaluate((b) => (b as HTMLElement).focus());
+  await expect(bar.locator('.snackbar-close')).not.toBeFocused();
+});

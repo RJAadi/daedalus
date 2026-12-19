@@ -5,13 +5,22 @@
   is announced, and is centred on the Settings sheet while that is open, else
   on the page sheet. While it is pointed at or has focus it is held, so its
   time doesn't run out under the pointer or the keyboard.
+
+  Once it goes, the message still sliding away is hidden from assistive tech
+  and its buttons can't take focus (`inert`). Focus that was in it goes back
+  to what had it before (else to the page: `fallback`), unless its action
+  put focus somewhere itself.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import RichText from './RichText.svelte';
   import { snackbar, type Snack, type SnackbarStore } from './snackbar.svelte.ts';
 
-  let { store = snackbar }: { store?: SnackbarStore } = $props();
+  /** Where focus goes when it closes with focus in it and what had focus before is gone: the page. */
+  const pageFocus = () => document.querySelector<HTMLElement>('.canvas') ?? document.querySelector<HTMLElement>('main');
+
+  let { store = snackbar, fallback = pageFocus }: { store?: SnackbarStore; fallback?: () => HTMLElement | null } = $props();
 
   let bar: HTMLDivElement;
   let pointed = $state(false);
@@ -23,6 +32,28 @@
   // The last message stays rendered while the snackbar slides away
   let last: Snack | null = null;
   const shown = $derived.by(() => (snack ? (last = snack) : last));
+
+  /** What had focus before focus came into the snackbar. */
+  let returnTo: HTMLElement | null = null;
+
+  function focusIn(e: FocusEvent) {
+    focused = true;
+    const from = e.relatedTarget;
+    if (from instanceof HTMLElement && !bar.contains(from)) returnTo = from;
+  }
+
+  // Gone with focus in it (before its buttons go inert): focus goes back, unless its action put it elsewhere
+  $effect.pre(() => {
+    if (snack) return;
+    untrack(() => {
+      const back = returnTo;
+      returnTo = null;
+      if (!bar?.contains(document.activeElement)) return;
+      const to = back?.isConnected ? back : fallback();
+      if (to) to.focus({ preventScroll: true });
+      else (document.activeElement as HTMLElement | null)?.blur();
+    });
+  });
 
   /** Centred on the sheet, measured as each message comes up, and kept 16 px inside the window. */
   const EDGE = 16;
@@ -58,16 +89,24 @@
   style:--snack-x={centre}
   onpointerenter={() => (pointed = true)}
   onpointerleave={() => (pointed = false)}
-  onfocusin={() => (focused = true)}
+  onfocusin={focusIn}
   onfocusout={(e) => (focused = bar.contains(e.relatedTarget as Node | null))}
 >
   {#if shown}
+    {@const gone = !snack}
     {#key shown.id}
-      <span class="snackbar-text"><RichText text={shown.parts} /></span>
+      <span class="snackbar-text" aria-hidden={gone ? 'true' : undefined} inert={gone}><RichText text={shown.parts} /></span>
       {#if shown.action}
-        <button type="button" class="snackbar-act sl" tabindex={snack ? 0 : -1} onclick={act}>{shown.action.label}</button>
+        <button type="button" class="snackbar-act sl" aria-hidden={gone ? 'true' : undefined} inert={gone} onclick={act}>{shown.action.label}</button>
       {/if}
-      <button type="button" class="snackbar-close" aria-label="Dismiss" tabindex={snack ? 0 : -1} onclick={() => store.dismiss(shown.id)}>
+      <button
+        type="button"
+        class="snackbar-close"
+        aria-label="Dismiss"
+        aria-hidden={gone ? 'true' : undefined}
+        inert={gone}
+        onclick={() => store.dismiss(shown.id)}
+      >
         <Icon name="close" size={20} />
       </button>
     {/key}

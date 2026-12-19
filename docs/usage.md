@@ -74,6 +74,8 @@ Click a box's grip to select it; `Shift`+click adds more boxes. With no box bein
 
 The box menu (the button at the right end of the grip) has **Bring to front**, **Send to back** and **Delete box**.
 
+The snackbar's buttons can take focus while it shows. When it goes with focus on one of them, focus returns to where it was before (or to the page, if that is gone); a snackbar on its way out takes no focus and is not read.
+
 ### Undo
 
 Inside a box, `Ctrl+Z` undoes text edits and `Ctrl+Shift+Z` or `Ctrl+Y` redoes them. With no box being typed in, the same keys undo and redo page operations: creating, moving, resizing, restacking and deleting boxes (the last 100). `Escape` leaves the box being typed in and keeps it selected.
