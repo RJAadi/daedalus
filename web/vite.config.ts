@@ -40,7 +40,9 @@ function languageDetection(): Plugin {
  * THIRD-PARTY-LICENSES.txt beside index.html: every bundled npm package's licence, the workers' included. What
  * @vscode/vscode-languagedetection carries without its licence comes from LICENSES/: guesslang's (its model), and those
  * of the libraries its prebuilt dist/lib/index.js bundles without keeping their notices. Each is the upstream file at
- * the version bundled; long.js's LICENSE is the plain Apache License 2.0 text, with no copyright line.
+ * the version bundled, except: long.js's LICENSE is the plain Apache License 2.0 text, with no copyright line;
+ * seedrandom has no LICENSE file, so its notice is the header of seedrandom.js; tr46's 0.0.3 tag has no LICENSE, so
+ * the text is the default branch's; the webpack runtime doesn't record its 5.x version, so the text is webpack's main.
  */
 const licence = (file: string) => resolve(__dirname, '../LICENSES', file);
 const licences = thirdPartyLicences({
@@ -53,6 +55,26 @@ const licences = thirdPartyLicences({
     {
       title: 'long.js 4.0.0, Apache-2.0, bundled in dist/lib/index.js (https://github.com/dcodeIO/long.js): LICENSE at 4.0.0, the Apache License 2.0 text',
       file: licence('Apache-2.0.txt'),
+    },
+    {
+      title: 'seedrandom 3.0.5, MIT, bundled in dist/lib/index.js (https://github.com/davidbau/seedrandom): the header of seedrandom.js at 3.0.5 (the repo has no LICENSE file)',
+      file: licence('seedrandom.txt'),
+    },
+    {
+      title: 'whatwg-url 5.0.0, MIT, bundled in dist/lib/index.js (https://github.com/jsdom/whatwg-url): LICENSE.txt at v5.0.0',
+      file: licence('whatwg-url.txt'),
+    },
+    {
+      title: "tr46 0.0.3, MIT, bundled in dist/lib/index.js (https://github.com/jsdom/tr46): the 0.0.3 tag has no LICENSE and its package.json there declares MIT; this is the default branch's LICENSE.md",
+      file: licence('tr46.txt'),
+    },
+    {
+      title: 'webidl-conversions 3.0.1, BSD-2-Clause, bundled in dist/lib/index.js (https://github.com/jsdom/webidl-conversions): LICENSE.md at v3.0.1',
+      file: licence('webidl-conversions.txt'),
+    },
+    {
+      title: "webpack 5's runtime, MIT, wrapping dist/lib/index.js and 979.js (https://github.com/webpack/webpack): LICENSE on main, as the bundle doesn't record its 5.x version",
+      file: licence('webpack.txt'),
     },
   ],
 });

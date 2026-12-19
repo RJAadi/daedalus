@@ -68,5 +68,16 @@ describe('licences', () => {
     expect(nodeFetch).toBe('Copyright (c) 2016 David Frank');
     expect(notice).toContain(`node-fetch 2.6.7 (https://github.com/node-fetch/node-fetch).\n${nodeFetch}\n`);
     expect(notice).toContain('long.js 4.0.0 (https://github.com/dcodeIO/long.js).');
+    for (const [heading, file] of [
+      ['seedrandom 3.0.5 (https://github.com/davidbau/seedrandom).', 'seedrandom'],
+      ['whatwg-url 5.0.0 (https://github.com/jsdom/whatwg-url).', 'whatwg-url'],
+      ['tr46 0.0.3 (https://github.com/jsdom/tr46).', 'tr46'],
+      ['webidl-conversions 3.0.1 (https://github.com/jsdom/webidl-conversions).', 'webidl-conversions'],
+      ['(https://github.com/webpack/webpack).', 'webpack'],
+    ] as const) {
+      const copyright = repoFile(`LICENSES/${file}.txt`).split('\n').find((line) => line.startsWith('Copyright'));
+      expect(notice).toContain(`${heading}\n${copyright}\n`);
+      expect(notice).toContain(`LICENSES/${file}.txt`);
+    }
   });
 });

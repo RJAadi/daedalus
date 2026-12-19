@@ -32,7 +32,16 @@ const WEB = join(ROOT, 'web');
 const GUESSLANG = { title: 'guesslang: LICENSE', file: join(ROOT, 'LICENSES/guesslang.txt') };
 const NODE_FETCH = { title: 'node-fetch 2.6.7: LICENSE.md', file: join(ROOT, 'LICENSES/node-fetch.txt') };
 const LONG = { title: 'long.js 4.0.0: LICENSE', file: join(ROOT, 'LICENSES/Apache-2.0.txt') };
-const DETECTION_EXTRAS = [GUESSLANG, NODE_FETCH, LONG];
+const licence = (name: string, file: string, copyright: string) => ({ title: `${name}: ${file}`, file: join(ROOT, `LICENSES/${name}.txt`), copyright });
+/** The rest of what the prebuilt file bundles without notices, each with the copyright line its upstream text has. */
+const BUNDLED = [
+  licence('seedrandom', 'the header of seedrandom.js at 3.0.5', 'Copyright 2019 David Bau.'),
+  licence('whatwg-url', 'LICENSE.txt at v5.0.0', 'Copyright (c) 2015–2016 Sebastian Mayr'),
+  licence('tr46', 'LICENSE.md of the default branch', 'Copyright (c) Sebastian Mayr'),
+  licence('webidl-conversions', 'LICENSE.md at v3.0.1', 'Copyright (c) 2014, Domenic Denicola'),
+  licence('webpack', 'LICENSE on main', 'Copyright JS Foundation and other contributors'),
+];
+const DETECTION_EXTRAS = [GUESSLANG, NODE_FETCH, LONG, ...BUNDLED];
 
 /** An output bundle of one chunk holding these modules. */
 const bundleOf = (ids: string[]) =>
@@ -95,6 +104,13 @@ describe('the third-party licence file', () => {
     expect(text).toContain('Copyright (c) 2016 David Frank');
     expect(text).toContain('\nlong.js 4.0.0: LICENSE\n');
     expect(text).toContain('END OF TERMS AND CONDITIONS');
+    for (const { title, file, copyright } of BUNDLED) {
+      const body = readFileSync(file, 'utf8').trimEnd();
+      expect(body.split('\n'), title).toContain(copyright);
+      const at = text.indexOf(`\n${title}\n`);
+      expect(at, title).toBeGreaterThan(-1);
+      expect(text.slice(at, at + title.length + body.length + 200), title).toContain(`\n\n${body}\n`);
+    }
   });
 
   it('the helpers the build writes in itself get Vite’s own licence and the commonjs plugin’s, from the build’s Vite', () => {

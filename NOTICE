@@ -99,6 +99,31 @@ Licensed under the Apache License, Version 2.0. Its LICENSE at 4.0.0 is the
 licence text alone, with no copyright line, identical to
 LICENSES/Apache-2.0.txt.
 
+seedrandom 3.0.5 (https://github.com/davidbau/seedrandom).
+Copyright 2019 David Bau.
+MIT License. The repository has no licence file; the notice at the head of
+seedrandom.js at 3.0.5 is LICENSES/seedrandom.txt.
+
+whatwg-url 5.0.0 (https://github.com/jsdom/whatwg-url).
+Copyright (c) 2015–2016 Sebastian Mayr
+MIT License; its LICENSE.txt at v5.0.0 is LICENSES/whatwg-url.txt.
+
+tr46 0.0.3 (https://github.com/jsdom/tr46).
+Copyright (c) Sebastian Mayr
+MIT License. The 0.0.3 tag has no licence file; its package.json there
+declares MIT. LICENSES/tr46.txt is the LICENSE.md of the default branch.
+
+webidl-conversions 3.0.1 (https://github.com/jsdom/webidl-conversions).
+Copyright (c) 2014, Domenic Denicola
+BSD 2-Clause License; its LICENSE.md at v3.0.1 is
+LICENSES/webidl-conversions.txt.
+
+The prebuilt files run in the webpack 5 runtime
+(https://github.com/webpack/webpack).
+Copyright JS Foundation and other contributors
+MIT License. The files don't record which 5.x release made them, so
+LICENSES/webpack.txt is the LICENSE on webpack's main branch.
+
 
 Fonts
 -----

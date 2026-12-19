@@ -187,6 +187,16 @@ test('About links the build’s licence file: every bundled package, the workers
   expect(text).toContain('\nnode-fetch 2.6.7, MIT, bundled in dist/lib/index.js');
   expect(text).toContain('Copyright (c) 2016 David Frank');
   expect(text).toContain('\nlong.js 4.0.0, Apache-2.0, bundled in dist/lib/index.js');
+  for (const [title, copyright] of [
+    ['seedrandom 3.0.5, MIT, bundled in dist/lib/index.js', 'Copyright 2019 David Bau.'],
+    ['whatwg-url 5.0.0, MIT, bundled in dist/lib/index.js', 'Copyright (c) 2015–2016 Sebastian Mayr'],
+    ['tr46 0.0.3, MIT, bundled in dist/lib/index.js', 'Copyright (c) Sebastian Mayr'],
+    ['webidl-conversions 3.0.1, BSD-2-Clause, bundled in dist/lib/index.js', 'Copyright (c) 2014, Domenic Denicola'],
+    ["webpack 5's runtime, MIT, wrapping dist/lib/index.js and 979.js", 'Copyright JS Foundation and other contributors'],
+  ] as const) {
+    expect(text, title).toContain(`\n${title}`);
+    expect(text, title).toContain(`\n${copyright}\n`);
+  }
   // The helpers the build writes into the output: Vite's licence and the commonjs plugin's
   expect(listed).toContain('vite');
   expect(text).toMatch(/\nvite \d+\.\d+\.\d+\nLicence: MIT\n/);
