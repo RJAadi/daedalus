@@ -16,7 +16,7 @@
     copy (names are cheap to redo).
 -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { Page } from '@daedalus/shared';
   import { formatPageDate } from '../lib/dates.ts';
   import { app } from '../lib/state.svelte.ts';
@@ -103,7 +103,10 @@
     if (iso !== pageDate) saver.queueDate(row(), iso);
   }
 
-  onDestroy(() => void saver.flushTitle(page.id));
+  // The id as the header was made for it (the page view is made again for another page): by the time the header
+  // goes, `page` may be gone with it (the open page deleted from the list)
+  const pageId = untrack(() => page.id);
+  onDestroy(() => void saver.flushTitle(pageId));
 </script>
 
 <header class="page-head">
