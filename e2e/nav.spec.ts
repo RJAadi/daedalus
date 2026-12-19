@@ -2,7 +2,9 @@
  * The navigation cascade: notebooks, sections and pages are made, renamed
  * and coloured in place; notebooks and sections are reordered, and pages
  * reordered and nested, by pointer drag (real mouse events) and by keyboard;
- * pages are moved with "Move to…", and deleted to Trash;
+ * pages are moved with "Move to…" and by a drop on another section (one in
+ * another notebook too, which opens while a page rests on it), and deleted
+ * to Trash, as are notebooks (Undo brings one back), the open page's too;
  * a section opens at its last page; and the navigation collapses to a rail,
  * hides, and keeps its column widths.
  */
@@ -309,6 +311,117 @@ test('Delete sends to Trash (gone from the list; GET /api/trash has it)', async 
     .toContainEqual(['section', old.id]);
   // The section that was open stays open
   await expect(heading(page, 'Welcome to Daedalus')).toBeVisible();
+});
+
+test('drag a page onto another section: it goes there with its subpages', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const cloud = await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Cloud', color: 'teal' });
+  const parent = await newPage(api, section.id, 'Parent');
+  const child = await newPage(api, section.id, 'Child', parent.id);
+  await newPage(api, cloud.id, 'Already here');
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+
+  // Pressed and moved off its row, the page lights up the sections it can go to; dropped on Cloud, it goes to the end of its top level
+  const target = sectionsCol(page).getByRole('button', { name: 'Cloud', exact: true });
+  const from = (await pageRow(page, 'Parent').boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 8, { steps: 4 });
+  await expect(target).toHaveAttribute('data-drop', cloud.id);
+  const to = (await target.boundingBox())!;
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await expect(target).toHaveAttribute('data-drop-over', /.*/);
+  await page.mouse.up();
+  await expect(pageRow(page, 'Parent')).toHaveCount(0);
+  await expect(pageRow(page, 'Child')).toHaveCount(0);
+  await expect
+    .poll(async () => (await pagesOf(api, cloud.id)).map((p) => [p.title, p.parentPageId]).sort())
+    .toEqual([
+      ['Already here', null],
+      ['Child', parent.id],
+      ['Parent', null],
+    ]);
+  await expect.poll(() => order(api, cloud.id)).toEqual(['Already here', 'Parent']);
+  expect((await pagesOf(api, section.id)).map((p) => p.title)).toEqual(['Welcome to Daedalus']);
+  expect(child.parentPageId).toBe(parent.id);
+
+  // The section that was open stays open
+  await expect(sectionsCol(page).getByRole('button', { name: section.name, exact: true })).toHaveAttribute('aria-current', 'true');
+  await target.click();
+  await expect(pageRow(page, 'Child')).toHaveAttribute('aria-level', '2');
+});
+
+test('a page dragged over another notebook opens its sections, and drops on one of them', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const other = await api.post<Notebook>('/api/notebooks', { name: 'Home lab', color: 'forest' });
+  const lab = await api.post<Section>('/api/sections', { notebookId: other.id, name: 'Lab', color: 'grape' });
+  await newPage(api, section.id, 'Traveller');
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+  const labRow = sectionsCol(page).getByRole('button', { name: 'Lab', exact: true });
+  await expect(labRow).toHaveCount(0);
+
+  // Press, move off the row, rest on Home lab: its sections show in the column
+  const from = (await pageRow(page, 'Traveller').boundingBox())!;
+  const nb = (await notebooksCol(page).getByRole('button', { name: 'Home lab', exact: true }).boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 8, { steps: 4 });
+  await page.mouse.move(nb.x + nb.width / 2, nb.y + nb.height / 2, { steps: 12 });
+  await expect(labRow).toBeVisible();
+  // Not opened: the notebook that was open is still the current one
+  await expect(notebooksCol(page).getByRole('button', { name: notebook.name, exact: true })).toHaveAttribute('aria-current', 'true');
+
+  // Dropped on Lab: the page goes there
+  const to = (await labRow.boundingBox())!;
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(async () => (await pagesOf(api, lab.id)).map((p) => p.title)).toEqual(['Traveller']);
+  await expect(pageRow(page, 'Traveller')).toHaveCount(0);
+  // The drag over, the open notebook's sections are back
+  await expect(labRow).toHaveCount(0);
+  await expect(sectionsCol(page).getByRole('button', { name: section.name, exact: true })).toBeVisible();
+});
+
+test('delete a notebook holding the open page, then Undo', async ({ page, api }) => {
+  const { notebook } = await firstRun(api);
+  const doomed = await api.post<Notebook>('/api/notebooks', { name: 'Doomed', color: 'berry' });
+  const s = await api.post<Section>('/api/sections', { notebookId: doomed.id, name: 'Doomed section', color: 'teal' });
+  const p = await newPage(api, s.id, 'Doomed page');
+  await openApp(page, `/n/${doomed.id}/s/${s.id}/p/${p.id}`);
+  await expect(heading(page, 'Doomed page')).toBeVisible();
+
+  const row = notebooksCol(page).getByRole('button', { name: 'Doomed', exact: true });
+  await openMenu(row);
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(snackbar(page)).toContainText('Notebook moved to Trash');
+  await expect.poll(async () => (await api.get<TrashEntry[]>('/api/trash')).map((t) => [t.kind, t.id])).toContainEqual(['notebook', doomed.id]);
+  // The page that was open in it closes: the first notebook opens instead, with no Trash banner
+  await expect(notebooksCol(page).getByRole('button', { name: notebook.name, exact: true })).toHaveAttribute('aria-current', 'true');
+  await expect(heading(page, 'Welcome to Daedalus')).toBeVisible();
+  await expect(page.getByText('This page is in Trash.')).toHaveCount(0);
+
+  // Undo: back, with its section and page
+  await snackbar(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(row).toBeVisible();
+  await expect.poll(async () => (await api.get<TrashEntry[]>('/api/trash')).map((t) => t.id)).not.toContain(doomed.id);
+  await row.click();
+  await expect(sectionsCol(page).getByRole('button', { name: 'Doomed section', exact: true })).toBeVisible();
+  await expect(heading(page, 'Doomed page')).toBeVisible();
+});
+
+test('deleting the open page from the list leaves it for the next one', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const p = await newPage(api, section.id, 'Open and doomed');
+  await openApp(page, `/n/${notebook.id}/s/${section.id}/p/${p.id}`);
+  await expect(heading(page, 'Open and doomed')).toBeVisible();
+
+  await openMenu(pageRow(page, 'Open and doomed'));
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(pageRow(page, 'Open and doomed')).toHaveCount(0);
+  await expect(snackbar(page)).toContainText('Page moved to Trash');
+  await expect(heading(page, 'Welcome to Daedalus')).toBeVisible();
+  await expect(page.getByText('This page is in Trash.')).toHaveCount(0);
 });
 
 test('returning to a section opens its last page', async ({ page, api }) => {
