@@ -141,3 +141,38 @@ describe('the search view', () => {
     }
   });
 });
+
+describe('nothing found', () => {
+  async function typed(q: string) {
+    const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    input.value = q;
+    await fireEvent.input(input);
+    await vi.advanceTimersByTimeAsync(200);
+    return input;
+  }
+
+  it('says what was searched for, and offers all notebooks while a scope chip narrows it', async () => {
+    const answers: Array<(hits: SearchHit[]) => void> = [];
+    vi.spyOn(api, 'search').mockImplementation(() => new Promise<SearchHit[]>((resolve) => answers.push(resolve)));
+    render(SearchOverlay, { props: { canFind: false, onclose: vi.fn(), onfind: vi.fn() } });
+    const note = () => document.querySelector('.sv-empty')?.textContent?.replace(/\s+/g, ' ').trim();
+
+    await typed('  zephyrine  ');
+    answers.at(-1)!([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(note()).toBe('No matches for “zephyrine”');
+    // While the next query's answer is on its way, the line still names the query it answers
+    await typed('zephyrine q');
+    expect(note()).toBe('No matches for “zephyrine”');
+    answers.at(-1)!([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(note()).toBe('No matches for “zephyrine q”');
+
+    // Narrowed to a section: the way back to everything is offered
+    await fireEvent.click(document.querySelector<HTMLElement>('[role="radio"]:last-child')!);
+    await vi.advanceTimersByTimeAsync(200);
+    answers.at(-1)!([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(note()).toBe('No matches for “zephyrine q” Search all notebooks');
+  });
+});

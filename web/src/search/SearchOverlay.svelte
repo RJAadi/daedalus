@@ -6,7 +6,9 @@
   a footer naming the keys.
 
   - Nothing typed, it lists the recent pages (in the scope), the most
-    recently changed first. A query with nothing found says "No matches".
+    recently changed first. A query with nothing found says so, naming it
+    ("No matches for “zephyr”"), with "Search all notebooks" while a scope
+    chip narrows it.
   - Each result shows its page's title, "Notebook › Section" and a snippet
     with what matched marked (the server's markers become <mark> elements
     through text, never as HTML). Its icon says what matched: text (or the
@@ -102,6 +104,8 @@
   });
 
   const answered = $derived(!q || answer?.key === key);
+  /** The query the results shown answer (typing on, the next answer is still to come). */
+  const answeredQuery = $derived(answer ? answer.key.slice(answer.key.indexOf('\u0000') + 1) : '');
   // No label over "No matches": it says it already
   const label = $derived(!rows.length ? '' : !q ? 'Recent pages' : rows.length === 1 ? '1 result' : `${rows.length} results`);
   const activeId = $derived(rows[active]?.id);
@@ -309,7 +313,7 @@
       <p class="sv-note" role="alert">Couldn’t search. Try again.</p>
     {:else if q && answer && !rows.length}
       <div class="sv-empty">
-        <p class="sv-note">No matches</p>
+        <p class="sv-note">No matches for “{answeredQuery}”</p>
         {#if scope !== 'all'}
           <button type="button" class="sv-wider sl" onclick={() => (scope = 'all')}>Search all notebooks</button>
         {/if}

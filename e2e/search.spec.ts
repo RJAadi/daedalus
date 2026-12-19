@@ -151,7 +151,7 @@ test('scope chips narrow results', async ({ page, api }) => {
 
   // Nothing found: said so
   await searchInput(page).fill('zephyrine quasar');
-  await expect(overlay(page).getByText('No matches')).toBeVisible();
+  await expect(overlay(page).getByText('No matches for “zephyrine quasar”', { exact: true })).toBeVisible();
   await expect(results(page)).toHaveCount(0);
 
   // Escape closes it and focus goes back where it was
