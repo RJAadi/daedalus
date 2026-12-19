@@ -246,6 +246,90 @@ test('draft restore after reload', async ({ page, api }) => {
   expect(saved.draftXml).toBeNull();
 });
 
+/** The page's new-diagram draft as this browser keeps it (localStorage), or ''. */
+const localDraft = (page: PwPage, pageId: string) =>
+  page.evaluate((key) => localStorage.getItem(key) ?? '', `daedalus:diagram-draft:${pageId}`);
+
+test('new diagram draft survives a reload', async ({ page, api }) => {
+  const p = await openPage(page, api, 'Diagram new draft page');
+  const posts: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/diagrams')) posts.push(r.url());
+  });
+  await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
+  await editorReady(page);
+  await addRectangle(page, 'Unsaved new shape');
+  // The autosave keeps it in this browser: there is no diagram on the server yet
+  await expect.poll(() => localDraft(page, p.page.id), { timeout: 15_000 }).toContain('Unsaved new shape');
+
+  // The tab goes before the first Save
+  await page.reload();
+  const ask = page.getByRole('alertdialog', { name: 'Restore unsaved diagram changes?' });
+  await expect(ask).toBeVisible();
+  expect(posts).toEqual([]);
+  expect((await content(api, p.page.id)).boxes).toEqual([]);
+
+  await ask.getByRole('button', { name: 'Restore' }).click();
+  await editorReady(page);
+  await expect(drawio(page).getByText('Unsaved new shape', { exact: true })).toBeVisible();
+  await saveAndExit(page);
+  await expect(editor(page)).toHaveCount(0);
+
+  // Placed as an insert with no box being typed in: a new box holding it
+  await expect(previews(page)).toHaveCount(1);
+  await expectLoaded(previews(page));
+  await expect.poll(async () => (await content(api, p.page.id)).boxes.length).toBe(1);
+  const [box] = (await content(api, p.page.id)).boxes;
+  const [id] = diagramIds(box.doc);
+  expect((await api.get<DiagramFull>(`/api/diagrams/${id}`)).xml).toContain('Unsaved new shape');
+  expect(posts).toHaveLength(1);
+  expect(await localDraft(page, p.page.id)).toBe('');
+
+  // Nothing offered the next time
+  await page.reload();
+  await expectLoaded(previews(page));
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+});
+
+test('a restored new diagram goes into the box it was inserted into', async ({ page, api }) => {
+  const text: DocJSON = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Before the diagram' }] }] };
+  const p = await openPage(page, api, 'Diagram new draft box page', [text]);
+  await boxes(page).first().locator('.ProseMirror p').click();
+  await page.keyboard.press('End');
+  await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
+  await editorReady(page);
+  await addRectangle(page, 'Boxed shape');
+  await expect.poll(() => localDraft(page, p.page.id), { timeout: 15_000 }).toContain('Boxed shape');
+
+  await page.reload();
+  await page.getByRole('alertdialog', { name: 'Restore unsaved diagram changes?' }).getByRole('button', { name: 'Restore' }).click();
+  await editorReady(page);
+  await saveAndExit(page);
+  await expect(editor(page)).toHaveCount(0);
+  await expect(boxes(page)).toHaveCount(1);
+  await expectLoaded(previews(page));
+  await expect
+    .poll(async () => (await content(api, p.page.id)).boxes.map((b) => (b.doc.content ?? []).map((n) => (n as { type: string }).type)))
+    .toEqual([['paragraph', 'diagram']]);
+  expect((await content(api, p.page.id)).boxes[0].id).toBe(p.ids[0]);
+});
+
+test('a new diagram’s draft discarded: gone, and nothing made', async ({ page, api }) => {
+  const p = await openPage(page, api, 'Diagram new draft discard page');
+  await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
+  await editorReady(page);
+  await addRectangle(page, 'Throwaway shape');
+  await expect.poll(() => localDraft(page, p.page.id), { timeout: 15_000 }).toContain('Throwaway shape');
+  await page.reload();
+  await page.getByRole('alertdialog', { name: 'Restore unsaved diagram changes?' }).getByRole('button', { name: 'Discard' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  expect(await localDraft(page, p.page.id)).toBe('');
+  expect((await content(api, p.page.id)).boxes).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Diagram new draft discard page');
+  await expect(editor(page)).toHaveCount(0);
+});
+
 test('search finds a diagram label', async ({ page, api }) => {
   const p = await openPage(page, api, 'Diagram search page');
   await insertBar(page).getByRole('button', { name: 'Diagram' }).click();

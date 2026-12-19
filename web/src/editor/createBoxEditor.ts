@@ -53,6 +53,7 @@ import { codeArrowKeys, codeBlockView, lf, lfCodePlugin, type CodeBlockView } fr
 import { languageLabel } from '../code/languages.ts';
 import { diagramView, type DiagramIndex } from '../diagram/DiagramView.ts';
 import type { DownloadFormat } from '../diagram/download.ts';
+import type { LocalDraftTarget } from '../diagram/localDraft.ts';
 import { isMac } from '../lib/keyboard.ts';
 import type { Detection } from '../types.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
@@ -65,8 +66,12 @@ import { pastePlugin } from './paste.ts';
 /** What an editor can ask of the app: uploads, the diagram editor, language detection, the snackbar. */
 export interface EditorServices {
   uploadImage(file: File): Promise<Asset>;
-  /** Open the diagram editor on a diagram (null: a new one); `insert` puts a newly made one in the box. */
-  openDiagram(id: Id | null, insert: (id: Id) => void): void;
+  /**
+   * Open the diagram editor on a diagram (null: a new one); `insert` puts a
+   * newly made one in the box. `draftTarget`: where a new one was going, kept
+   * with its draft in this browser until its first save (diagram/localDraft.ts).
+   */
+  openDiagram(id: Id | null, insert: (id: Id) => void, draftTarget?: LocalDraftTarget): void;
   /** The page's diagrams, for their previews. */
   diagrams: DiagramIndex;
   downloadDiagram(id: Id, format: DownloadFormat): void;

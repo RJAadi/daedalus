@@ -17,7 +17,10 @@
   open the diagram editor (diagram/DiagramEditor.svelte) over the page; a
   diagram file dropped on an empty spot becomes a box there holding it. A
   diagram saved over a newer version goes on as a new diagram, in a conflict
-  copy of its box.
+  copy of its box. A new diagram's draft is kept in this browser until its
+  first save; the page opened with one offers it back (Restore), and saved,
+  it goes into the box it was going to if that is still here, else a new box
+  in the middle of the view.
 
   A page that went to Trash while open here stays open with "This page is in
   Trash." and Restore above its head; its boxes still save (the page can be
@@ -29,6 +32,7 @@
 <script lang="ts" module>
   import type { Node as PmNode } from 'prosemirror-model';
   import { schema, type DocJSON, type Id } from '@daedalus/shared';
+  import type { LocalDraftTarget } from '../diagram/localDraft.ts';
   import type { BoxEditorHandle, EditorServices } from '../editor/createBoxEditor.ts';
   import type { InsertKind } from './InsertBar.svelte';
 
@@ -46,6 +50,8 @@
     services: EditorServices;
     /** Where an insert made later goes (a diagram, on its first save): the same box while it is open, else a new box where it was. */
     later(): InsertTarget;
+    /** The target as kept with a new diagram's draft in this browser: the box and the caret's position, or the new box's point. */
+    draftTarget: LocalDraftTarget;
   }
 
   /** A block into the target: at the box's caret, replacing the selection, or as a new box's content. */
@@ -60,18 +66,23 @@
     code: (target) => insertBlock(target, schema.nodes.code_block.create({ language: 'plain', languageSource: 'auto', lineNumbers: null })),
     // The editor on a blank diagram; the diagram goes in once it is first saved
     diagram: (_target, ctx) =>
-      ctx.services.openDiagram(null, (id) => insertBlock(ctx.later(), schema.nodes.diagram.create({ diagramId: id, displayWidth: null }), { focus: false })),
+      ctx.services.openDiagram(
+        null,
+        (id) => insertBlock(ctx.later(), schema.nodes.diagram.create({ diagramId: id, displayWidth: null }), { focus: false }),
+        ctx.draftTarget
+      ),
   };
 </script>
 
 <script lang="ts">
   import { onMount, tick, untrack, type Component } from 'svelte';
-  import { TextSelection } from 'prosemirror-state';
+  import { Selection as PmSelection, TextSelection } from 'prosemirror-state';
   import { ulid } from 'ulid';
   import type { Box, DiagramMeta, Page } from '@daedalus/shared';
   import { detectLanguage } from '../code/detect.ts';
   import { DiagramIndex } from '../diagram/DiagramView.ts';
   import type { DownloadFormat } from '../diagram/download.ts';
+  import { readLocalDraft, type LocalDraft } from '../diagram/localDraft.ts';
   import { filesOf, incomingOf } from '../editor/incoming.ts';
   import { api, ApiError } from '../lib/api.ts';
   import { isMac } from '../lib/keyboard.ts';
@@ -139,8 +150,9 @@
   const diagrams = new DiagramIndex();
   model.onDiagrams = (metas) => diagrams.setAll(metas);
 
-  /** The diagram editor while it is open: on which diagram (null: a new one), and where a new one goes. */
-  let editing = $state<{ key: number; id: Id | null; insert: (id: Id) => void } | null>(null);
+  type EditorLocal = { pageId: Id; target: LocalDraftTarget; draft?: LocalDraft };
+  /** The diagram editor while it is open: on which diagram (null: a new one), where a new one goes, and its draft in this browser. */
+  let editing = $state<{ key: number; id: Id | null; insert: (id: Id) => void; local?: EditorLocal } | null>(null);
   let edits = 0;
   type EditorProps = {
     id: Id | null;
@@ -150,13 +162,18 @@
     onconflict: (original: Id, copy: DiagramMeta) => void;
     onsaved: (meta: DiagramMeta) => void;
     onclose: () => void;
+    local?: EditorLocal;
   };
   /** The editor's code, loaded the first time it opens. */
   let DiagramEditor = $state.raw<Component<EditorProps> | null>(null);
 
-  function openDiagram(id: Id | null, insert: (id: Id) => void) {
+  function openDiagram(id: Id | null, insert: (id: Id) => void, draftTarget?: LocalDraftTarget) {
+    openEditor(id, insert, draftTarget && { pageId: page.id, target: draftTarget });
+  }
+
+  function openEditor(id: Id | null, insert: (id: Id) => void, local?: EditorLocal) {
     if (editing) return;
-    editing = { key: ++edits, id, insert };
+    editing = { key: ++edits, id, insert, local };
     if (DiagramEditor) return;
     import('../diagram/DiagramEditor.svelte').then(
       (m) => (DiagramEditor = m.default as Component<EditorProps>),
@@ -166,6 +183,25 @@
         snackbar.show({ text: 'The diagram editor didn’t load.' });
       }
     );
+  }
+
+  /** A new diagram's draft kept in this browser: offered back as the page opens. */
+  function offerLocalDraft() {
+    const draft = readLocalDraft(page.id);
+    if (!draft || editing) return;
+    openEditor(null, (id) => placeRestored(draft.target, id), { pageId: page.id, target: draft.target, draft });
+  }
+
+  /** A restored new diagram, saved: into the box it was going to, at that point of its text, if the box is still here; else a new box in the middle of the view. */
+  function placeRestored(target: LocalDraftTarget, id: Id) {
+    const node = schema.nodes.diagram.create({ diagramId: id, displayWidth: null });
+    const editor = target.kind === 'box' ? editors.get(target.boxId) : undefined;
+    if (target.kind === 'box' && editor) {
+      const { state } = editor.view;
+      const at = Math.max(0, Math.min(target.pos, state.doc.content.size));
+      editor.view.dispatch(state.tr.setSelection(PmSelection.near(state.doc.resolve(at))));
+      insertBlock({ kind: 'box', id: target.boxId, editor }, node, { focus: false });
+    } else insertBlock(newBox(centre()), node, { focus: false });
   }
 
   const editorMode = (): 'light' | 'dark' => (document.documentElement.dataset.mode === 'dark' ? 'dark' : 'light');
@@ -239,7 +275,9 @@
   };
 
   onMount(() => {
-    void model.load();
+    void model.load().then(() => {
+      if (model.loaded) offerLocalDraft();
+    });
     // Box events come through the saver; a restored backup means loading again
     const stop = app.onEvent((event) => {
       if (event.type === 'reset') {
@@ -522,6 +560,8 @@
     INSERTERS[kind]?.(target, {
       services,
       later: () => (target.kind === 'new' || editors.get(target.id) === target.editor ? target : newBox(where ?? centre())),
+      draftTarget:
+        target.kind === 'box' ? { kind: 'box', boxId: target.id, pos: target.editor.view.state.selection.from } : { kind: 'point', ...target.at },
     });
   }
 
@@ -620,6 +660,7 @@
       }}
       onconflict={diagramConflict}
       onsaved={(meta) => diagrams.set(meta)}
+      local={session.local}
       onclose={() => {
         if (editing?.key === session.key) editing = null;
       }}

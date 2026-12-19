@@ -5,7 +5,9 @@
   window on this origin (protocol.ts reads them).
 
   - A new diagram (`id` null) opens blank. Nothing is made until the first
-    Save: then it is created and put in the page (`oninsert`).
+    Save: then it is created and put in the page (`oninsert`). Until then
+    its draft is kept in this browser (`local`, diagram/localDraft.ts), and
+    a page opened with one asks the same Restore question first.
   - Save writes the XML and its SVG preview; Save & Exit closes after the
     write. A save over a newer version (saved elsewhere meanwhile) isn't
     lost: it goes on as a new diagram, which the page shows in a conflict
@@ -36,6 +38,7 @@
   import Dialog from '../ui/Dialog.svelte';
   import Icon from '../ui/Icon.svelte';
   import { editorUrl, type EditorMode } from './drawioUrl.ts';
+  import { removeLocalDraft, writeLocalDraft, type LocalDraft, type LocalDraftTarget } from './localDraft.ts';
   import { createProtocol, type Protocol, type ProtocolAction } from './protocol.ts';
 
   interface Props {
@@ -50,9 +53,14 @@
     /** A save went through: the page's preview follows. */
     onsaved: (meta: DiagramMeta) => void;
     onclose: () => void;
+    /**
+     * A new diagram's page and where it was going: its draft is kept in this
+     * browser until its first save. `draft`: the one kept before, to offer back.
+     */
+    local?: { pageId: Id; target: LocalDraftTarget; draft?: LocalDraft };
   }
 
-  let { id, mode, reduced = false, oninsert, onconflict, onsaved, onclose }: Props = $props();
+  let { id, mode, reduced = false, oninsert, onconflict, onsaved, onclose, local }: Props = $props();
 
   /** How often the protocol's clock is checked. */
   const TICK_MS = 250;
@@ -103,7 +111,8 @@
   async function open() {
     phase = 'opening';
     if (id === null) {
-      start(BLANK, false);
+      if (local?.draft) askRestore();
+      else start(BLANK, false);
       return;
     }
     try {
@@ -112,10 +121,8 @@
       target = { id: diagram.id, version: diagram.version };
       opened = { xml: diagram.xml, draft: diagram.draftXml };
       drafted = diagram.draftXml !== null;
-      if (diagram.draftXml !== null && diagram.draftXml !== diagram.xml) {
-        phase = 'restore';
-        void tick().then(() => restoreButton?.focus());
-      } else start(diagram.xml, false);
+      if (diagram.draftXml !== null && diagram.draftXml !== diagram.xml) askRestore();
+      else start(diagram.xml, false);
     } catch (error) {
       if (closed) return;
       if (error instanceof ApiError && error.status === 401) return;
@@ -140,13 +147,24 @@
     else void open();
   }
 
-  /** Restore: the draft goes in, as changes not saved yet. */
-  function restore() {
-    if (opened?.draft) start(opened.draft, true);
+  function askRestore() {
+    phase = 'restore';
+    void tick().then(() => restoreButton?.focus());
   }
 
-  /** Discard the draft: the saved diagram opens. */
+  /** Restore: the draft goes in, as changes not saved yet (a new diagram's, under a new id). */
+  function restore() {
+    const xml = opened?.draft ?? local?.draft?.xml;
+    if (xml) start(xml, true);
+  }
+
+  /** Discard the draft: the saved diagram opens (a new diagram's: the editor closes). */
   function discardDraft() {
+    if (id === null) {
+      dropLocal();
+      close();
+      return;
+    }
     dropDraft();
     start(opened?.xml ?? BLANK, false);
   }
@@ -185,6 +203,8 @@
         let meta: DiagramMeta;
         if (!target) {
           meta = await api.diagrams.create({ id: (pendingId ??= ulid()), xml: saved.xml, svg: saved.svg });
+          // Saved: the copy kept in this browser goes
+          dropLocal();
           pendingId = null;
           target = { id: meta.id, version: meta.version };
           oninsert(meta);
@@ -216,10 +236,13 @@
     });
   }
 
-  /** The editor's autosave, for a diagram that exists (a new one has nothing to keep it on until its first save). */
+  /** The editor's autosave: on the server for a diagram that exists, in this browser for a new one (until its first save). */
   function writeDraft(xml: string, keepalive = false) {
     const to = target;
-    if (!to) return;
+    if (!to) {
+      if (local) writeLocalDraft(local.pageId, { id: (pendingId ??= ulid()), xml, target: local.target, savedAt: Date.now() });
+      return;
+    }
     drafted = true;
     if (keepalive) {
       // The tab is closing: now, not after what is queued
@@ -232,6 +255,11 @@
         (error: unknown) => console.warn('Couldn’t keep the diagram’s draft', error)
       )
     );
+  }
+
+  /** A new diagram's draft in this browser: this one's (or the one offered back), not a newer diagram's. */
+  function dropLocal() {
+    if (local) removeLocalDraft(local.pageId, [pendingId, local.draft?.id]);
   }
 
   function dropDraft() {
@@ -259,6 +287,7 @@
   function discard() {
     protocol?.close();
     dropDraft();
+    dropLocal();
     close();
   }
 
