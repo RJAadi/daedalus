@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as trashRepo from '../src/repo/trash.ts';
 import { makeApp } from './helpers.ts';
 import { seed } from '../src/seed.ts';
 import * as notebooksRepo from '../src/repo/notebooks.ts';
@@ -49,6 +52,31 @@ describe('about routes', () => {
     const about = response.json();
     expect(about.counts.notebooks).toBe(2); // seeded + created
     expect(about.counts.pages).toBe(2); // seeded + created
+
+    await close();
+  });
+
+  it('says the draw.io version, the size of the assets folder, and counts sections, boxes, diagrams and images', async () => {
+    const { app, db, clock, close, dataDir } = makeApp();
+    await seed(db, clock);
+    const before = (await app.inject({ method: 'GET', url: '/api/about' })).json();
+    expect(before.drawioVersion).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(before.counts).toMatchObject({ sections: 1, images: 0 });
+    expect(before.counts.boxes).toBeGreaterThanOrEqual(1);
+    expect(before.counts.diagrams).toBeGreaterThanOrEqual(1); // the welcome page's diagram
+    expect(before.assetsSizeBytes).toBe(0);
+
+    // Two files in the assets folder, and a trashed section that isn't counted
+    mkdirSync(join(dataDir, 'assets'), { recursive: true });
+    writeFileSync(join(dataDir, 'assets', 'a'.repeat(64)), Buffer.alloc(1000));
+    writeFileSync(join(dataDir, 'assets', 'b'.repeat(64)), Buffer.alloc(24));
+    const nb = notebooksRepo.list(db)[0];
+    const gone = sectionsRepo.create(db, { notebookId: nb.id, name: 'Gone', color: 'red' }, new Date().toISOString());
+    trashRepo.softDelete(db, 'section', gone.id, new Date().toISOString());
+
+    const after = (await app.inject({ method: 'GET', url: '/api/about' })).json();
+    expect(after.assetsSizeBytes).toBe(1024);
+    expect(after.counts.sections).toBe(1);
 
     await close();
   });

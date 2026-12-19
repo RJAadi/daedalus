@@ -69,12 +69,22 @@ describe('trash', () => {
     const other = notebooks.create(db, { name: 'Old', color: 'red' }, at(3));
     trash.softDelete(db, 'notebook', other.id, at(4));
 
+    // With what Trash shows beside each: a notebook's or section's colour, and how much went with it (the
+    // section took Alpha and Beta; Alpha 1 was in Trash on its own already)
     expect(trash.list(db)).toEqual([
-      { kind: 'notebook', id: other.id, name: 'Old', path: [], deletedAt: at(4) },
-      { kind: 'section', id: s.id, name: 'Infra', path: ['Work'], deletedAt: at(2) },
+      { kind: 'notebook', id: other.id, name: 'Old', path: [], deletedAt: at(4), color: 'red', counts: { sections: 0, pages: 0 } },
+      { kind: 'section', id: s.id, name: 'Infra', path: ['Work'], deletedAt: at(2), color: 'teal', counts: { pages: 2 } },
       { kind: 'page', id: alpha1.id, name: 'Alpha 1', path: ['Work', 'Infra', 'Alpha'], deletedAt: at(1) },
     ]);
     expect(trash.list(db).some((e) => e.id === alpha.id || e.id === nb.id)).toBe(false);
+  });
+
+  test('a notebook in Trash counts the sections and pages that went with it', () => {
+    const { nb } = fixture();
+    trash.softDelete(db, 'notebook', nb.id, at(1));
+    expect(trash.list(db)).toEqual([
+      { kind: 'notebook', id: nb.id, name: 'Work', path: [], deletedAt: at(1), color: 'blue', counts: { sections: 1, pages: 3 } },
+    ]);
   });
 
   test('restore brings back exactly that batch', () => {

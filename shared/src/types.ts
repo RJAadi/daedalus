@@ -182,6 +182,10 @@ export interface TrashEntry {
   name: string;
   path: string[];
   deletedAt: ISO;
+  /** A notebook's or section's colour (Trash shows its disc or dot). */
+  color?: FluentColorKey;
+  /** What went to Trash with a notebook (its sections and their pages) or a section (its pages). */
+  counts?: { sections?: number; pages?: number };
 }
 
 /** A backup in $DATA_DIR/backups, as `GET /api/backups` lists it (newest first). */

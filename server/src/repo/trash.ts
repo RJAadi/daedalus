@@ -276,20 +276,31 @@ function pathOf(db: DatabaseSync, kind: TrashKind, id: Id): string[] {
   return [...(section ? [...nameOf(db, 'notebook', section.notebook_id), section.name] : []), ...above];
 }
 
-type Root = { kind: TrashKind; id: Id; name: string; deletedAt: ISO };
+type Root = { kind: TrashKind; id: Id; name: string; deletedAt: ISO; color: FluentColorKey | null };
 
 function roots(db: DatabaseSync): Root[] {
   return db
     .prepare(
-      `SELECT 'notebook' AS kind, id, name, deleted_at AS deletedAt FROM notebook WHERE deleted_root = 1
-       UNION ALL SELECT 'section', id, name, deleted_at FROM section WHERE deleted_root = 1
-       UNION ALL SELECT 'page', id, title, deleted_at FROM page WHERE deleted_root = 1
+      `SELECT 'notebook' AS kind, id, name, deleted_at AS deletedAt, color FROM notebook WHERE deleted_root = 1
+       UNION ALL SELECT 'section', id, name, deleted_at, color FROM section WHERE deleted_root = 1
+       UNION ALL SELECT 'page', id, title, deleted_at, NULL FROM page WHERE deleted_root = 1
        ORDER BY deletedAt DESC, kind, id`
     )
     .all() as Root[];
 }
 
-/** Trash entries (the items the user deleted, not what went with them), newest first. */
+/**
+ * Trash entries (the items the user deleted, not what went with them), newest
+ * first. A notebook or section also has its colour, and counts what went with
+ * it: a notebook its sections and all their pages, a section its pages.
+ */
 export function list(db: DatabaseSync): TrashEntry[] {
-  return roots(db).map((r) => ({ kind: r.kind, id: r.id, name: r.name, path: pathOf(db, r.kind, r.id), deletedAt: r.deletedAt }));
+  return roots(db).map((r) => {
+    const entry: TrashEntry = { kind: r.kind, id: r.id, name: r.name, path: pathOf(db, r.kind, r.id), deletedAt: r.deletedAt };
+    if (r.kind === 'page') return entry;
+    const b = batch(db, r.kind, r.id, r.deletedAt);
+    if (r.color) entry.color = r.color;
+    entry.counts = r.kind === 'notebook' ? { sections: b.sections.length, pages: b.pages.length } : { pages: b.pages.length };
+    return entry;
+  });
 }
