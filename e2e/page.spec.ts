@@ -443,3 +443,31 @@ test('a box deleted from the keyboard: the snackbar takes no focus once gone, an
   await bar.locator('.snackbar-close').evaluate((b) => (b as HTMLElement).focus());
   await expect(bar.locator('.snackbar-close')).not.toBeFocused();
 });
+
+test('keyboard focus on the title and a box’s text shows the 2 px ring; a click shows the hairline only', async ({ page, api }) => {
+  const { ids } = await openPage(page, api, 'Focus rings', [{ x: 16, y: 16, text: 'Ring me' }]);
+  const title = page.getByRole('heading', { level: 1 });
+  const text = boxById(page, ids[0]).locator('.ProseMirror');
+  const ring = (l: Locator) => l.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return s.outlineStyle === 'none' ? 'none' : `${s.outlineWidth} ${s.outlineStyle}`;
+  });
+
+  // Clicked: the hairline, no ring
+  await title.click();
+  await expect(title).toBeFocused();
+  expect(await ring(title)).toBe('none');
+  await text.click();
+  expect(await ring(boxById(page, ids[0]))).toBe('none');
+
+  // From the keyboard: Escape leaves the text (the box selected), Enter goes back in; the box shows the ring
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
+  await expect(text).toBeFocused();
+  expect(await ring(boxById(page, ids[0]))).toBe('2px solid');
+  // Skip to page, from the keyboard, lands on the title: the ring
+  await page.getByRole('link', { name: 'Skip to page' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(title).toBeFocused();
+  expect(await ring(title)).toBe('2px solid');
+});

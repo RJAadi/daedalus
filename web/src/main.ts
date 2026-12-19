@@ -12,6 +12,7 @@ import iconSprite from './assets/icons/material-symbols.svg?raw';
 import { applyTheme, storedTheme } from './theme/apply.ts';
 import { installSwatches } from './theme/swatches.ts';
 import { applyMotion } from './motion/motion.svelte.ts';
+import { installFocusSource } from './lib/focusSource.ts';
 import App from './app/App.svelte';
 
 // Inlined, so every <use href="#i-…"> resolves at once and nothing is fetched for icons
@@ -21,5 +22,7 @@ document.body.insertAdjacentHTML('afterbegin', iconSprite);
 installSwatches();
 applyTheme(storedTheme(DEFAULT_SETTINGS.theme));
 applyMotion(DEFAULT_SETTINGS.display.motion);
+// The title and box text show the keyboard focus ring only when focus came by key
+installFocusSource();
 
 export default mount(App, { target: document.getElementById('app')! });

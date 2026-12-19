@@ -110,6 +110,14 @@ p {
   outline-offset: 2px;
 }
 
+/* The page title and a box's text are editable, so :focus-visible always matches on them: they take the ring when
+   focus came by key (lib/focusSource.ts), and keep only their hairline for a click. A selected box has its own ring. */
+html[data-focus-by='key'] .page-title:focus,
+html[data-focus-by='key'] .box:has(.box-doc:focus, .box-doc .cm-content:focus):not(.is-sel) {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
 button,
 input,
 select,

@@ -46,7 +46,7 @@ The title is edited in place and saves as you type. `Enter` and `Escape` leave i
 
 ## Boxes
 
-A page is a surface of boxes placed anywhere on it. Boxes have no border until hover or focus.
+A page is a surface of boxes placed anywhere on it. Boxes have no border until hover or focus. A box being typed in shows a thin outline; when focus reached it from the keyboard (`Enter` on a selected box, `Tab`), it shows a 2 px ring in the primary colour instead, as the page title does.
 
 ### Creating a box
 
