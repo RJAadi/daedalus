@@ -179,10 +179,19 @@ test('About links the build’s licence file: every bundled package, the workers
     expect(text, name).toMatch(new RegExp(`\\n${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} \\d+\\.\\d+\\.\\d+\\S*\\nLicence: `));
   }
   expect(listed.filter((name) => name.startsWith('prosemirror-'))).toHaveLength(11);
-  // The TensorFlow.js notices the detection package carries, and guesslang's licence
+  // The TensorFlow.js notices the detection package carries, guesslang's licence, and those of the libraries its
+  // prebuilt file bundles without notices
   expect(text).toContain('\ndist/lib/index.js.LICENSE.txt\n');
   expect(text).toContain('Copyright 2017 Google LLC. All Rights Reserved.');
   expect(text).toContain('Copyright (c) 2021 Y. SOMDA');
+  expect(text).toContain('\nnode-fetch 2.6.7, MIT, bundled in dist/lib/index.js');
+  expect(text).toContain('Copyright (c) 2016 David Frank');
+  expect(text).toContain('\nlong.js 4.0.0, Apache-2.0, bundled in dist/lib/index.js');
+  // The helpers the build writes into the output: Vite's licence and the commonjs plugin's
+  expect(listed).toContain('vite');
+  expect(text).toMatch(/\nvite \d+\.\d+\.\d+\nLicence: MIT\n/);
+  expect(text).toContain('Copyright (c) 2019-present, VoidZero Inc. and Vite contributors');
+  expect(text).toContain('Copyright (c) 2019 RollupJS Plugin Contributors');
 });
 
 test('theme and mode switch', async ({ page, api }) => {

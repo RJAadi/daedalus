@@ -88,6 +88,17 @@ Licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt).
 Its notices are in the package's dist/lib/*.LICENSE.txt, which
 THIRD-PARTY-LICENSES.txt carries.
 
+The same file bundles these libraries, without their notices:
+
+node-fetch 2.6.7 (https://github.com/node-fetch/node-fetch).
+Copyright (c) 2016 David Frank
+MIT License; its LICENSE.md at v2.6.7 is LICENSES/node-fetch.txt.
+
+long.js 4.0.0 (https://github.com/dcodeIO/long.js).
+Licensed under the Apache License, Version 2.0. Its LICENSE at 4.0.0 is the
+licence text alone, with no copyright line, identical to
+LICENSES/Apache-2.0.txt.
+
 
 Fonts
 -----

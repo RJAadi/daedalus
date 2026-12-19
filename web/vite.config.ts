@@ -37,12 +37,23 @@ function languageDetection(): Plugin {
 }
 
 /**
- * THIRD-PARTY-LICENSES.txt beside index.html: every bundled npm package's licence, the workers' included. guesslang's
- * licence (its model is in @vscode/vscode-languagedetection) isn't in that package, so it comes from LICENSES/.
+ * THIRD-PARTY-LICENSES.txt beside index.html: every bundled npm package's licence, the workers' included. What
+ * @vscode/vscode-languagedetection carries without its licence comes from LICENSES/: guesslang's (its model), and those
+ * of the libraries its prebuilt dist/lib/index.js bundles without keeping their notices. Each is the upstream file at
+ * the version bundled; long.js's LICENSE is the plain Apache License 2.0 text, with no copyright line.
  */
+const licence = (file: string) => resolve(__dirname, '../LICENSES', file);
 const licences = thirdPartyLicences({
   '@vscode/vscode-languagedetection': [
-    { title: 'guesslang (the model in model/, https://github.com/yoeo/guesslang): LICENSE', file: resolve(__dirname, '../LICENSES/guesslang.txt') },
+    { title: 'guesslang (the model in model/, https://github.com/yoeo/guesslang): LICENSE', file: licence('guesslang.txt') },
+    {
+      title: 'node-fetch 2.6.7, MIT, bundled in dist/lib/index.js (https://github.com/node-fetch/node-fetch): LICENSE.md at v2.6.7',
+      file: licence('node-fetch.txt'),
+    },
+    {
+      title: 'long.js 4.0.0, Apache-2.0, bundled in dist/lib/index.js (https://github.com/dcodeIO/long.js): LICENSE at 4.0.0, the Apache License 2.0 text',
+      file: licence('Apache-2.0.txt'),
+    },
   ],
 });
 

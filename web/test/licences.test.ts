@@ -61,4 +61,12 @@ describe('licences', () => {
     }
     expect(COMPONENTS.find((c) => c.name === 'draw.io')?.copyright).toBe('Copyright (c) JGraph Holdings Ltd, draw.io AG');
   });
+
+  it('NOTICE names what the detection package’s prebuilt file bundles without notices, quoting node-fetch’s line from its LICENSE.md', () => {
+    const notice = repoFile('NOTICE');
+    const nodeFetch = repoFile('LICENSES/node-fetch.txt').split('\n').find((line) => line.startsWith('Copyright'));
+    expect(nodeFetch).toBe('Copyright (c) 2016 David Frank');
+    expect(notice).toContain(`node-fetch 2.6.7 (https://github.com/node-fetch/node-fetch).\n${nodeFetch}\n`);
+    expect(notice).toContain('long.js 4.0.0 (https://github.com/dcodeIO/long.js).');
+  });
 });

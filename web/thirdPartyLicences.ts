@@ -6,7 +6,14 @@
  * code of its own; webpack keeps that code's licence comments beside it as
  * `<file>.LICENSE.txt`, and those go in too (TensorFlow.js's, in
  * @vscode/vscode-languagedetection). `extras` adds texts a package doesn't
- * ship, by package name.
+ * ship, by package name (guesslang's, and those of what the detection
+ * package's prebuilt file bundles without keeping their notices).
+ *
+ * Build tools write some code into the output themselves, as modules of no
+ * package: Vite's module preload helper and polyfill (`\0vite/…`), and the
+ * helpers of the commonjs plugin Vite bundles (`\0commonjsHelpers.js`). Their
+ * licences come from the build's own Vite: its LICENSE.md has Vite's licence
+ * and, among its bundled dependencies, @rollup/plugin-commonjs's.
  *
  * The packages are read from the modules each chunk holds, so a dependency's
  * own dependencies are listed as soon as they are bundled. The workers are
@@ -16,7 +23,8 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join, relative } from 'node:path';
 import type { Plugin, Rollup } from 'vite';
 
 export const LICENCE_FILE = 'THIRD-PARTY-LICENSES.txt';
@@ -36,6 +44,8 @@ export interface BundledPackage {
   dir: string;
   /** The package's files that were bundled. */
   files: string[];
+  /** Its texts, as [title, text], when they aren't its own files (a build tool's entry). */
+  texts?: Array<[string, string]>;
 }
 
 const TEXT_FILE = /^(licen[cs]e|copying|notice)([.-].*)?$/i;
@@ -66,6 +76,8 @@ function declaredLicence(pkg: { license?: unknown; licenses?: unknown }): string
   return 'not declared';
 }
 
+const byName = (a: BundledPackage, b: BundledPackage) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
+
 /** The packages the module ids are in, by name (then version), each once per directory. */
 export function bundledPackages(ids: Iterable<string>): BundledPackage[] {
   const byDir = new Map<string, BundledPackage>();
@@ -83,11 +95,63 @@ export function bundledPackages(ids: Iterable<string>): BundledPackage[] {
     const file = fileOf(id);
     if (!found.files.includes(file)) found.files.push(file);
   }
-  return [...byDir.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+  return [...byDir.values()].sort(byName);
+}
+
+const VITE_HELPER = /^\0?vite\//;
+const COMMONJS_HELPERS = /^\0?commonjsHelpers\.js$/;
+const VITE_BUNDLED = '# Licenses of bundled dependencies';
+
+/**
+ * A section of Vite's LICENSE.md, without its quote marks: Vite's own licence
+ * (what comes before the bundled dependencies), or the bundled dependency
+ * section whose heading names `dependency`. Null when there is none.
+ */
+export function viteLicenceSection(markdown: string, dependency?: string): string | null {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  if (dependency === undefined) {
+    const end = lines.indexOf(VITE_BUNDLED);
+    return end === -1 ? null : lines.slice(0, end).join('\n').trim();
+  }
+  const start = lines.findIndex((line) => line.startsWith('## ') && line.slice(3).split(', ').includes(dependency));
+  if (start === -1) return null;
+  const end = lines.findIndex((line, i) => i > start && /^-{10,}$/.test(line));
+  return lines
+    .slice(start, end === -1 ? undefined : end)
+    .map((line) => line.replace(/^> ?/, ''))
+    .join('\n')
+    .trim();
+}
+
+/** The entry for the code build tools wrote into the output (see the top), or null when it holds none. `viteDir` is the build's Vite. */
+export function toolEntry(ids: Iterable<string>, viteDir: string): BundledPackage | null {
+  const all = [...ids];
+  const helpers = all.filter((id) => VITE_HELPER.test(id));
+  const commonjs = all.filter((id) => COMMONJS_HELPERS.test(id));
+  if (!helpers.length && !commonjs.length) return null;
+  const pkg = JSON.parse(readFileSync(join(viteDir, 'package.json'), 'utf8')) as { name: string; version: string; license?: unknown };
+  const markdown = readFileSync(join(viteDir, 'LICENSE.md'), 'utf8');
+  const section = (dependency?: string) => {
+    const text = viteLicenceSection(markdown, dependency);
+    if (text === null) throw new Error(`vite ${pkg.version}: LICENSE.md has no section for ${dependency ?? 'Vite itself'}; check web/thirdPartyLicences.ts`);
+    return text;
+  };
+  const texts: Array<[string, string]> = [];
+  if (helpers.length) texts.push(['LICENSE.md, Vite’s own licence: the module preload helper and polyfill it writes into the output', section()]);
+  if (commonjs.length) {
+    texts.push(['LICENSE.md, @rollup/plugin-commonjs (bundled in Vite): the commonjs helpers it writes into the output', section('@rollup/plugin-commonjs')]);
+  }
+  return { name: pkg.name, version: pkg.version, licence: declaredLicence(pkg), dir: viteDir, files: [...helpers, ...commonjs].map(fileOf), texts };
+}
+
+/** The Vite package a build with this root uses. */
+export function viteDirFor(root: string): string {
+  return dirname(createRequire(join(root, 'package.json')).resolve('vite/package.json'));
 }
 
 /** A package's licence and notice files, then the licence comments kept beside its bundled prebuilt files, as [title, text]. */
 function textsOf(pkg: BundledPackage): Array<[string, string]> {
+  if (pkg.texts) return [...pkg.texts];
   const own = readdirSync(pkg.dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && TEXT_FILE.test(entry.name))
     .map((entry) => entry.name)
@@ -108,7 +172,9 @@ export function licenceText(packages: BundledPackage[], extras: Record<string, E
     'The web app (index.html and assets/, its workers included) bundles the npm',
     'packages below. Each is listed with its version and the licence its',
     'package.json declares, then the licence and notice files it ships, as they',
-    'are. Daedalus itself is MIT-licensed (LICENSE). draw.io, the fonts and the',
+    'are, and the licences of code bundled inside its prebuilt files. The vite',
+    'entry covers the helper code the build writes into the output itself.',
+    'Daedalus itself is MIT-licensed (LICENSE). draw.io, the fonts and the',
     'icons are listed in NOTICE; the full Apache License 2.0 is in',
     'LICENSES/Apache-2.0.txt. In the Docker image all of these are in',
     '/app/licenses/.',
@@ -135,14 +201,21 @@ function moduleIds(bundle: Rollup.OutputBundle, into: Set<string>): void {
 /** The plugin for the main build (`main`) and the one for each worker's build (`worker()`), sharing what the workers hold. */
 export function thirdPartyLicences(extras: Record<string, Extra[]> = {}): { main: Plugin; worker: () => Plugin } {
   const inWorkers = new Set<string>();
+  let viteDir: string | null = null;
   return {
     main: {
       name: 'daedalus:third-party-licences',
       apply: 'build',
+      configResolved(config) {
+        viteDir = viteDirFor(config.root);
+      },
       generateBundle(_options, bundle) {
         const ids = new Set(inWorkers);
         moduleIds(bundle, ids);
-        this.emitFile({ type: 'asset', fileName: LICENCE_FILE, source: licenceText(bundledPackages(ids), extras) });
+        const packages = bundledPackages(ids);
+        const tool = toolEntry(ids, viteDir ?? viteDirFor(process.cwd()));
+        if (tool) packages.push(tool);
+        this.emitFile({ type: 'asset', fileName: LICENCE_FILE, source: licenceText(packages.sort(byName), extras) });
       },
     },
     worker: () => ({
