@@ -3,9 +3,9 @@
  * last block (a code block), or Mod-Enter out of a code block, puts an empty
  * paragraph below to type on. Until something is typed in it, it isn't part
  * of the box's document as saved: the transaction that makes it carries
- * `CURSOR_LINE` (the line's position), the editor leaves it out of what it
- * reports (`withoutLine`), and takes it away again when the box is left with
- * it still empty.
+ * `CURSOR_LINE` (the line's position), and the editor leaves it out of what
+ * it reports (`withoutLine`). It stays on screen while the box is left, so the
+ * caret is still on it when focus comes back.
  */
 
 import { Slice, type Node as PmNode } from 'prosemirror-model';

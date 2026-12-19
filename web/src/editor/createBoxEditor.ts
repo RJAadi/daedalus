@@ -423,15 +423,12 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
   // ---- The caret's line (cursorLine.ts) ----
 
   let cursorLine: number | null = null;
-  /** The document as it is saved: without the caret's line while it is empty. */
+  /**
+   * The document as it is saved: without the caret's line while it is empty. The line itself stays in the view
+   * while the box is left (focus elsewhere, the window left): taking it away would put the caret back in the code
+   * block above it, and take the format bar opened on it (Alt+F10) away under its focus.
+   */
   const saved = (doc: PmNode): DocJSON => (cursorLine === null ? doc : withoutLine(doc, cursorLine)).toJSON() as DocJSON;
-  /** Left with its line still empty: the line goes (the document is as saved again, so nothing is reported). */
-  function dropCursorLine() {
-    if (cursorLine === null || destroyed || !isEmptyLine(view.state.doc, cursorLine)) return;
-    const at = cursorLine;
-    cursorLine = null;
-    view.dispatch(view.state.tr.delete(at, at + view.state.doc.nodeAt(at)!.nodeSize).setMeta(REMOTE, true).setMeta('addToHistory', false));
-  }
 
   // ---- The code offer ----
 
@@ -497,7 +494,6 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
   };
   const blur = () => {
     if (!focused || destroyed) return;
-    dropCursorLine();
     focused = false;
     onFocus(false);
     emit('blur');

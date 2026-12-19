@@ -140,7 +140,7 @@ When code is pasted from a page that puts coloured HTML on the clipboard beside 
 
 - `Enter` keeps the current line's indentation.
 - `Tab` indents (at the caret, or every selected line) and `Shift+Tab` outdents, with the block's own indentation: tabs when most indented lines start with one, else the widest of 8, 4 or 2 spaces that the lines use. A block with no indentation yet uses 2 for JSON and YAML, and the Settings → Editor **Indent width** (4 by default) for the rest. Outdenting only deletes whitespace, so tabs are never turned into spaces or back.
-- The arrow keys at the first or last line, and `Ctrl+Enter`, leave the block. `ArrowDown` on the last line of a box's last block makes a line of text under it; that line is saved once something is typed in it, and goes again if the box is left with it empty.
+- The arrow keys at the first or last line, and `Ctrl+Enter`, leave the block. `ArrowDown` on the last line of a box's last block makes a line of text under it; that line is saved once something is typed in it. While it is empty it stays on screen when the box is left (another box, the format bar, another window), with the caret on it when you come back, but it isn't saved: a reload or another tab shows the box without it.
 - `Backspace` in an empty block turns it back into a paragraph.
 - `Alt+Up` and `Alt+Down` move the current line up or down.
 - `Ctrl+Z` undoes, together with the rest of the box's text.

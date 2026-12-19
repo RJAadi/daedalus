@@ -123,7 +123,7 @@ describe('the code block view', () => {
     expect(last.view.state.selection.$head.parent.type.name).toBe('paragraph');
   });
 
-  it('the line ArrowDown makes below the last block isn’t saved until something is typed in it, and goes when the box is left', () => {
+  it('the line ArrowDown makes below the last block isn’t saved until something is typed in it, and stays while the box is left', () => {
     const last = boxWith(doc(code('only')));
     const changes = (last as unknown as { changes: unknown[] }).changes;
     const cm = cmIn(last.view.dom);
@@ -150,7 +150,8 @@ describe('the code block view', () => {
     last.view.dispatch(last.view.state.tr.insertText('after'));
     expect(changes.at(-1)).toEqual(doc(code('only!'), p('after')));
 
-    // Left with the line still empty: it goes, and nothing is saved for it
+    // Left with the line still empty (focus elsewhere on the page, or the window left: no related target): the
+    // line and the caret on it stay, so coming back types there, and nothing is saved for it
     const box2 = boxWith(doc(code('two')));
     const changes2 = (box2 as unknown as { changes: unknown[] }).changes;
     const cm2 = cmIn(box2.view.dom);
@@ -161,7 +162,11 @@ describe('the code block view', () => {
     const outside = document.createElement('button');
     document.body.append(outside);
     outside.focus();
-    expect(json(box2.view)).toEqual(doc(code('two')));
+    expect(json(box2.view)).toEqual(doc(code('two'), p()));
+    box2.view.focus();
+    box2.view.dom.dispatchEvent(new FocusEvent('focusout', { relatedTarget: null }));
+    expect(json(box2.view)).toEqual(doc(code('two'), p()));
+    expect(box2.view.state.selection.$head.parent.type.name).toBe('paragraph');
     expect(changes2).toEqual([]);
     outside.remove();
   });

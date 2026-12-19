@@ -172,6 +172,49 @@ test('ArrowDown on the last line leaves the block', async ({ page, api }) => {
   await expect.poll(async () => (await serverBoxes(api, p.page.id))[0]?.doc.content?.[0]).toMatchObject({ content: [{ text: 'ls -la\n  cd /tmp #' }] });
 });
 
+test('the line ArrowDown makes below the last block stays while the box is left: Alt+F10 on it opens the bar, and a window switch keeps the caret on it', async ({ page, api }) => {
+  const p = await openPage(page, api, 'Caret line page', [{ doc: codeDoc('ls -la') }, { y: 400, doc: codeDoc('uname -a') }]);
+  const bar = page.getByRole('toolbar', { name: 'Format' });
+  const inBar = () => page.evaluate(() => !!document.activeElement?.closest('[role="toolbar"][aria-label="Format"]'));
+  /** ArrowDown out of box i's code: its text has focus, on the line below. */
+  const below = async (i: number) => {
+    const text = boxes(page).nth(i).locator('.ProseMirror');
+    await boxes(page).nth(i).locator('.cm-content').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowDown');
+    await expect(text).toBeFocused();
+    await expect(text.locator(':scope > p')).toHaveCount(1);
+    return { text, line: text.locator(':scope > p'), code: boxes(page).nth(i).locator('.cm-content') };
+  };
+
+  // Alt+F10 on the line: focus goes into the bar, which stays; Escape goes back to the line
+  const first = await below(0);
+  await page.keyboard.press('Alt+F10');
+  await expect(bar).toBeVisible();
+  await expect.poll(inBar).toBe(true);
+  await expect(first.line).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(first.text).toBeFocused();
+  await page.keyboard.type('echo');
+  await expect(first.line).toHaveText('echo');
+  await expect.poll(async () => (await serverBoxes(api, p.page.id)).find((b) => b.id === p.ids[0])?.doc.content?.length).toBe(2);
+
+  // The window left (another app, the file picker) and come back: the browser takes focus from the text and gives
+  // it back. The line is still there with the caret on it; what is typed goes on it, not into the code
+  const second = await below(1);
+  await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement;
+    (window as unknown as { __was: HTMLElement }).__was = el;
+    el.blur();
+  });
+  await expect(second.line).toHaveCount(1);
+  await page.evaluate(() => (window as unknown as { __was: HTMLElement }).__was.focus());
+  await expect(second.text).toBeFocused();
+  await page.keyboard.type('pwd');
+  await expect(second.line).toHaveText('pwd');
+  await expect(second.code).toHaveText('uname -a');
+});
+
 test('spell-check is off in code', async ({ page, api }) => {
   await openPage(page, api, 'Spelling page', [{ doc: codeDoc('kubectl get pods --all-namespaces') }]);
   const content = codeContent(page);
