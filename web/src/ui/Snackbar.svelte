@@ -2,9 +2,9 @@
   M3 snackbar on the inverse surface (ui/snackbar.svelte.ts): the message, an
   optional action (Undo) in inverse primary, and Dismiss. A page's title shows
   in bold. It stays in the page as a polite live region, so each new message
-  is announced, and is centred on the page sheet when there is one. While it
-  is pointed at or has focus it is held, so its time doesn't run out under the
-  pointer or the keyboard.
+  is announced, and is centred on the Settings sheet while that is open, else
+  on the page sheet. While it is pointed at or has focus it is held, so its
+  time doesn't run out under the pointer or the keyboard.
 -->
 <script lang="ts">
   import Icon from './Icon.svelte';
@@ -29,7 +29,8 @@
   let centre = $state<string | null>(null);
   $effect(() => {
     if (!snack) return;
-    const sheet = document.querySelector('.sheet')?.getBoundingClientRect();
+    // The Settings sheet while it is open, else the page sheet
+    const sheet = (document.querySelector('.st-sheet') ?? document.querySelector('.sheet'))?.getBoundingClientRect();
     if (!sheet || sheet.width <= 0) {
       centre = null;
       return;

@@ -18,6 +18,7 @@
     tipHint?: string;
     /** The shortcut, for assistive technology (`aria-keyshortcuts`). */
     keyshortcuts?: string;
+    disabled?: boolean;
     el?: HTMLButtonElement;
     children?: Snippet;
   }
@@ -34,6 +35,7 @@
     tip,
     tipHint,
     keyshortcuts,
+    disabled = false,
     el = $bindable(),
     children,
   }: Props = $props();
@@ -51,6 +53,7 @@
   data-tip={tip}
   data-tip-hint={tipHint}
   {title}
+  {disabled}
   {onclick}
 >
   {#if children}{@render children()}{:else if icon}<Icon name={icon} size={iconSize} />{/if}
@@ -97,6 +100,15 @@
 
   .icon-btn:hover::before {
     opacity: 0.08;
+  }
+
+  .icon-btn:disabled {
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    cursor: default;
+  }
+
+  .icon-btn:disabled::before {
+    opacity: 0;
   }
 
   .icon-btn:active::before,

@@ -116,10 +116,13 @@ type Ok = { ok: boolean };
 /** What Settings → About shows. */
 export interface About {
   version: string;
+  drawioVersion: string;
   dataDir: string;
   dbSizeBytes: number;
-  counts: { notebooks: number; pages: number };
-  [key: string]: unknown;
+  /** The files in the assets folder (images). */
+  assetsSizeBytes: number;
+  /** Live items only: what is in Trash isn't counted. */
+  counts: { notebooks: number; sections: number; pages: number; boxes: number; diagrams: number; images: number };
 }
 
 /** A settings change: any part of any group. */

@@ -124,6 +124,10 @@ describe('state.test.ts', () => {
       expect(app.resolve({ name: 'page', notebookId: 'x', sectionId: 'y', pageId: 'p2' })).toEqual({ notebookId: 'nb', sectionId: 'sec', pageId: 'p2' });
     });
 
+    it('Trash opens no notebook, section or page (the sheet shows the Trash view)', () => {
+      expect(loaded().resolve({ name: 'trash' })).toEqual({ notebookId: null, sectionId: null, pageId: null });
+    });
+
     it('home opens the first notebook’s first section at its first page, or the last one opened there', () => {
       const app = loaded();
       expect(app.resolve({ name: 'home' })).toEqual({ notebookId: 'nb', sectionId: 'sec', pageId: 'p1' });

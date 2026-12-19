@@ -12,6 +12,10 @@
   of date (a page gone to Trash, another browser's link) is corrected in
   place, and a section opens at the page last opened there. The open page
   put in Trash elsewhere stays open (with its banner) until another opens.
+  /trash shows the Trash view in the sheet, with the drawer beside it.
+
+  Settings (the top bar's button) is a modal sheet, loaded the first time it
+  is needed; it opens at the section it was left on.
 
   Box, title and date writes go through the saver (sync/saver.svelte.ts): it
   hears every server event, sends again what waits when the stream is back,
@@ -34,6 +38,10 @@
   import InsertBar from '../page/InsertBar.svelte';
   import PageView from '../page/PageView.svelte';
   import SearchOverlay from '../search/SearchOverlay.svelte';
+  import type { SectionId } from '../settings/sections.ts';
+  import type SettingsSheetType from '../settings/SettingsSheet.svelte';
+  import TrashView from '../trash/TrashView.svelte';
+  import { trash } from '../trash/trash.svelte.ts';
   import { followAppearance } from '../theme/live.svelte.ts';
   import Button from '../ui/Button.svelte';
   import ConfirmHost from '../ui/ConfirmHost.svelte';
@@ -58,6 +66,17 @@
   let scrolled = $state(false);
   /** Search is open (Ctrl+E, or the top bar's search bar). */
   let searching = $state(false);
+  /** Settings: open, its section, the sheet once loaded, and the button focus goes back to. */
+  let settingsOpen = $state(false);
+  let settingsSection = $state<SectionId>('appearance');
+  let SettingsSheet = $state<typeof SettingsSheetType | null>(null);
+  let settingsButton = $state<HTMLButtonElement>();
+  const trashView = $derived(router.route.name === 'trash');
+
+  async function openSettings() {
+    SettingsSheet ??= (await import('../settings/SettingsSheet.svelte')).default;
+    settingsOpen = true;
+  }
 
   onMount(async () => {
     void saver.restore();
@@ -99,10 +118,12 @@
       unnestPage: () => nav?.unnest(),
       toggleNav: toggleHidden,
     });
+    const stopTrash = trash.follow(app);
     live = {
       stop: () => {
         disconnect();
         stopShortcuts();
+        stopTrash();
       },
     };
   }
@@ -112,6 +133,8 @@
     live?.stop();
     live = null;
     app.unload();
+    trash.clear();
+    settingsOpen = false;
     confirms.current?.answer(false);
   }
 
@@ -223,7 +246,7 @@
       const now = app.current;
       if (now.notebookId !== next.notebookId || now.sectionId !== next.sectionId || now.pageId !== next.pageId) app.current = next;
       if (app.openTrashed && app.openTrashed.id !== next.pageId) app.dropTrashed();
-      const want = routeOf(next);
+      const want = route.name === 'trash' ? route : routeOf(next);
       if (formatRoute(want) !== formatRoute(route)) router.go(want, { replace: true });
       if (next.sectionId && next.pageId) remember(next.sectionId, next.pageId);
     });
@@ -306,11 +329,13 @@
     onhome={() => router.go({ name: 'home' })}
     {searching}
     onsearch={() => (searching = true)}
+    onsettings={() => void openSettings()}
+    bind:settingsEl={settingsButton}
     onsignout={() => void signOut()}
     onsignouteverywhere={() => void signOutEverywhere()}
   />
 
-  <div class="shell" data-nav={prefs.navMode} data-live={app.online || undefined}>
+  <div class="shell" data-nav={prefs.navMode} data-view={trashView ? 'trash' : undefined} data-live={app.online || undefined}>
     <NavColumns
       bind:this={nav}
       mode={prefs.navMode}
@@ -320,44 +345,55 @@
       oncollapse={collapse}
       onresize={resize}
       onexpand={() => setNavMode('full')}
+      trashCount={trash.count}
+      trashOpen={trashView}
+      ontrash={() => router.go({ name: 'trash' })}
     />
 
     <main class="sheet">
-      <div class="sheet-bar" class:is-scrolled={scrolled && !!page}>
-        <IconButton
-          size="sm"
-          icon={hidden ? 'left_panel_open' : 'left_panel_close'}
-          iconSize={20}
-          ariaLabel={hideLabel}
-          tip={hideLabel}
-          tipHint={shortcutLabel('toggleNav')}
-          keyshortcuts={keyShortcuts('toggleNav')}
-          onclick={toggleHidden}
-        />
-        {#if hidden && crumbs.length}
-          <nav class="crumbs" aria-label="Location">
-            {#each crumbs as crumb, i (crumb.id)}
-              {#if i}<span class="cr-sep" aria-hidden="true">›</span>{/if}
-              <button type="button" class="sl" data-tone={crumb.color} onclick={toggleHidden}>
-                <span class="cr-dot" aria-hidden="true"></span>{crumb.name}
-              </button>
-            {/each}
-          </nav>
-        {/if}
-        <span class="spacer"></span>
-        {#if page}
-          <InsertBar oninsert={(kind) => view?.insert(kind)} />
-        {/if}
-      </div>
-      {#if page}
-        {#key page.id}
-          <PageView bind:this={view} {page} onscrolled={(s) => (scrolled = s)} />
-        {/key}
+      {#if trashView}
+        <TrashView />
       {:else}
-        <div class="sheet-empty"></div>
+        <div class="sheet-bar" class:is-scrolled={scrolled && !!page}>
+          <IconButton
+            size="sm"
+            icon={hidden ? 'left_panel_open' : 'left_panel_close'}
+            iconSize={20}
+            ariaLabel={hideLabel}
+            tip={hideLabel}
+            tipHint={shortcutLabel('toggleNav')}
+            keyshortcuts={keyShortcuts('toggleNav')}
+            onclick={toggleHidden}
+          />
+          {#if hidden && crumbs.length}
+            <nav class="crumbs" aria-label="Location">
+              {#each crumbs as crumb, i (crumb.id)}
+                {#if i}<span class="cr-sep" aria-hidden="true">›</span>{/if}
+                <button type="button" class="sl" data-tone={crumb.color} onclick={toggleHidden}>
+                  <span class="cr-dot" aria-hidden="true"></span>{crumb.name}
+                </button>
+              {/each}
+            </nav>
+          {/if}
+          <span class="spacer"></span>
+          {#if page}
+            <InsertBar oninsert={(kind) => view?.insert(kind)} />
+          {/if}
+        </div>
+        {#if page}
+          {#key page.id}
+            <PageView bind:this={view} {page} onscrolled={(s) => (scrolled = s)} />
+          {/key}
+        {:else}
+          <div class="sheet-empty"></div>
+        {/if}
       {/if}
     </main>
   </div>
+
+  {#if SettingsSheet}
+    <SettingsSheet open={settingsOpen} bind:section={settingsSection} {reduced} returnFocus={settingsButton} onclose={() => (settingsOpen = false)} />
+  {/if}
 
   {#if searching}
     <SearchOverlay canFind={!!page} onclose={() => (searching = false)} onfind={(query, back) => view?.openFind({ query, returnTo: back })} />
@@ -396,6 +432,15 @@
   .shell[data-nav='hidden'] {
     --nb-cur: 8px;
     --lists-cur: 0px;
+  }
+
+  /* The Trash view: the sheet takes the lists' place beside the drawer */
+  .shell[data-view='trash'] {
+    --lists-cur: 0px;
+  }
+
+  .shell[data-view='trash'] :global(.lists) {
+    visibility: hidden;
   }
 
   /* Resizing a column: the tracks follow the pointer at once */

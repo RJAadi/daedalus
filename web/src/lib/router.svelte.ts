@@ -1,7 +1,7 @@
 /**
  * The address bar: `/` and `/n/:notebookId/s/:sectionId/p/:pageId`, with
  * `/n/:notebookId` and `/n/:notebookId/s/:sectionId` for a notebook or a
- * section that has no page open. Paths, not hashes: the server answers every
+ * section that has no page open, and `/trash` for the Trash view. Paths, not hashes: the server answers every
  * path outside /api and /drawio with the app. `go()` pushes a new entry (or
  * replaces this one), and Back and Forward are followed.
  */
@@ -12,7 +12,8 @@ export type Route =
   | { name: 'home' }
   | { name: 'notebook'; notebookId: Id }
   | { name: 'section'; notebookId: Id; sectionId: Id }
-  | { name: 'page'; notebookId: Id; sectionId: Id; pageId: Id };
+  | { name: 'page'; notebookId: Id; sectionId: Id; pageId: Id }
+  | { name: 'trash' };
 
 const HOME: Route = { name: 'home' };
 
@@ -29,6 +30,7 @@ function decode(part: string): string | null {
 export function parseRoute(path: string): Route {
   const parts = path.split('/').filter((p, i, all) => !(p === '' && (i === 0 || i === all.length - 1)));
   if (parts.length === 0) return HOME;
+  if (parts[0] === 'trash') return parts.length === 1 ? { name: 'trash' } : HOME;
   const [n, notebook, s, sectionPart, p, pagePart, ...rest] = parts;
   if (n !== 'n' || rest.length) return HOME;
   const notebookId = decode(notebook ?? '');
@@ -54,6 +56,8 @@ export function formatRoute(route: Route): string {
       return `/n/${e(route.notebookId)}/s/${e(route.sectionId)}`;
     case 'page':
       return `/n/${e(route.notebookId)}/s/${e(route.sectionId)}/p/${e(route.pageId)}`;
+    case 'trash':
+      return '/trash';
   }
 }
 

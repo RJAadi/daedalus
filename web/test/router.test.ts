@@ -20,6 +20,13 @@ describe('router.test.ts', () => {
     expect(formatRoute({ name: 'home' })).toBe('/');
   });
 
+  it('parses and formats /trash, the Trash view', () => {
+    expect(parseRoute('/trash')).toEqual({ name: 'trash' });
+    expect(parseRoute('/trash/')).toEqual({ name: 'trash' });
+    expect(formatRoute({ name: 'trash' })).toBe('/trash');
+    expect(parseRoute('/trash/x')).toEqual({ name: 'home' });
+  });
+
   it('parses and formats a notebook or a section with no page open', () => {
     expect(parseRoute('/n/a')).toEqual({ name: 'notebook', notebookId: 'a' });
     expect(parseRoute('/n/a/s/b/')).toEqual({ name: 'section', notebookId: 'a', sectionId: 'b' });

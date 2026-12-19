@@ -23,12 +23,16 @@
  * - `resolve(route)` says what a route opens: the page it names, or else its
  *   section's last opened page or first page, or else the first notebook's
  *   first section.
+ * - `patchSettings(change)` (Settings saves as you go) shows a change at once
+ *   and sends it as a PATCH, one at a time in the order made; a settings
+ *   event or a bootstrap meanwhile becomes the base under the waiting changes.
  */
 
 import { SvelteMap } from 'svelte/reactivity';
 import { DEFAULT_SETTINGS, type Bootstrap, type Id, type Notebook, type Page, type Section, type ServerEvent, type Settings } from '@daedalus/shared';
 import { api, ApiError } from './api.ts';
 import type { Route } from './router.svelte.ts';
+import { mergeSettings, type SettingsChange } from './settings.ts';
 
 /** What is open: null where nothing is (an empty notebook or section, or no notebooks at all). */
 export interface Current {
@@ -116,7 +120,7 @@ export class AppState {
     this.drawioVersion = bootstrap.drawioVersion;
     this.clockOffset = Date.parse(bootstrap.serverTime) - Date.now() || 0;
     this.auth = bootstrap.auth;
-    this.settings = bootstrap.settings;
+    this.takeSettings(bootstrap.settings);
     fill(this.notebooks, bootstrap.notebooks.filter((n) => !n.deletedAt));
     fill(this.sections, bootstrap.sections.filter((s) => !s.deletedAt));
     fill(this.pages, bootstrap.pages.filter((p) => !p.deletedAt));
@@ -289,7 +293,7 @@ export class AppState {
         else if (event.entity === 'page') this.removePage(event.id);
         break;
       case 'settings':
-        this.settings = event.data;
+        this.takeSettings(event.data);
         break;
     }
   }
@@ -332,9 +336,12 @@ export class AppState {
    * notebook (the address may be out of date). Otherwise the route's section,
    * else its notebook's first section, else the first notebook's; a section
    * opens at the page last opened there (`lastPageBySection`) or its first
-   * top-level page, or with none when it is empty.
+   * top-level page, or with none when it is empty. The Trash view opens
+   * nothing.
    */
   resolve(route: Route, lastPageBySection: Record<Id, Id> = {}): Current {
+    // The Trash view has the sheet to itself: nothing is open
+    if (route.name === 'trash') return { ...NOTHING };
     const held = this.openTrashed;
     if (route.name === 'page' && held?.id === route.pageId) {
       return { notebookId: this.trashedNotebook ?? route.notebookId, sectionId: held.sectionId, pageId: held.id };
@@ -362,6 +369,60 @@ export class AppState {
     const remembered = this.pages.get(lastPageBySection[section.id] ?? '');
     const page = remembered?.sectionId === section.id ? remembered : this.pagesOf(section.id).find((p) => !p.parentPageId);
     return { notebookId: section.notebookId, sectionId: section.id, pageId: page?.id ?? null };
+  }
+
+  // ---- Settings ----
+
+  /** The settings changes the server hasn't answered yet, sent one at a time, on its last copy. */
+  private settingsQueue: { change: SettingsChange; done: (ok: boolean) => void; fail: (error: unknown) => void }[] = [];
+  private settingsBase: Settings | null = null;
+
+  /** The server's copy (a bootstrap, an event): under the changes still on their way, if any. */
+  private takeSettings(settings: Settings): void {
+    if (this.settingsQueue.length) {
+      this.settingsBase = settings;
+      this.showSettings();
+    } else {
+      this.settings = settings;
+    }
+  }
+
+  /** The server's last copy with the waiting changes on top, on screen. */
+  private showSettings(): void {
+    if (!this.settingsBase) return;
+    this.settings = this.settingsQueue.reduce((shown, { change }) => mergeSettings(shown, change), this.settingsBase);
+  }
+
+  /**
+   * A change to the settings: shown at once, then sent as a PATCH, one at a
+   * time, so they land in the order made. Resolves true once saved; a refusal
+   * takes the change back off and rejects.
+   */
+  patchSettings(change: SettingsChange): Promise<boolean> {
+    if (!this.settingsQueue.length) this.settingsBase = $state.snapshot(this.settings) as Settings;
+    const done = new Promise<boolean>((resolve, reject) => {
+      this.settingsQueue.push({ change, done: resolve, fail: reject });
+    });
+    this.showSettings();
+    if (this.settingsQueue.length === 1) void this.sendSettings();
+    return done;
+  }
+
+  private async sendSettings(): Promise<void> {
+    while (this.settingsQueue.length) {
+      const { change, done, fail } = this.settingsQueue[0];
+      let failure: unknown = null;
+      try {
+        this.settingsBase = await this.track(api.settings.patch(change));
+      } catch (error) {
+        failure = error ?? new Error('Request failed');
+      }
+      this.settingsQueue.shift();
+      this.showSettings();
+      if (failure) fail(failure);
+      else done(true);
+    }
+    this.settingsBase = null;
   }
 
   /** Count a save while it is on its way (the top bar says Saving…); resolves and rejects as it does. */

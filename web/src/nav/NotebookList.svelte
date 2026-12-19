@@ -2,7 +2,8 @@
   The notebooks: an M3 navigation drawer on the frame, or a rail when
   collapsed. Each notebook is a pill with its colour's disc and initial; the
   open one takes the container fill. "New notebook" sits at the foot; its name
-  is typed in place in a row at the end of the list.
+  is typed in place in a row at the end of the list. Under it, "Trash" with
+  how many items are in it opens the Trash view (current while it is open).
 
   A row's menu (Rename, Colour, Delete) opens with a right-click, the row's
   more button (on hover, in the drawer), Shift+F10 or the menu key. F2
@@ -40,9 +41,33 @@
     onstep: (nb: Notebook, step: -1 | 1) => void;
     /** The column's resize handle, at its right edge. */
     edge?: Snippet;
+    /** How many items are in Trash; whether the Trash view is open; open it. */
+    trashCount?: number;
+    trashOpen?: boolean;
+    ontrash?: () => void;
   }
 
-  let { notebooks, currentId, mode, editing, newColour, onopen, onmenu, onrename, oncreate, onsave, oncancel, drag, onstep, edge }: Props = $props();
+  let {
+    notebooks,
+    currentId,
+    mode,
+    editing,
+    newColour,
+    onopen,
+    onmenu,
+    onrename,
+    oncreate,
+    onsave,
+    oncancel,
+    drag,
+    onstep,
+    edge,
+    trashCount = 0,
+    trashOpen = false,
+    ontrash,
+  }: Props = $props();
+
+  const trashLabel = $derived(trashCount ? `Trash, ${trashCount} ${trashCount === 1 ? 'item' : 'items'}` : 'Trash');
 
   const rail = $derived(mode === 'rail');
   let draft = $state('');
@@ -131,6 +156,19 @@
       <span class="nb-ico"><Icon name="add" size={20} /></span>
       <span class="nb-name" aria-hidden="true">New notebook</span>
     </button>
+    <button
+      type="button"
+      class="nb-item nb-trash sl"
+      aria-label={trashLabel}
+      aria-current={trashOpen ? 'page' : undefined}
+      data-tip={rail ? 'Trash' : undefined}
+      data-tip-hint={rail && trashCount ? String(trashCount) : undefined}
+      onclick={() => ontrash?.()}
+    >
+      <span class="nb-ico"><Icon name="delete" size={20} /></span>
+      <span class="nb-name" aria-hidden="true">Trash</span>
+      {#if trashCount && !rail}<span class="nb-count" aria-hidden="true">{trashCount}</span>{/if}
+    </button>
   </div>
   {@render edge?.()}
 </nav>
@@ -210,7 +248,8 @@
     user-select: none;
   }
 
-  .nb-item[aria-current='true'] {
+  .nb-item[aria-current='true'],
+  .nb-trash[aria-current='page'] {
     background-color: var(--md-sys-color-secondary-container);
     color: var(--md-sys-color-on-secondary-container);
     --sl-c: var(--md-sys-color-on-secondary-container);
@@ -285,6 +324,12 @@
 
   :global(.is-dragging) .row-more {
     display: none;
+  }
+
+  .nb-count {
+    margin-left: auto;
+    font: 500 12px/16px var(--font-ui);
+    font-variant-numeric: tabular-nums;
   }
 
   .nb-foot {
@@ -376,8 +421,35 @@
   }
 
   .rail .nb-action:hover .nb-ico,
-  .rail .nb-action:focus-visible .nb-ico {
+  .rail .nb-action:focus-visible .nb-ico,
+  .rail .nb-trash:hover .nb-ico,
+  .rail .nb-trash:focus-visible .nb-ico {
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  }
+
+  /* Trash in the rail: its icon in an indicator over its label, as a notebook's disc */
+  .rail .nb-trash .nb-ico {
+    width: 56px;
+    height: 32px;
+    border-radius: var(--shape-full);
+  }
+
+  .rail .nb-trash[aria-current='page'] {
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .rail .nb-trash[aria-current='page'] .nb-ico {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .rail .nb-trash:focus-visible {
+    outline: 0;
+  }
+
+  .rail .nb-trash:focus-visible .nb-ico {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
   }
 
   .rail .nb-item.is-editing {

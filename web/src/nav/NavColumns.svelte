@@ -53,9 +53,13 @@
     onresize: (key: keyof NavWidths, width: number, save: boolean) => void;
     /** Open the drawer from the rail, to name a notebook in it. */
     onexpand: () => void;
+    /** The drawer's Trash entry: how many items, whether the Trash view is open, and opening it. */
+    trashCount?: number;
+    trashOpen?: boolean;
+    ontrash?: () => void;
   }
 
-  let { mode, widths, collapsed, reduced = false, oncollapse, onresize, onexpand }: Props = $props();
+  let { mode, widths, collapsed, reduced = false, oncollapse, onresize, onexpand, trashCount = 0, trashOpen = false, ontrash }: Props = $props();
 
   // ---- What the lists show ----
 
@@ -328,6 +332,9 @@
   oncancel={cancelEdit}
   drag={notebookDrag}
   onstep={(nb, by) => stepRow('notebook', nb, by)}
+  {trashCount}
+  {trashOpen}
+  {ontrash}
 >
   {#snippet edge()}
     {#if mode === 'full'}

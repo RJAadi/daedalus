@@ -46,3 +46,19 @@ export function formatClock(iso: string, tz?: string): string {
   }
   return f.format(at);
 }
+
+const dayTimes = new Map<string, Intl.DateTimeFormat>();
+
+/** A day and time without the weekday, "16 Dec 2026 · 14:20" (Trash, the backups list), or '' when it can't be read. */
+export function formatDayTime(iso: string, tz?: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const key = tz ?? '';
+  let f = dayTimes.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    dayTimes.set(key, f);
+  }
+  const part = Object.fromEntries(f.formatToParts(at).map((p) => [p.type, p.value]));
+  return `${part.day} ${part.month} ${part.year} · ${part.hour}:${part.minute}`;
+}

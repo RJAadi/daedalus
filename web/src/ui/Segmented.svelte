@@ -18,7 +18,8 @@
   import Icon from './Icon.svelte';
 
   interface Props {
-    options: { value: V; label: string; disabled?: boolean }[];
+    /** Each option, with an icon shown while it isn't chosen (the chosen one shows a check). */
+    options: { value: V; label: string; disabled?: boolean; icon?: string }[];
     value: V;
     onchange: (value: V) => void;
     /** The group's accessible name. */
@@ -85,7 +86,7 @@
       onclick={() => !option.disabled && choose(option.value)}
       onkeydown={(e) => onkeydown(e, i)}
     >
-      {#if on}<Icon name="check" size={18} />{/if}
+      {#if on}<Icon name="check" size={18} />{:else if option.icon}<Icon name={option.icon} size={18} />{/if}
       <span>{option.label}</span>
     </button>
   {/each}
@@ -107,7 +108,7 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    min-width: min(104px, 100%);
+    min-width: 104px;
     padding: 0 16px;
     border: 0;
     border-left: 1px solid var(--md-sys-color-outline);
