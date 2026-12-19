@@ -44,16 +44,12 @@ export interface AppDeps {
   config: Config;
   clock: Clock;
   webRoot?: string;
-  /** The server zone (TZ, else the host's). */
-  tz?: string;
 }
 
 /** What route modules get: the app's deps plus what buildApp creates for them. */
 export interface RouteDeps extends AppDeps {
   /** The app's open event streams (created here, one per app). */
   eventStreams: EventStreamRegistry;
-  /** The server zone (TZ, else the host's). */
-  tz: string;
 }
 
 declare module 'fastify' {
@@ -106,10 +102,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     trustProxy: fastifyTrustProxy(deps.config.trustProxy),
   });
 
-  const tz = deps.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const routeDeps: RouteDeps = {
     ...deps,
-    tz,
     eventStreams: createEventStreamRegistry(deps),
   };
 

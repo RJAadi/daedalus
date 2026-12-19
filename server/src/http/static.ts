@@ -51,8 +51,9 @@ if (!existsSync(DRAWIO_VENDOR_DIR)) {
  * Mermaid diagram, for one): the browser refuses the request before it is made.
  * Inline script, eval and inline style stay allowed: draw.io evaluates
  * stencil and style code (mxUtils.eval) and styles its interface inline.
- * object-src, base-uri and form-action don't fall back to default-src, so they
- * are set too. The app may frame the editor; no other site may.
+ * object-src would fall back to default-src; it is 'none', since the editor
+ * loads no plugins. base-uri and form-action don't fall back to default-src,
+ * so they are set too. The app may frame the editor; no other site may.
  */
 export const DRAWIO_CSP = [
   "default-src 'self' data: blob:",

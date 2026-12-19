@@ -34,7 +34,7 @@ async function main() {
 
   // Build app; backups and the daily cleanup run at fixed times in the server zone
   const tz = serverTimeZone(config.tz);
-  const app = buildApp({ db, bus, config, clock: systemClock, tz });
+  const app = buildApp({ db, bus, config, clock: systemClock });
   const scheduler = startScheduler({ db, dataDir: config.dataDir, clock: systemClock, tz, bus });
   // Before the database closes (shutdown.ts closes the app first)
   app.addHook('onClose', async () => scheduler.stop());
