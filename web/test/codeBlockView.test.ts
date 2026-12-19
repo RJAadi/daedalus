@@ -123,6 +123,54 @@ describe('the code block view', () => {
     expect(last.view.state.selection.$head.parent.type.name).toBe('paragraph');
   });
 
+  it('the line ArrowDown makes below the last block isn’t saved until something is typed in it, and goes when the box is left', () => {
+    const last = boxWith(doc(code('only')));
+    const changes = (last as unknown as { changes: unknown[] }).changes;
+    const cm = cmIn(last.view.dom);
+    cm.focus();
+    cm.dispatch({ selection: { anchor: 4 } });
+    key(cm, 'ArrowDown');
+    expect(json(last.view)).toEqual(doc(code('only'), p()));
+    expect(changes).toEqual([]);
+
+    // Back up into the code and typed there: saved without the empty line
+    key(cm, 'ArrowUp');
+    expect(last.view.state.selection.$head.parent.type.name).toBe('paragraph');
+    cm.focus();
+    cm.dispatch({ selection: { anchor: 4 } });
+    cm.dispatch({ changes: { from: 4, insert: '!' } });
+    expect(changes.at(-1)).toEqual(doc(code('only!')));
+    // A newer copy from the server without that line leaves the caret's line alone
+    last.editor.setDoc(doc(code('only!')));
+    expect(json(last.view)).toEqual(doc(code('only!'), p()));
+
+    // Typed in: saved with it
+    cm.dispatch({ selection: { anchor: 5 } });
+    key(cm, 'ArrowDown');
+    last.view.dispatch(last.view.state.tr.insertText('after'));
+    expect(changes.at(-1)).toEqual(doc(code('only!'), p('after')));
+
+    // Left with the line still empty: it goes, and nothing is saved for it
+    const box2 = boxWith(doc(code('two')));
+    const changes2 = (box2 as unknown as { changes: unknown[] }).changes;
+    const cm2 = cmIn(box2.view.dom);
+    cm2.focus();
+    cm2.dispatch({ selection: { anchor: 3 } });
+    key(cm2, 'ArrowDown');
+    expect(json(box2.view)).toEqual(doc(code('two'), p()));
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    outside.focus();
+    expect(json(box2.view)).toEqual(doc(code('two')));
+    expect(changes2).toEqual([]);
+    outside.remove();
+  });
+
+  it('the header is outside the editable text', () => {
+    const { view } = boxWith(doc(code('ls')));
+    expect(view.dom.querySelector('.cb-head')?.getAttribute('contenteditable')).toBe('false');
+  });
+
   it('arrows from the text enter the block', () => {
     const { view } = boxWith(doc(p('before'), code('one\ntwo'), p('after')));
     const cm = cmIn(view.dom);

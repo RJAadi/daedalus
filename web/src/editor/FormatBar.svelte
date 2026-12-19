@@ -60,6 +60,7 @@
   }
 
   let { editor, bounds }: Props = $props();
+  const uid = $props.id();
 
   const mac = isMac();
   const { marks } = schema;
@@ -425,6 +426,8 @@
     on: boolean;
     disabled?: boolean;
     popup?: 'heading' | 'highlight' | 'link';
+    /** A command, not a toggle: no pressed state. */
+    action?: boolean;
     press: (e: MouseEvent) => void;
   };
 
@@ -481,6 +484,7 @@
           hint: [codeBlockChordLabel(false), codeBlockChordLabel(true)],
           aria: ['Control+Alt+C', 'Meta+Alt+C'],
           on: false,
+          action: true,
           disabled: !at.can.codeBlock,
           press: () => run(codeBlockFromSelection, true),
         },
@@ -540,8 +544,8 @@
                 class="fmt-b sl"
                 class:is-on={b.on}
                 aria-label={b.label}
-                aria-haspopup="true"
                 aria-expanded={popup === 'highlight'}
+                aria-controls={popup === 'highlight' ? `${uid}-palette` : undefined}
                 tabindex={index === focusIndex ? 0 : -1}
                 data-tip={b.label}
                 onclick={b.press}><Icon name={b.icon} size={20} /></button
@@ -552,7 +556,7 @@
                 class="fmt-b sl"
                 class:is-on={b.on}
                 aria-label={b.label}
-                aria-pressed={b.popup ? undefined : b.on}
+                aria-pressed={b.popup || b.action ? undefined : b.on}
                 aria-haspopup={b.popup ? 'dialog' : undefined}
                 aria-expanded={b.popup ? popup === b.popup : undefined}
                 aria-keyshortcuts={b.aria ? key(...b.aria) : undefined}
@@ -572,6 +576,7 @@
       <!-- svelte-ignore a11y_interactive_supports_focus -->
       <div
         bind:this={palette}
+        id="{uid}-palette"
         class="fmt fmt-colours"
         role="toolbar"
         data-enter

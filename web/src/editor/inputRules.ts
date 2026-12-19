@@ -105,7 +105,8 @@ function dividerRule(schema: Schema): InputRule {
 
 // ---- Links as they are typed ----
 
-const URL_AT_END = /(?:^|[\s(<[{"'])((?:https?:\/\/|mailto:|www\.)[^\s\ufffc]+)$/i;
+/** An address at the end of the text, after a space, an opening bracket or quote, or a line break (U+FFFC: see `autolink`). */
+const URL_AT_END = /(?:^|[\s(<[{"'\ufffc])((?:https?:\/\/|mailto:|www\.)[^\s\ufffc]+)$/i;
 
 /** An address without what usually follows it in a sentence: closing punctuation and an unmatched bracket. */
 function trimUrl(url: string): string {

@@ -107,7 +107,7 @@ A box holds rich text: paragraphs, headings (three levels), bulleted, numbered a
 | ```` ```yaml ```` then `Enter` | Code block in that language |
 | an address (`http://`, `https://`, `mailto:`, `www.`) then space or `Enter` | Link |
 
-`Backspace` straight after a shortcut undoes it and leaves the text as typed. None of them fire inside a code block or inline code.
+`Backspace` or `Ctrl+Z` straight after a shortcut undoes it and leaves the text as typed (`**bold**` comes back with its stars). An address links itself after a space, `Enter`, or at the start of a line made with `Shift+Enter`. None of them fire inside a code block or inline code.
 
 **Format bar:** selecting text shows a floating toolbar above it: **Bold**, **Italic**, **Underline**, **Strikethrough**, **Inline code**, **Highlight**, **Link**; **Heading** (Text, Heading 1 to 3), **Bulleted list**, **Numbered list**, **Checklist**, **Quote**; **Code block**. A button shows as on when its format is at the selection; pressing it again removes the format. `Alt+F10` moves focus into the bar (also with no selection, for the caret's line); the arrow keys move along it, and `Escape` or `Tab` goes back to the text.
 
@@ -140,7 +140,7 @@ When code is pasted from a page that puts coloured HTML on the clipboard beside 
 
 - `Enter` keeps the current line's indentation.
 - `Tab` indents (at the caret, or every selected line) and `Shift+Tab` outdents, with the block's own indentation: tabs when most indented lines start with one, else the widest of 8, 4 or 2 spaces that the lines use. A block with no indentation yet uses 2 for JSON and YAML, and the Settings → Editor **Indent width** (4 by default) for the rest. Outdenting only deletes whitespace, so tabs are never turned into spaces or back.
-- The arrow keys at the first or last line, and `Ctrl+Enter`, leave the block. `ArrowDown` on the last line of a box's last block makes a line of text under it.
+- The arrow keys at the first or last line, and `Ctrl+Enter`, leave the block. `ArrowDown` on the last line of a box's last block makes a line of text under it; that line is saved once something is typed in it, and goes again if the box is left with it empty.
 - `Backspace` in an empty block turns it back into a paragraph.
 - `Alt+Up` and `Alt+Down` move the current line up or down.
 - `Ctrl+Z` undoes, together with the rest of the box's text.

@@ -222,7 +222,7 @@
 
 </script>
 
-<div class="cb-head">
+<div class="cb-head" contenteditable="false">
   <button
     bind:this={pill}
     type="button"

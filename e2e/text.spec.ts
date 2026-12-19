@@ -141,6 +141,26 @@ test('headings, lists, checklist, link, highlight survive reload', async ({ page
   await expect(doc.locator('mark[data-color="lightGreen"]')).toHaveText('quota');
 });
 
+test('the format bar’s buttons say what they are: toggles pressed or not, Highlight opens its palette, Code block is an action', async ({ page, api }) => {
+  await openPage(page, api, 'Format bar roles page');
+  await startBox(page);
+  await page.keyboard.type('some words');
+  await selectBack(page, 5);
+  const bar = formatBar(page);
+  await expect(bar).toBeVisible();
+  await expect(bar.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'false');
+  const code = bar.getByRole('button', { name: 'Code block' });
+  await expect(code).not.toHaveAttribute('aria-pressed');
+  const highlight = bar.getByRole('button', { name: 'Highlight' });
+  await expect(highlight).not.toHaveAttribute('aria-haspopup');
+  await expect(highlight).toHaveAttribute('aria-expanded', 'false');
+  await highlight.click();
+  await expect(highlight).toHaveAttribute('aria-expanded', 'true');
+  const palette = page.getByRole('toolbar', { name: 'Highlight' });
+  await expect(palette).toBeVisible();
+  expect(await highlight.getAttribute('aria-controls')).toBe(await palette.getAttribute('id'));
+});
+
 test('```yaml + Enter makes a YAML code block', async ({ page, api }) => {
   const p = await openPage(page, api, 'Config page');
   await startBox(page);

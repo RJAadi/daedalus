@@ -18,7 +18,8 @@
  *   full-size view (`OPEN_FIGURE`, which the node views hear);
  * - Backspace straight after a Markdown shortcut undoes it, and at the start
  *   of a heading, list item or quote undoes that block;
- * - Mod-z undo, Mod-Shift-z and Mod-y redo.
+ * - Mod-z undo (straight after a Markdown shortcut, it undoes the shortcut:
+ *   `**bold**` comes back as typed), Mod-Shift-z and Mod-y redo.
  *
  * Mod-e is not taken: `Ctrl+E` is search everywhere, also in a box.
  * Ctrl+Alt is also AltGr, which types characters on many layouts, so the
@@ -97,7 +98,7 @@ export function buildKeymap(schema: Schema, hooks: KeymapHooks): Plugin[] {
   ));
 
   const keys: Record<string, Command> = {
-    'Mod-z': undo,
+    'Mod-z': chainCommands(undoInputRule, undo),
     'Mod-Shift-z': redo,
     'Mod-y': redo,
     Backspace: chainCommands(undoInputRule, resetBlockAtStart, baseKeymap.Backspace),

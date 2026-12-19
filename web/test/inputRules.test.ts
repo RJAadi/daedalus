@@ -153,6 +153,25 @@ describe('input rules', () => {
     expect(json(view)).toEqual(doc(p('x **b*')));
   });
 
+  it('Ctrl+Z straight after a rule undoes the rule: the text comes back as typed', () => {
+    const { view } = fresh();
+    type(view, 'x **b**');
+    expect(json(view)).toEqual(doc(p('x ', text('b', bold))));
+    expect(press(view, 'z', { ctrlKey: true })).toBe(true);
+    expect(json(view)).toEqual(doc(p('x **b**')));
+    // Once more: the typing before it
+    press(view, 'z', { ctrlKey: true });
+    expect(json(view)).not.toEqual(doc(p('x **b**')));
+  });
+
+  it('an address right after a line break (Shift+Enter) becomes a link', () => {
+    const { view } = fresh();
+    type(view, 'see');
+    expect(press(view, 'Enter', { shiftKey: true })).toBe(true);
+    type(view, 'https://example.com ');
+    expect(json(view)).toEqual(doc(p('see', { type: 'hard_break' }, text('https://example.com', link('https://example.com')), ' ')));
+  });
+
   it('no rule fires inside code_block', () => {
     const { view } = editorWith(doc(code('')));
     caretAtEnd(view);

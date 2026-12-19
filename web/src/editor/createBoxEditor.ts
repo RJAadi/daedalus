@@ -69,6 +69,7 @@ import type { Detection } from '../types.ts';
 import { LAYER_LEFT, within } from '../ui/layers.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
 import { safeHref } from './commands.ts';
+import { CURSOR_LINE, isEmptyLine, withoutLine } from './cursorLine.ts';
 import { incomingPlugin, incomingWaits, type IncomingHost } from './incoming.ts';
 import { buildInputRules } from './inputRules.ts';
 import { buildKeymap } from './keymap.ts';
@@ -407,12 +408,30 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
         if (kept) offer = kept;
         else withdraw();
       }
+      // The caret's own line (cursorLine.ts): followed through the change, and let go once typed in
+      const made = tr.getMeta(CURSOR_LINE) as number | undefined;
+      if (made !== undefined) cursorLine = made;
+      else if (cursorLine !== null && tr.docChanged) cursorLine = tr.mapping.map(cursorLine, 1);
+      if (cursorLine !== null && !isEmptyLine(next.doc, cursorLine)) cursorLine = null;
       view.updateState(next);
-      if (tr.docChanged && !tr.getMeta(REMOTE)) onChange(next.doc.toJSON() as DocJSON);
+      if (tr.docChanged && !tr.getMeta(REMOTE) && made === undefined) onChange(saved(next.doc));
       emit('update');
     },
     handleClick: (v, _pos, event) => openLink(v, event),
   });
+
+  // ---- The caret's line (cursorLine.ts) ----
+
+  let cursorLine: number | null = null;
+  /** The document as it is saved: without the caret's line while it is empty. */
+  const saved = (doc: PmNode): DocJSON => (cursorLine === null ? doc : withoutLine(doc, cursorLine)).toJSON() as DocJSON;
+  /** Left with its line still empty: the line goes (the document is as saved again, so nothing is reported). */
+  function dropCursorLine() {
+    if (cursorLine === null || destroyed || !isEmptyLine(view.state.doc, cursorLine)) return;
+    const at = cursorLine;
+    cursorLine = null;
+    view.dispatch(view.state.tr.delete(at, at + view.state.doc.nodeAt(at)!.nodeSize).setMeta(REMOTE, true).setMeta('addToHistory', false));
+  }
 
   // ---- The code offer ----
 
@@ -478,6 +497,7 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
   };
   const blur = () => {
     if (!focused || destroyed) return;
+    dropCursorLine();
     focused = false;
     onFocus(false);
     emit('blur');
@@ -519,6 +539,8 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     setDoc(doc) {
       const next = toNode(doc);
       if (next.eq(view.state.doc)) return;
+      // The copy saved from here, without the caret's empty line: nothing to show
+      if (cursorLine !== null && next.eq(withoutLine(view.state.doc, cursorLine))) return;
       view.dispatch(replaceDoc(view.state, next).setMeta(REMOTE, true).setMeta('addToHistory', false));
     },
     focusAt(clientX, clientY) {

@@ -47,6 +47,7 @@ import type { LanguageId, Settings } from '@daedalus/shared';
 import { filesOf, insertFiles } from '../editor/incoming.ts';
 import type { Detection, IndentInfo } from '../types.ts';
 import { codeFindEffects, type CodeRange } from '../search/find.ts';
+import { CURSOR_LINE } from '../editor/cursorLine.ts';
 import { cmExtensions, lineHeightFor, reconfigure } from './cmSetup.ts';
 import CodeHeader, { CodeHeaderState } from './CodeHeader.svelte';
 import { copyCode } from './copy.ts';
@@ -587,7 +588,10 @@ export class CodeBlockView implements NodeView {
     return this.lineBelow(pos, end);
   }
 
-  /** A new empty block of the default kind (a paragraph) right after this one, with the caret in it. */
+  /**
+   * A new empty block of the default kind (a paragraph) right after this one, with the caret in it. It is the
+   * caret's line until typed in (editor/cursorLine.ts): not saved, not an undo step, gone if left empty.
+   */
   private lineBelow(pos: number, end: number): boolean {
     const pm = this.view;
     const $pos = pm.state.doc.resolve(pos);
@@ -597,6 +601,7 @@ export class CodeBlockView implements NodeView {
     if (!type || !type.isTextblock || !parent.canReplaceWith(index + 1, index + 1, type)) return false;
     const tr = pm.state.tr.insert(end, type.createAndFill()!);
     tr.setSelection(TextSelection.create(tr.doc, end + 1));
+    tr.setMeta(CURSOR_LINE, end).setMeta('addToHistory', false);
     pm.dispatch(tr.scrollIntoView());
     pm.focus();
     return true;
