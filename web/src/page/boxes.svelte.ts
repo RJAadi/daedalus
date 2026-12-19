@@ -103,7 +103,13 @@ export class PageBoxes {
 
   // ---- Loading and the server's copies ----
 
-  async load(): Promise<void> {
+  /**
+   * The page's boxes from the server. After a backup is restored
+   * (`restored`), the server's copies are the page as it now is, older
+   * versions too: nothing seen before counts, and the undo history, which
+   * was about the data before, goes.
+   */
+  async load(opts: { restored?: boolean } = {}): Promise<void> {
     const heard: Array<() => void> = [];
     this.heard = heard;
     let content: PageContent;
@@ -116,9 +122,16 @@ export class PageBoxes {
       return;
     }
     this.heard = null;
+    if (opts.restored) {
+      this.server.clear();
+      this.undoStack.clear();
+    }
     this.onDiagrams(content.diagrams);
     const seen = new Set(content.boxes.map((b) => b.id));
-    for (const box of content.boxes) this.take(box);
+    for (const box of content.boxes) {
+      if (opts.restored) this.replace(box);
+      else this.take(box);
+    }
     // Gone while this page wasn't listening (a reconnect): unless it is still being saved from here
     for (const id of [...this.boxes.keys()]) {
       if (!seen.has(id) && !this.drafts.has(id) && !this.saver.hasPending(id)) this.forget(id);
@@ -170,6 +183,13 @@ export class PageBoxes {
       return;
     }
     if (this.hear(box)) this.catchUp(box.id);
+  }
+
+  /** A restored copy: shown as it is, unless a change made here is still being typed or on its way. */
+  private replace(box: Box): void {
+    if (box.pageId !== this.pageId) return;
+    this.server.set(box.id, box);
+    if (!this.drafts.has(box.id) && !this.saver.unconfirmed(box.id)) this.boxes.set(box.id, box);
   }
 
   /**

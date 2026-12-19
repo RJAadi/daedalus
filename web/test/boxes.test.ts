@@ -219,6 +219,35 @@ describe('PageBoxes creating and deleting', () => {
   });
 });
 
+describe('PageBoxes after a backup is restored', () => {
+  it('takes the restored copies as they are, older versions too, forgets the boxes the backup hasn’t got, and drops the undo history', async () => {
+    calls.geometry.mockImplementation(savedGeometry);
+    const model = await loaded(box('a', { x: 300, geomVersion: 4, docVersion: 5, doc: para('Changed later') }), box('later'));
+    move(model, 'later', { x: 40, y: 40 });
+    await settle();
+    expect(model.undoStack.peek()).not.toBeNull();
+
+    calls.content.mockResolvedValue({ page: {}, boxes: [box('a', { x: 16, geomVersion: 1, docVersion: 1, doc: para('As it was') })], diagrams: [] });
+    await model.load({ restored: true });
+    expect(model.boxes.get('a')).toMatchObject({ x: 16, geomVersion: 1, docVersion: 1, doc: para('As it was') });
+    expect(model.boxes.has('later')).toBe(false);
+    expect(model.undoStack.peek()).toBeNull();
+
+    // From there on, versions count from the restored copy: a newer one shows, an older one doesn't
+    hear(upsert(box('a', { x: 16, geomVersion: 1, docVersion: 2, doc: para('Edited after') })));
+    expect(model.boxes.get('a')?.doc).toEqual(para('Edited after'));
+    hear(upsert(box('a', { x: 16, geomVersion: 1, docVersion: 1, doc: para('As it was') })));
+    expect(model.boxes.get('a')?.doc).toEqual(para('Edited after'));
+  });
+
+  it('a plain load (after a reconnect) still keeps the newer copy it has', async () => {
+    const model = await loaded(box('a', { docVersion: 5, doc: para('Newer') }));
+    calls.content.mockResolvedValue({ page: {}, boxes: [box('a', { docVersion: 1, doc: para('Older') })], diagrams: [] });
+    await model.load();
+    expect(model.boxes.get('a')?.doc).toEqual(para('Newer'));
+  });
+});
+
 describe('PageBoxes and changes from elsewhere', () => {
   it('typing not saved yet: a newer copy from elsewhere waits, the save goes with the version it was typed on, and the stale answer keeps both texts', async () => {
     const model = await loaded(box('a', { docVersion: 2, x: 40, y: 80, z: 1 }), box('b', { z: 4 }));

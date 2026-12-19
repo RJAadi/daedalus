@@ -360,7 +360,7 @@
     const stop = app.onEvent((event) => {
       if (event.type === 'reset') {
         diagrams.clear();
-        void model.load();
+        void model.load({ restored: true });
       } else if (event.type === 'upsert' && event.entity === 'diagram') {
         diagrams.set(event.data as DiagramMeta);
       }
