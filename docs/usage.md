@@ -163,6 +163,8 @@ When no rule applies, the guesslang model (from `@vscode/vscode-languagedetectio
 
 The language button opens the block's menu: a search field (by name or another name, such as `tf`, `bash` or `yml`), the languages, **Line numbers**, **Detect again** and **Delete code block**. Picking a language fixes it: the header drops "· detected", and detection never changes it again. **Detect again** returns the block to detection.
 
+In the menu, typing filters the list and makes the first match the active one; `Down` and `Up` move the active language (round from the end) and `Enter` picks it, while focus stays in the field. `Tab` goes on to **Line numbers**, **Detect again** and **Delete code block** (the arrow keys move between them). `Escape`, `Shift+Tab` from the field or `Tab` past the last button close the menu and return to the language button. Once typing pauses, a status line reads how many languages match. While the menu is open the box still counts as the one being typed in.
+
 ### Copy
 
 **Copy** puts the block's code on the clipboard and reads "Copied" for 2 s. It writes two formats:

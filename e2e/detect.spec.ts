@@ -103,7 +103,7 @@ test('picking Python locks it and a later paste keeps Python', async ({ page, ap
   await newCodeBlock(page);
   await page.keyboard.type('print("hi")');
   await pill(page).click();
-  await page.getByRole('menu', { name: 'Language' }).getByRole('menuitemradio', { name: 'Python' }).click();
+  await page.getByRole('dialog', { name: 'Language' }).getByRole('option', { name: 'Python' }).click();
   await expect(pill(page)).toHaveText('Python');
 
   // Back at the end of the code, a paste that the rules call shell
@@ -121,7 +121,7 @@ test('Detect again returns to auto', async ({ page, api }) => {
   const made = await openPage(page, api, 'Again page', [codeDoc(codeNode(KUBECTL, { language: 'python', languageSource: 'user' }))]);
   await expect(pill(page)).toHaveText('Python');
   await pill(page).click();
-  await page.getByRole('menu', { name: 'Language' }).getByRole('menuitem', { name: 'Detect again' }).click();
+  await page.getByRole('dialog', { name: 'Language' }).getByRole('button', { name: 'Detect again' }).click();
   await expect(pill(page)).toHaveText('Shell · detected');
   await expect.poll(() => firstBlock(api, made.id)).toEqual(codeNode(KUBECTL, { language: 'shell', languageSource: 'auto' }));
 });

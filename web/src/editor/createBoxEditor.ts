@@ -66,6 +66,7 @@ import { isMac } from '../lib/keyboard.ts';
 import type { UploadedImage } from '../image/upload.ts';
 import { findPlugin } from '../search/find.ts';
 import type { Detection } from '../types.ts';
+import { LAYER_LEFT, within } from '../ui/layers.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
 import { safeHref } from './commands.ts';
 import { incomingPlugin, incomingWaits, type IncomingHost } from './incoming.ts';
@@ -466,7 +467,8 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     view.focus();
   }
 
-  // Focus in the box: the text, or a code block's editor or header inside it (focus moving between them stays in)
+  // Focus in the box: the text, or a code block's editor or header inside it, or a menu opened from inside it (a
+  // code block's language menu, rendered at the end of the page: ui/layers.ts); focus moving between them stays in
   let focused = false;
   const focusIn = () => {
     if (focused) return;
@@ -474,15 +476,32 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     onFocus(true);
     emit('focus');
   };
-  const focusOut = (e: FocusEvent) => {
-    const to = e.relatedTarget;
-    if (!focused || (to instanceof Node && view.dom.contains(to))) return;
+  const blur = () => {
+    if (!focused || destroyed) return;
     focused = false;
     onFocus(false);
     emit('blur');
   };
+  const focusOut = (e: FocusEvent) => {
+    if (focused && !within(view.dom, e.relatedTarget)) blur();
+  };
+  // Focus left a menu of the box's, or the menu went: out of the box unless focus came back into it. Where it
+  // went isn't known yet (a press elsewhere puts it there next): asked once that is done
+  let leftTimer: ReturnType<typeof setTimeout> | undefined;
+  const layerLeft = (e: Event) => {
+    const to = (e as CustomEvent<EventTarget | null>).detail;
+    if (to) {
+      if (!within(view.dom, to)) blur();
+      return;
+    }
+    clearTimeout(leftTimer);
+    leftTimer = setTimeout(() => {
+      if (!within(view.dom, document.activeElement)) blur();
+    });
+  };
   view.dom.addEventListener('focusin', focusIn);
   view.dom.addEventListener('focusout', focusOut);
+  view.dom.addEventListener(LAYER_LEFT, layerLeft);
 
   return {
     view,
@@ -540,8 +559,10 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
       destroyed = true;
       withdraw();
       listeners.clear();
+      clearTimeout(leftTimer);
       view.dom.removeEventListener('focusin', focusIn);
       view.dom.removeEventListener('focusout', focusOut);
+      view.dom.removeEventListener(LAYER_LEFT, layerLeft);
       view.destroy();
     },
   };

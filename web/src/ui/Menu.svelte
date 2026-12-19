@@ -76,6 +76,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import Icon from './Icon.svelte';
+  import { ownLayer } from './layers.ts';
   import Menu from './Menu.svelte';
   import { placeMenu, typeaheadIndex, type MenuPlace } from './menuNav.ts';
   import { toneOf } from '../theme/swatches.ts';
@@ -152,9 +153,17 @@
     });
   });
 
+  /** At the end of <body>, still its opener's: focus in it counts as focus where that is (a box's text: ui/layers.ts). */
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
-    return { destroy: () => node.remove() };
+    const owner = anchor ?? returnFocus;
+    const release = owner ? ownLayer(node, owner) : null;
+    return {
+      destroy: () => {
+        release?.();
+        node.remove();
+      },
+    };
   }
 
   function items(): HTMLButtonElement[] {

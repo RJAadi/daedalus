@@ -14,7 +14,7 @@ afterEach(() => {
     e.view.dom.parentElement?.remove();
     e.destroy();
   }
-  document.querySelectorAll('[role="menu"]').forEach((m) => m.remove());
+  document.querySelectorAll('[role="menu"], [role="dialog"]').forEach((m) => m.remove());
 });
 
 function boxWith(start: DocJSON, extra: Partial<BoxEditorOptions> = {}) {
@@ -25,14 +25,16 @@ function boxWith(start: DocJSON, extra: Partial<BoxEditorOptions> = {}) {
 
 const block = (attrs: Record<string, unknown>, text: string) => ({ type: 'code_block', attrs: { language: 'plain', languageSource: 'auto', lineNumbers: null, ...attrs }, content: [{ type: 'text', text }] });
 
-/** A menu item by its visible text. */
+const languageMenu = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Language"]');
+
+/** A language (an option) or one of the block's buttons, by its visible text. */
 const item = (label: string) =>
-  Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]')).find((b) => b.textContent?.trim().startsWith(label)) ?? null;
+  Array.from(languageMenu()?.querySelectorAll<HTMLElement>('[role="option"], button') ?? []).find((b) => b.textContent?.trim().startsWith(label)) ?? null;
 
 async function openLanguageMenu(root: ParentNode) {
   root.querySelector<HTMLButtonElement>('.cb-lang')!.click();
   await tick();
-  expect(document.querySelector('[role="menu"][aria-label="Language"]')).not.toBeNull();
+  expect(languageMenu()).not.toBeNull();
 }
 
 describe('the code block view', () => {
@@ -179,12 +181,12 @@ describe('the code block view', () => {
     const { view, changes } = boxWith(doc(code('kubectl get pods')), { services: { ...services, detect } });
     await openLanguageMenu(view.dom);
     // Searchable
-    const search = document.querySelector<HTMLInputElement>('[role="menu"] input[aria-label="Search languages"]')!;
+    const search = languageMenu()!.querySelector<HTMLInputElement>('input[aria-label="Search languages"]')!;
     expect(search).not.toBeNull();
     search.value = 'pyt';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
-    const shown = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemradio"]')).filter((b) => !b.hidden).map((b) => b.textContent?.trim());
+    const shown = Array.from(languageMenu()!.querySelectorAll<HTMLElement>('[role="option"]')).filter((b) => !b.hidden).map((b) => b.textContent?.trim());
     expect(shown).toEqual(['Python']);
     item('Python')!.click();
     await tick();
@@ -197,6 +199,146 @@ describe('the code block view', () => {
     await vi.waitFor(() => expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'shell', languageSource: 'auto' }));
     expect(detect).toHaveBeenCalledWith('kubectl get pods');
     expect(view.state.doc.firstChild!.textContent).toBe('kubectl get pods');
+  });
+
+  it('the language menu is a search field over a list of languages: a combobox and its listbox', async () => {
+    const { view } = boxWith(doc(block({ language: 'shell', languageSource: 'user' }, 'ls')));
+    const pill = view.dom.querySelector<HTMLButtonElement>('.cb-lang')!;
+    expect(pill.getAttribute('aria-haspopup')).toBe('dialog');
+    await openLanguageMenu(view.dom);
+    const menu = languageMenu()!;
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
+    const field = menu.querySelector<HTMLInputElement>('input')!;
+    expect(field.getAttribute('role')).toBe('combobox');
+    expect(field.getAttribute('aria-label')).toBe('Search languages');
+    expect(field.getAttribute('aria-expanded')).toBe('true');
+    expect(field.getAttribute('aria-autocomplete')).toBe('list');
+    const list = document.getElementById(field.getAttribute('aria-controls')!)!;
+    expect(list.getAttribute('role')).toBe('listbox');
+    expect(list.getAttribute('aria-label')).toBe('Languages');
+    expect(menu.contains(list)).toBe(true);
+    // Every row is an option; the block's language is the selected one. None is active until the keys or typing make one so
+    const options = Array.from(list.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options.length).toBeGreaterThan(10);
+    expect(list.querySelectorAll(':scope > :not([role="option"])')).toHaveLength(0);
+    const shell = options.find((o) => o.textContent?.trim().startsWith('Shell'))!;
+    expect(shell.getAttribute('aria-selected')).toBe('true');
+    expect(options.filter((o) => o.getAttribute('aria-selected') === 'true')).toHaveLength(1);
+    expect(field.getAttribute('aria-activedescendant')).toBeNull();
+    expect(document.activeElement).toBe(field);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await tick();
+    expect(field.getAttribute('aria-activedescendant')).toBe(options[0].id);
+    // The block's own actions are buttons, not menu items
+    expect(menu.querySelector('[role^="menuitem"]')).toBeNull();
+    expect(item('Detect again')!.tagName).toBe('BUTTON');
+    expect(item('Delete code block')!.tagName).toBe('BUTTON');
+  });
+
+  it('in the language field the arrows move the active language and Enter picks it; focus stays in the field', async () => {
+    const { view } = boxWith(doc(block({ language: 'plain', languageSource: 'auto' }, 'x = 1')));
+    await openLanguageMenu(view.dom);
+    const field = languageMenu()!.querySelector<HTMLInputElement>('input')!;
+    field.value = 'p';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const visible = () => Array.from(languageMenu()!.querySelectorAll<HTMLElement>('[role="option"]')).filter((o) => !o.hidden);
+    const names = visible().map((o) => o.textContent?.trim());
+    expect(names.length).toBeGreaterThan(2);
+    // Typing makes the first match active
+    expect(field.getAttribute('aria-activedescendant')).toBe(visible()[0].id);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await tick();
+    expect(field.getAttribute('aria-activedescendant')).toBe(visible()[1].id);
+    expect(visible()[1].classList.contains('is-active')).toBe(true);
+    // ArrowUp from the first goes round to the last
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    await tick();
+    expect(field.getAttribute('aria-activedescendant')).toBe(visible().at(-1)!.id);
+    expect(document.activeElement).toBe(field);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await tick();
+    const second = visible()[1].textContent!.trim();
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await tick();
+    expect(languageMenu()).toBeNull();
+    expect(view.dom.querySelector('.cb-lang')!.textContent?.trim()).toBe(second);
+    expect(document.activeElement).toBe(view.dom.querySelector('.cb-lang'));
+  });
+
+  it('the count, and a search with no language, are said in a polite status once typing rests', async () => {
+    vi.useFakeTimers();
+    try {
+      const { view } = boxWith(doc(code('x')));
+      await openLanguageMenu(view.dom);
+      const menu = languageMenu()!;
+      const status = menu.querySelector<HTMLElement>('[role="status"]')!;
+      expect(status).not.toBeNull();
+      expect(status.getAttribute('aria-live')).toBe('polite');
+      const field = menu.querySelector<HTMLInputElement>('input')!;
+      field.value = 'pyt';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+      expect(status.textContent?.trim()).toBe('');
+      vi.advanceTimersByTime(500);
+      await tick();
+      expect(status.textContent?.trim()).toBe('1 language');
+      field.value = 'zzz';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+      // The none line shows at once, outside the list; the status says it once typing rests
+      const none = menu.querySelector<HTMLElement>('.lm-none')!;
+      expect(none.textContent).toBe('No language called “zzz”');
+      expect(none.closest('[role="listbox"]')).toBeNull();
+      expect(none.getAttribute('role')).toBeNull();
+      expect(menu.querySelector('input')!.getAttribute('aria-activedescendant')).toBeNull();
+      vi.advanceTimersByTime(500);
+      await tick();
+      expect(status.textContent?.trim()).toBe('No language called “zzz”');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the box keeps focus while its language menu has it, and loses it when focus goes elsewhere', async () => {
+    const onFocus = vi.fn();
+    const { view } = boxWith(doc(code('x')), { onFocus });
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    try {
+      cmIn(view.dom).focus();
+      expect(onFocus.mock.calls.at(-1)).toEqual([true]);
+      onFocus.mockClear();
+      await openLanguageMenu(view.dom);
+      expect(document.activeElement).toBe(languageMenu()!.querySelector('input'));
+      expect(onFocus).not.toHaveBeenCalled();
+      // Escape: back on the pill, in the box
+      languageMenu()!.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await tick();
+      expect(languageMenu()).toBeNull();
+      expect(document.activeElement).toBe(view.dom.querySelector('.cb-lang'));
+      expect(onFocus).not.toHaveBeenCalled();
+      // Open again, then focus goes out of the menu to something outside the box
+      await openLanguageMenu(view.dom);
+      outside.focus();
+      expect(onFocus).toHaveBeenCalledWith(false);
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('a menu that closes without giving focus back (a press elsewhere) leaves the box', async () => {
+    const onFocus = vi.fn();
+    const { view } = boxWith(doc(code('x')), { onFocus });
+    cmIn(view.dom).focus();
+    await openLanguageMenu(view.dom);
+    onFocus.mockClear();
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await tick();
+    expect(languageMenu()).toBeNull();
+    await vi.waitFor(() => expect(onFocus).toHaveBeenCalledWith(false));
   });
 
   it('line numbers follow Settings until the block sets its own; Delete code block removes it', async () => {
@@ -213,8 +355,8 @@ describe('the code block view', () => {
     // The block's own choice, from its menu: kept in the document
     await openLanguageMenu(view.dom);
     const toggle = item('Line numbers')!;
-    expect(toggle.getAttribute('role')).toBe('menuitemcheckbox');
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
     toggle.click();
     await tick();
     expect(view.state.doc.child(1).attrs.lineNumbers).toBe(false);

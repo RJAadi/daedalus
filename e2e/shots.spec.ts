@@ -142,7 +142,7 @@ for (const look of ['light', 'dark'] as const) {
 
     // 03 The language menu of the first code block
     await canvas(page).locator('.code-block .cb-lang').first().click();
-    const languages = page.getByRole('menu', { name: 'Language' });
+    const languages = page.getByRole('dialog', { name: 'Language' });
     await expect(languages).toBeVisible();
     await shot(page, '03-language-menu', look);
     await page.keyboard.press('Escape');

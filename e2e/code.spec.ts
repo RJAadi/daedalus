@@ -88,10 +88,10 @@ test('line numbers toggle persists', async ({ page, api }) => {
   await expect(block.locator('.cm-lineNumbers')).toHaveCount(0);
 
   await block.getByRole('button', { name: /^Language: Shell/ }).click();
-  const menu = page.getByRole('menu', { name: 'Language' });
+  const menu = page.getByRole('dialog', { name: 'Language' });
   await expect(menu).toBeVisible();
-  const toggle = menu.getByRole('menuitemcheckbox', { name: 'Line numbers' });
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  const toggle = menu.getByRole('button', { name: 'Line numbers' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await toggle.click();
   await expect(menu).toHaveCount(0);
   await expect(block.locator('.cm-lineNumbers')).toHaveCount(1);
@@ -101,11 +101,45 @@ test('line numbers toggle persists', async ({ page, api }) => {
   await page.reload();
   await expect(codeBlocks(page).first().locator('.cm-lineNumbers')).toHaveCount(1);
   await codeBlocks(page).first().getByRole('button', { name: /^Language: Shell/ }).click();
-  await expect(page.getByRole('menu', { name: 'Language' }).getByRole('menuitemcheckbox', { name: 'Line numbers' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('dialog', { name: 'Language' }).getByRole('button', { name: 'Line numbers' })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu', { name: 'Language' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Language' })).toHaveCount(0);
   // The code is untouched by it
   expect((await serverBoxes(api, p.page.id))[0].doc.content?.[0]).toMatchObject({ content: [{ text: 'first\nsecond\nthird' }] });
+});
+
+test('the language menu: the box stays the focused one while it is open; Escape goes back to the language button', async ({ page, api }) => {
+  await openPage(page, api, 'Language focus page', [{ doc: codeDoc('ls -la') }, { x: 40, y: 200, doc: codeDoc('pwd') }]);
+  const box = boxes(page).first();
+  const pill = codeBlocks(page).first().getByRole('button', { name: /^Language: Shell/ });
+  await codeBlocks(page).first().locator('.cm-content').click();
+  await expect(box).toHaveClass(/is-focused/);
+
+  await pill.click();
+  const menu = page.getByRole('dialog', { name: 'Language' });
+  const field = menu.getByRole('combobox', { name: 'Search languages' });
+  await expect(field).toBeFocused();
+  // Focus is in the menu, at the end of the page: the box still counts as focused, so it keeps its frame and stays on top
+  await expect(box).toHaveClass(/is-focused/);
+  const z = (l: typeof box) => l.evaluate((el) => Number(getComputedStyle(el).zIndex));
+  expect(await z(box)).toBeGreaterThan(await z(boxes(page).nth(1)));
+  // The keys: ArrowDown makes the first language active, the field keeps focus
+  await page.keyboard.press('ArrowDown');
+  await expect(field).toHaveAttribute('aria-activedescendant', /.+/);
+  await expect(field).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(pill).toBeFocused();
+  await expect(box).toHaveClass(/is-focused/);
+
+  // Opened again, a press elsewhere on the page closes it and the box is no longer the focused one
+  await pill.click();
+  await expect(menu).toBeVisible();
+  const c = (await canvas(page).boundingBox())!;
+  await page.mouse.click(c.x + 700, c.y + 500);
+  await expect(menu).toHaveCount(0);
+  await expect(box).not.toHaveClass(/is-focused/);
 });
 
 test('ArrowDown on the last line leaves the block', async ({ page, api }) => {
