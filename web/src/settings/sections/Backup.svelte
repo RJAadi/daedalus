@@ -266,7 +266,9 @@
     overflow-wrap: anywhere;
   }
 
+  /* On the sheet's raised surface: primary as it reads there, for Download */
   .bk-list {
+    --md-sys-color-primary: var(--primary-raised);
     display: flex;
     flex-direction: column;
     width: 100%;

@@ -114,6 +114,12 @@
 </section>
 
 <style>
+  /* The sheet is a raised surface: primary as it reads there (4.5:1 in dark mode too), for Copy and the licence names */
+  .ab-dir,
+  .ab-texts {
+    --md-sys-color-primary: var(--primary-raised);
+  }
+
   .ab-dir {
     display: flex;
     flex-wrap: wrap;
@@ -196,7 +202,9 @@
     transform: rotate(90deg);
   }
 
+  /* A readable measure: about 75 characters a line of the 13 px text (ch, a digit's width, runs wide here) */
   .ab-text {
+    max-width: 41em;
     max-height: 320px;
     margin: 4px 0 12px;
     padding: 12px 16px;

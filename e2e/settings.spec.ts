@@ -99,6 +99,59 @@ test('Settings that can’t load says so, and opens after Reload', async ({ page
   await expect(sheet(page)).toBeVisible();
 });
 
+/** Each element's text against the colour behind it (the first opaque background up the tree), as a WCAG ratio. */
+const textContrast = (els: Locator) =>
+  els.evaluateAll((list) => {
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+    const lum = (c: number[]) => {
+      const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+    };
+    return list.map((el) => {
+      let bg = [255, 255, 255];
+      for (let e: Element | null = el; e; e = e.parentElement) {
+        const c = rgb(getComputedStyle(e).backgroundColor);
+        if (c.length >= 3 && (c[3] ?? 1) > 0.5) {
+          bg = c;
+          break;
+        }
+      }
+      const [a, b] = [lum(rgb(getComputedStyle(el).color)), lum(bg)].sort((x, y) => y - x);
+      return Math.round(((a + 0.05) / (b + 0.05)) * 100) / 100;
+    });
+  });
+
+test('in dark mode, About’s licence names and Copy, and a backup’s Download, read at 4.5:1; a licence text keeps to a readable measure', async ({ page, api }) => {
+  await api.patchSettings({ theme: { mode: 'dark' } });
+  await api.post('/api/backups');
+  await openApp(page);
+  await expect.poll(() => mode(page)).toBe('dark');
+  await page.getByRole('banner').getByRole('button', { name: 'Settings' }).click();
+  await sheet(page).getByRole('button', { name: 'About' }).click();
+  await expect(sheet(page).getByText('Data directory')).toBeVisible();
+  const ratios = await textContrast(sheet(page).locator('summary').or(sheet(page).getByRole('button', { name: 'Copy the data directory' })));
+  expect(ratios.length).toBeGreaterThanOrEqual(5);
+  for (const r of ratios) expect(r).toBeGreaterThanOrEqual(4.5);
+
+  // A licence text: about 75 characters a line at most
+  await sheet(page).locator('summary').first().click();
+  const perLine = await sheet(page).locator('.ab-text').first().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const inner = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const sample = (el.textContent ?? '').replace(/\s+/g, ' ').slice(0, 2000);
+    return inner / (ctx.measureText(sample).width / sample.length);
+  });
+  expect(perLine).toBeLessThanOrEqual(80);
+  expect(perLine).toBeGreaterThanOrEqual(60);
+
+  await sheet(page).getByRole('button', { name: 'Backup & restore' }).click();
+  const download = sheet(page).getByRole('link', { name: /^Download / }).first();
+  await expect(download).toBeVisible();
+  for (const r of await textContrast(download)) expect(r).toBeGreaterThanOrEqual(4.5);
+});
+
 test('theme and mode switch', async ({ page, api }) => {
   await openApp(page);
   await openSettings(page, 'Appearance');
