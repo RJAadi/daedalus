@@ -4,16 +4,19 @@
  * shortcuts (inputRules.ts), paste handling (paste.ts), list commands, and
  * the drop and gap cursors. Checklist items draw a checkbox; code blocks
  * are CodeMirror editors (code/CodeBlockView.ts), exact and with spell-check
- * off, as inline code is; diagrams show their preview (diagram/DiagramView.ts);
- * links open with Ctrl+click (⌘-click on a Mac). Diagram files and draw.io
- * text dropped or pasted into the text become diagrams (incoming.ts).
+ * off, as inline code is; diagrams show their preview (diagram/DiagramView.ts)
+ * and images the picture (image/ImageView.ts); links open with Ctrl+click
+ * (⌘-click on a Mac). Diagram files and draw.io text dropped or pasted into
+ * the text become diagrams, and image files images (incoming.ts).
  * Spell-check in the text follows Settings. Any document the schema allows
  * opens and saves unchanged, except that line breaks in code are LF (as
  * CodeMirror makes them).
  *
  * - `onChange` hears every change to the document (not selection moves).
  * - `onFocus` hears the box gaining and losing focus: anywhere in it counts,
- *   its code blocks and their headers included.
+ *   its code blocks and their headers included. A box left while it waited
+ *   for something dropped or pasted into it (an upload) isn't empty
+ *   (`isEmpty`); when nothing came, it hears the box lost focus once more.
  * - `setDoc` shows a newer copy of the document (from the server). Only the
  *   part that differs is replaced, so the caret and selection stay where
  *   they were (mapped past the change) and the box keeps its focus and its
@@ -56,17 +59,19 @@ import { languageLabel } from '../code/languages.ts';
 import { diagramView, type DiagramIndex } from '../diagram/DiagramView.ts';
 import type { DownloadFormat } from '../diagram/download.ts';
 import type { LocalDraftTarget } from '../diagram/localDraft.ts';
+import { imageView } from '../image/ImageView.ts';
 import { isMac } from '../lib/keyboard.ts';
 import type { Detection } from '../types.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
 import { safeHref } from './commands.ts';
-import { incomingPlugin, type IncomingHost } from './incoming.ts';
+import { incomingPlugin, incomingWaits, type IncomingHost } from './incoming.ts';
 import { buildInputRules } from './inputRules.ts';
 import { buildKeymap } from './keymap.ts';
 import { pastePlugin } from './paste.ts';
 
 /** What an editor can ask of the app: uploads, the diagram editor, language detection, the snackbar. */
 export interface EditorServices {
+  /** Upload an image dropped or pasted into the text (image/upload.ts); it rejects once the user has been told why. */
   uploadImage(file: File): Promise<Asset>;
   /**
    * Open the diagram editor on a diagram (null: a new one); `insert` puts a
@@ -344,7 +349,14 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     opts.onPlainPaste?.(text, from, to);
     pasted(text, from, to);
   };
-  const incoming: IncomingHost = { importDiagram: (source) => opts.services.importDiagram(source) };
+  const incoming: IncomingHost = {
+    importDiagram: (source) => opts.services.importDiagram(source),
+    uploadImage: (file) => opts.services.uploadImage(file),
+    // Left while it waited, and nothing came: the page hears it was left empty (an empty box goes)
+    settled: () => {
+      if (!focused && !destroyed && isEmptyDoc(view.state.doc) && !incomingWaits(view.state)) onFocus(false);
+    },
+  };
   const stateFor = (doc: DocJSON) => EditorState.create({ schema, doc: toNode(doc), plugins: plugins({ link, plainPaste, incoming }) });
 
   let settings = opts.settings;
@@ -378,6 +390,7 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
         edit: (id) => opts.services.openDiagram(id, () => {}),
         download: (id, format) => opts.services.downloadDiagram(id, format),
       }),
+      image: imageView,
     },
     markViews: { code: inlineCodeView, link: linkView },
     dispatchTransaction(tr) {
@@ -513,7 +526,8 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
       if (focus) view.focus();
     },
     isEmpty() {
-      return isEmptyDoc(view.state.doc);
+      // Waiting for something pasted or dropped into it (an upload): not empty yet
+      return isEmptyDoc(view.state.doc) && !incomingWaits(view.state);
     },
     destroy() {
       destroyed = true;

@@ -11,7 +11,7 @@
   export type InsertKind = 'code' | 'diagram' | 'image';
 
   /** The kinds that can be inserted so far. */
-  export const INSERTABLE: Record<InsertKind, boolean> = { code: true, diagram: true, image: false };
+  export const INSERTABLE: Record<InsertKind, boolean> = { code: true, diagram: true, image: true };
 </script>
 
 <script lang="ts">

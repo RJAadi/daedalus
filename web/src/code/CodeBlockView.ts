@@ -26,6 +26,8 @@
  *   the caret or focus goes into it. It stays an editor after that.
  * - Line numbers: the block's own setting, else Settings; the indent unit
  *   comes from the block's text (indent.ts); the font size from Settings.
+ * - Files dropped on the block go to the box (editor/incoming.ts puts an
+ *   image or diagram after the block), never into the code as text.
  */
 
 import { EditorState, Prec, type Extension } from '@codemirror/state';
@@ -37,6 +39,7 @@ import { Plugin, Selection, TextSelection, type Command } from 'prosemirror-stat
 import type { EditorView as PmView, NodeView } from 'prosemirror-view';
 import { mount, unmount } from 'svelte';
 import type { LanguageId, Settings } from '@daedalus/shared';
+import { filesOf, insertFiles } from '../editor/incoming.ts';
 import type { Detection, IndentInfo } from '../types.ts';
 import { cmExtensions, lineHeightFor, reconfigure } from './cmSetup.ts';
 import CodeHeader, { CodeHeaderState } from './CodeHeader.svelte';
@@ -242,6 +245,8 @@ export class CodeBlockView implements NodeView {
 
     // Focus anywhere in the block (its header, say) brings up the editor
     this.dom.addEventListener('focusin', () => this.mountEditor());
+    // Files dropped on it go into the box after it, never into the code as text (before CodeMirror sees them)
+    this.dom.addEventListener('drop', (e) => this.dropped(e), true);
     this.unregister = host.register(this);
 
     if (typeof IntersectionObserver === 'undefined') {
@@ -674,6 +679,16 @@ export class CodeBlockView implements NodeView {
   selectNode(): void {
     this.mountEditor();
     this.cm?.focus();
+  }
+
+  /** Files dropped on the block: into the box after it, as a drop into the text would put them. */
+  private dropped(e: DragEvent) {
+    const files = filesOf(e.dataTransfer);
+    const pos = this.getPos();
+    if (!files.length || pos === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    insertFiles(this.view, files, pos + this.node.nodeSize);
   }
 
   stopEvent(): boolean {

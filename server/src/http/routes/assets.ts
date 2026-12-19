@@ -5,7 +5,7 @@
 import { createReadStream, statSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { RouteDeps } from '../app.ts';
-import { ASSET_MIMES, IMAGE_MAX_BYTES, type Asset } from '@daedalus/shared';
+import { ASSET_MIMES, IMAGE_MAX_BYTES, sniffImage, type Asset } from '@daedalus/shared';
 import * as assetsRepo from '../../repo/assets.ts';
 import { NotFoundError } from '../../repo/rows.ts';
 
@@ -17,22 +17,6 @@ const EXTENSIONS: Record<Mime, string> = {
   'image/gif': 'gif',
   'image/webp': 'webp',
 };
-
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-
-const startsWith = (bytes: Uint8Array, prefix: ArrayLike<number>, offset = 0) =>
-  bytes.length >= offset + prefix.length && Array.prototype.every.call(prefix, (b: number, i: number) => bytes[offset + i] === b);
-
-const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
-
-/** The image type the bytes are, by their magic number; null for anything else (SVG included). */
-export function sniffImage(bytes: Uint8Array): Mime | null {
-  if (startsWith(bytes, PNG_SIGNATURE)) return 'image/png';
-  if (startsWith(bytes, [0xff, 0xd8, 0xff])) return 'image/jpeg';
-  if (startsWith(bytes, ascii('GIF87a')) || startsWith(bytes, ascii('GIF89a'))) return 'image/gif';
-  if (startsWith(bytes, ascii('RIFF')) && startsWith(bytes, ascii('WEBP'), 8)) return 'image/webp';
-  return null;
-}
 
 /** True when a Content-Type header names one of the image types uploads may be. */
 function declaresImage(contentType: string | undefined): boolean {

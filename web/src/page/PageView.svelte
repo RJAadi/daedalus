@@ -25,6 +25,11 @@
   after it), and a first save that comes back after the page has closed
   still goes into its box (through the box's document).
 
+  Images: the insert bar's Image opens the file picker, and the picked image
+  goes in as a paste would (image/upload.ts checks and uploads it); an image
+  file dropped on an empty spot becomes a box there holding it, as a diagram
+  file does (editor/incoming.ts tells them apart).
+
   A page that went to Trash while open here stays open with "This page is in
   Trash." and Restore above its head; its boxes still save (the page can be
   restored). Where changes can't be kept in this browser (no IndexedDB), a
@@ -37,6 +42,8 @@
   import { schema, type DocJSON, type Id } from '@daedalus/shared';
   import type { LocalDraftTarget } from '../diagram/localDraft.ts';
   import type { BoxEditorHandle, EditorServices } from '../editor/createBoxEditor.ts';
+  import { filesOf, incomingOf, insertFiles, nodesFor } from '../editor/incoming.ts';
+  import { pickImage, uploadImage } from '../image/upload.ts';
   import type { InsertKind } from './InsertBar.svelte';
 
   /**
@@ -77,6 +84,14 @@
         (id) => insertBlock(ctx.later(), schema.nodes.diagram.create({ diagramId: id, displayWidth: null }), { focus: false }),
         ctx.draftTarget
       ),
+    // The file picker; the image picked goes in as a paste would (into the box's text, else made first), once uploaded
+    image: (_target, ctx) =>
+      void pickImage().then(async (file) => {
+        if (!file) return;
+        const into = ctx.later();
+        if (into.kind === 'box') insertFiles(into.editor.view, [file]);
+        else for (const node of await nodesFor(await incomingOf({ files: [file] }), ctx.services)) insertBlock(into, node, { focus: false });
+      }),
   };
 </script>
 
@@ -89,7 +104,6 @@
   import { DiagramIndex } from '../diagram/DiagramView.ts';
   import type { DownloadFormat } from '../diagram/download.ts';
   import { readLocalDraft, type LocalDraft } from '../diagram/localDraft.ts';
-  import { filesOf, incomingOf } from '../editor/incoming.ts';
   import { api, ApiError } from '../lib/api.ts';
   import { isMac } from '../lib/keyboard.ts';
   import { app } from '../lib/state.svelte.ts';
@@ -298,7 +312,7 @@
   }
 
   const services: EditorServices = {
-    uploadImage: (file) => api.assets.upload(file, file.name),
+    uploadImage,
     openDiagram,
     diagrams,
     downloadDiagram: (id, format) => void downloadDiagram(id, format),
@@ -616,7 +630,7 @@
     e.dataTransfer.dropEffect = 'copy';
   }
 
-  /** Files dropped outside a box's text: the diagrams among them, in a new box at the drop point. */
+  /** Files dropped outside a box's text: the diagrams and images among them, in a new box at the drop point. */
   function drop(e: DragEvent) {
     const files = filesOf(e.dataTransfer);
     if (!files.length) return;
@@ -626,10 +640,8 @@
     const r = canvasEl.getBoundingClientRect();
     const at = pointToBox({ x: e.clientX - r.left, y: e.clientY - r.top }, snapOn && !e.altKey);
     void (async () => {
-      const items = await incomingOf({ files });
-      const ids = (await Promise.all(items.map((item) => importDiagram(item.source)))).filter((id): id is Id => id !== null);
-      if (!ids.length) return;
-      model.make(at, { type: 'doc', content: ids.map((id) => ({ type: 'diagram', attrs: { diagramId: id, displayWidth: null } })) });
+      const nodes = await nodesFor(await incomingOf({ files }), services);
+      if (nodes.length) model.make(at, { type: 'doc', content: nodes.map((n) => n.toJSON()) });
     })();
   }
 </script>

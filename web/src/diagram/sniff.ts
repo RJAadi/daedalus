@@ -9,6 +9,8 @@
  * Anything else is null (a plain PNG is an image, not a diagram).
  */
 
+import { readBytes } from '../lib/bytes.ts';
+
 export type DiagramFileKind = 'xml' | 'svg' | 'png';
 
 /** Larger than any diagram the server keeps (10 MB of XML), with room for a PNG around it. */
@@ -16,16 +18,6 @@ const MAX_BYTES = 40 * 1024 * 1024;
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const TEXT_CHUNKS = new Set(['tEXt', 'zTXt', 'iTXt']);
-
-function readBytes(blob: Blob): Promise<Uint8Array> {
-  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer().then((b) => new Uint8Array(b));
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
-}
 
 const latin1 = (bytes: Uint8Array, from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
 

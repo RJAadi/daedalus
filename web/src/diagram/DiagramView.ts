@@ -17,8 +17,9 @@ import type { Node as PmNode } from 'prosemirror-model';
 import type { EditorView, NodeView } from 'prosemirror-view';
 import { mount, unmount } from 'svelte';
 import type { DiagramMeta, Id } from '@daedalus/shared';
+import { FigureState } from '../editor/Figure.svelte';
 import { api } from '../lib/api.ts';
-import DiagramFigure, { DiagramFigureState } from './DiagramFigure.svelte';
+import DiagramFigure from './DiagramFigure.svelte';
 import type { DownloadFormat } from './download.ts';
 
 /** A diagram's preview version: its version and save time, as the server's ETag has them. */
@@ -89,7 +90,7 @@ export class DiagramView implements NodeView {
   private readonly view: EditorView;
   private readonly getPos: () => number | undefined;
   private readonly host: DiagramHost;
-  private readonly figure = new DiagramFigureState();
+  private readonly figure = new FigureState();
   private app: ReturnType<typeof mount> | null;
   private unwatch: () => void;
 
@@ -123,6 +124,7 @@ export class DiagramView implements NodeView {
 
   private show() {
     this.dom.dataset.diagramId = this.id;
+    this.figure.alt = 'Diagram';
     this.figure.src = this.host.index.previewUrl(this.id);
     this.figure.width = (this.node.attrs.displayWidth as number | null) ?? null;
   }
@@ -163,7 +165,7 @@ export class DiagramView implements NodeView {
   /** The tools and the corner handle are the view's own; a press on the picture selects it (ProseMirror's). */
   stopEvent(event: Event): boolean {
     const target = event.target;
-    return target instanceof Element && !!target.closest('.dg-tools, .dg-handle');
+    return target instanceof Element && !!target.closest('.dg-tools, .fig-handle');
   }
 
   ignoreMutation(): boolean {

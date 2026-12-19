@@ -6,3 +6,4 @@ export * from './geometry';
 export * from './languages';
 export * from './docSchema';
 export * from './docText';
+export * from './images';
