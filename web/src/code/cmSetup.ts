@@ -10,18 +10,30 @@
  * - long lines never wrap (the block scrolls sideways);
  * - Enter keeps the line's own indentation (not the language's idea of the
  *   next line's); Tab indents with the block's indent unit (at the caret, or
- *   every selected line) and Shift-Tab outdents the lines;
+ *   every selected line) and Shift-Tab outdents the lines by deleting only:
+ *   a line's last tab, or its spaces back to the previous stop, so a tabbed
+ *   line keeps its tabs and a spaced one its spaces; nothing re-indents
+ *   lines the language's way;
  * - the app's chords are left to the app: `Ctrl+E` (search; on a Mac
  *   CodeMirror would take it as "end of line"), `Ctrl+\`, the `Ctrl+Alt`
- *   page chords, and Escape (which leaves the box).
+ *   page chords, `Alt+Shift+Up/Down` (which never copy lines here; `Alt+Up/Down`
+ *   still move them), and Escape (which leaves the box).
  *
  * Language, indent unit, line numbers and font size each sit in a
  * compartment, so a block switches them without being rebuilt.
  */
 
-import { defaultKeymap, indentLess, indentMore, insertNewlineKeepIndent } from '@codemirror/commands';
-import { indentUnit } from '@codemirror/language';
-import { Compartment, countColumn, EditorSelection, EditorState, type Extension, type StateEffect } from '@codemirror/state';
+import { defaultKeymap, indentLess, indentMore, indentSelection, insertNewlineKeepIndent } from '@codemirror/commands';
+import { getIndentUnit, indentUnit } from '@codemirror/language';
+import {
+  Compartment,
+  countColumn,
+  EditorSelection,
+  EditorState,
+  type ChangeSpec,
+  type Extension,
+  type StateEffect,
+} from '@codemirror/state';
 import { EditorView, keymap, lineNumbers as gutter, type Command, type KeyBinding } from '@codemirror/view';
 import type { LanguageId } from '@daedalus/shared';
 import type { IndentInfo } from '../types.ts';
@@ -63,14 +75,58 @@ const indentAtCaret: Command = (view) => {
   return true;
 };
 
-/** Keys CodeMirror's default keymap binds that are someone else's here, or replaced below. */
-const LEFT_OUT = new Set(['Ctrl-e', 'Escape', 'Mod-Enter', 'Enter']);
+/**
+ * Shift-Tab (and Mod-[): each line touched by the selection loses one step of
+ * indentation by deletion alone. Leading whitespace ending in a tab loses
+ * that tab; ending in spaces, it loses them back to the previous indent stop
+ * (never more than the spaces there). CodeMirror's own `indentLess` rebuilds
+ * the whitespace in the block's unit, turning tabs into spaces or back.
+ */
+const outdent: Command = (view) => {
+  const { state } = view;
+  const width = getIndentUnit(state);
+  let done = -1;
+  const tr = state.changeByRange((range) => {
+    const changes: ChangeSpec[] = [];
+    for (let pos = range.from; pos <= range.to; ) {
+      const line = state.doc.lineAt(pos);
+      if (line.number > done && (range.empty || range.to > line.from)) {
+        done = line.number;
+        const lead = /^[ \t]*/.exec(line.text)![0];
+        if (lead.endsWith('\t')) {
+          changes.push({ from: line.from + lead.length - 1, to: line.from + lead.length });
+        } else if (lead) {
+          const column = countColumn(lead, state.tabSize);
+          const spaces = lead.length - lead.trimEnd().length;
+          const back = Math.min(spaces, column % width || width);
+          changes.push({ from: line.from + lead.length - back, to: line.from + lead.length });
+        }
+      }
+      pos = line.to + 1;
+    }
+    const set = state.changes(changes);
+    return { changes, range: EditorSelection.range(set.mapPos(range.anchor, 1), set.mapPos(range.head, 1)) };
+  });
+  if (!tr.changes.empty) view.dispatch(state.update(tr, { scrollIntoView: true, userEvent: 'delete.dedent' }));
+  return true;
+};
+
+/**
+ * Keys CodeMirror's default keymap binds that are someone else's here, or replaced below:
+ * the app's chords (Ctrl-e, Escape, the line-copying Alt-Shift arrows), the keys the block
+ * itself handles (Mod-Enter, Enter), and re-indenting the selection the language's way.
+ */
+const LEFT_OUT = new Set(['Ctrl-e', 'Escape', 'Mod-Enter', 'Enter', 'Shift-Alt-ArrowUp', 'Shift-Alt-ArrowDown']);
+const REWRITES = new Set<Command>([indentSelection]);
 
 /** The code keys: CodeMirror's defaults (moving, selecting, deleting, comment toggling) minus the app's chords. */
 export const CODE_KEYS: readonly KeyBinding[] = [
   { key: 'Enter', run: insertNewlineKeepIndent, shift: insertNewlineKeepIndent },
-  { key: 'Tab', run: indentAtCaret, shift: indentLess, preventDefault: true },
-  ...defaultKeymap.filter((b) => ![b.key, b.mac, b.win, b.linux].some((name) => name !== undefined && LEFT_OUT.has(name))),
+  { key: 'Tab', run: indentAtCaret, shift: outdent, preventDefault: true },
+  ...defaultKeymap
+    .filter((b) => ![b.key, b.mac, b.win, b.linux].some((name) => name !== undefined && LEFT_OUT.has(name)))
+    .filter((b) => !(b.run && REWRITES.has(b.run)))
+    .map((b) => (b.run === indentLess ? { ...b, run: outdent } : b)),
 ];
 
 /** Text as it is: the content takes no corrections, translations or writing suggestions. */

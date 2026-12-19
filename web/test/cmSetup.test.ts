@@ -89,6 +89,46 @@ describe('the code editor setup', () => {
     expect(tab.state.doc.toString()).toBe('x\t');
   });
 
+  it('Shift-Tab only deletes: a line indented the other way keeps its tabs or spaces', () => {
+    const dedent = (doc: string, unit: string, at = doc.length) => {
+      const view = track(cmView(doc, { indent: { unit } }, at));
+      expect(key(view, 'Tab', { shiftKey: true })).toBe(true);
+      return view.state.doc.toString();
+    };
+    // Space unit, tabbed line: one tab goes, the other stays a tab
+    expect(dedent('\t\tfoo', '    ')).toBe('\tfoo');
+    // Tab unit, spaced line: spaces back to the previous stop, no tab appears
+    expect(dedent('        gcc', '\t')).toBe('    gcc');
+    // Spaces after a tab: back to the stop, the tab kept
+    expect(dedent('\t  x', '    ')).toBe('\tx');
+    // Off a stop: back to the previous one, never more than the spaces there
+    expect(dedent('      x', '    ')).toBe('    x');
+    expect(dedent('  x', '    ')).toBe('x');
+    expect(dedent('x', '    ')).toBe('x');
+    // Mod-[ outdents the same way
+    const bracket = track(cmView('\t\tfoo', { indent: { unit: '  ' } }, 0));
+    key(bracket, '[', { ctrlKey: true, code: 'BracketLeft' });
+    expect(bracket.state.doc.toString()).toBe('\tfoo');
+
+    // Every selected line on its own terms; the selection maps through the change
+    const doc = '\t\ta\n        b\n  \tc\nd';
+    const many = track(cmView(doc, { indent: { unit: '    ' } }));
+    many.dispatch({ selection: { anchor: 3, head: doc.indexOf('c') + 1 } });
+    key(many, 'Tab', { shiftKey: true });
+    expect(many.state.doc.toString()).toBe('\ta\n    b\n  c\nd');
+    const { anchor, head } = many.state.selection.main;
+    expect([anchor, head]).toEqual([2, '\ta\n    b\n  c'.length]);
+  });
+
+  it('the line-copying chords (Alt+Shift+Up/Down) never edit code; Alt+Up/Down still move lines', () => {
+    const view = track(cmView('one\ntwo', {}, 0));
+    expect(key(view, 'ArrowDown', { altKey: true, shiftKey: true })).toBe(false);
+    expect(key(view, 'ArrowUp', { altKey: true, shiftKey: true })).toBe(false);
+    expect(view.state.doc.toString()).toBe('one\ntwo');
+    expect(key(view, 'ArrowDown', { altKey: true })).toBe(true);
+    expect(view.state.doc.toString()).toBe('two\none');
+  });
+
   it('no lineWrapping', () => {
     const view = track(cmView('x'.repeat(500)));
     expect(view.contentDOM.classList.contains('cm-lineWrapping')).toBe(false);
@@ -101,7 +141,10 @@ describe('the code editor setup', () => {
 
   it("the app's chords pass through: search, navigation, new page", () => {
     // None of the code keys is one of the app's (on any platform, Ctrl+E included: it is a Mac editing key elsewhere)
-    const taken = ['Ctrl-e', 'Mod-e', 'Cmd-e', 'Ctrl-\\', 'Mod-\\', 'Cmd-\\', 'Ctrl-Alt-n', 'Ctrl-Alt-]', 'Ctrl-Alt-[', 'Escape'];
+    const taken = [
+      'Ctrl-e', 'Mod-e', 'Cmd-e', 'Ctrl-\\', 'Mod-\\', 'Cmd-\\', 'Ctrl-Alt-n', 'Ctrl-Alt-]', 'Ctrl-Alt-[', 'Escape',
+      'Shift-Alt-ArrowUp', 'Shift-Alt-ArrowDown', 'Alt-Shift-ArrowUp', 'Alt-Shift-ArrowDown',
+    ];
     for (const binding of CODE_KEYS) {
       for (const name of [binding.key, binding.mac, binding.win, binding.linux]) expect(taken).not.toContain(name);
     }
