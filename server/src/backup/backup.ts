@@ -13,8 +13,8 @@
  * A restore checks the whole archive before it changes anything (layout,
  * schema version, every row, every image against its hash), takes a safety
  * backup of the current data, then replaces every table in one transaction and
- * rebuilds the search index. The columns the server derives (box.text, box_ref,
- * diagram.labels) are computed again from the docs and diagrams, never taken
+ * rebuilds the search index. The columns the server derives (box.text, box.code,
+ * box_ref, diagram.labels) are computed again from the docs and diagrams, never taken
  * from the file. A refusal or a failure leaves the database and
  * the assets folder as they were.
  */
@@ -191,6 +191,7 @@ const ROWS = {
       }),
       // Derived from doc: computed again on restore, so it may be left out
       text: z.string().optional(),
+      code: z.string().optional(),
       doc_version: int,
       conflict_of: id.nullable(),
       created_at: iso,
@@ -541,7 +542,7 @@ function readData(zip: ZipReader, entry: ZipEntry, schemaVersion: number): Data 
 
 /**
  * The columns the server derives on every write, computed with the same code:
- * box.text and box_ref from each box's doc, diagram.labels from each diagram's
+ * box.text, box.code and box_ref from each box's doc, diagram.labels from each diagram's
  * XML. The file's values are ignored, so a backup that was edited, merged or
  * written by another exporter restores with the references its docs show: the
  * cleanup never takes a diagram or image a box still shows, a page gets the
@@ -551,9 +552,9 @@ function withDerived(data: DataFile): Data {
   const refs: Data['box_ref'] = [];
   const box = data.box.map((row) => {
     // The doc passed validateDoc while the rows were checked
-    const { text, refs: shown } = boxesRepo.docDerived(JSON.parse(row.doc) as DocJSON);
+    const { text, code, refs: shown } = boxesRepo.docDerived(JSON.parse(row.doc) as DocJSON);
     for (const { kind, refId } of shown) refs.push({ box_id: row.id, kind, ref_id: refId });
-    return { ...row, text };
+    return { ...row, text, code };
   });
   const diagram = data.diagram.map((row) => ({ ...row, labels: diagramsRepo.labelText(row.xml) }));
   return { ...data, box, box_ref: refs, diagram };

@@ -13,10 +13,11 @@
  *   (a diagram's label matched), the box is scrolled into view and flashed.
  * - A title match opens the page at its top.
  *
- * Also here: a snippet's marks (`\u0002…\u0003`) as parts to draw as text.
+ * Also here: a snippet's marks (`\u0002…\u0003`) as parts to draw as text,
+ * laid out for what matched (text, code or diagram labels).
  */
 
-import type { Id, SearchHit } from '@daedalus/shared';
+import type { Id, SearchHit, SearchHitKind } from '@daedalus/shared';
 import { router, type Route } from '../lib/router.svelte.ts';
 import { app } from '../lib/state.svelte.ts';
 
@@ -156,13 +157,51 @@ const MARK_END = '\u0003';
 
 export type SnippetPart = { text: string; mark: boolean };
 
+/** Between one diagram label and the next, on one line. */
+const LABEL_GAP = ' · ';
+
+const count = (text: string, ch: string) => text.split(ch).length - 1;
+
 /**
- * A snippet as parts to draw, each a run of plain or marked text (its
- * markers gone, white space as single spaces). More than `lead` characters
- * before the first mark are cut to their end, behind an ellipsis, so the mark
- * shows in a one-line snippet.
+ * Code on one line: the line with the most matches, the first of them on a
+ * tie (and the next lines, while a match runs on), its spacing kept, tabs as
+ * two spaces.
  */
-export function snippetParts(snippet: string, lead = 48): SnippetPart[] {
+function codeLine(snippet: string): string {
+  const lines = snippet.split('\n');
+  let first = 0;
+  lines.forEach((line, i) => {
+    if (count(line, MARK_START) > count(lines[first], MARK_START)) first = i;
+  });
+  const taken: string[] = [];
+  let open = 0;
+  for (const line of lines.slice(first)) {
+    taken.push(line);
+    open += count(line, MARK_START) - count(line, MARK_END);
+    if (open <= 0) break;
+  }
+  return taken.join(' ').replace(/\t/g, '  ').trimEnd();
+}
+
+/**
+ * A snippet as parts to draw, each a run of plain or marked text, its
+ * markers gone. Text and titles run on with white space as single spaces;
+ * code shows the line that matched, as it is written; diagram labels run
+ * on one line, a dot between labels. More than `lead` characters before the
+ * first mark are cut to their end, behind an ellipsis, so the mark shows in
+ * a one-line snippet.
+ */
+export function snippetParts(snippet: string, kind: SearchHitKind = 'text', lead = 48): SnippetPart[] {
+  const flat =
+    kind === 'code'
+      ? codeLine(snippet)
+      : kind === 'diagram'
+        ? snippet
+            .split('\n')
+            .map((label) => label.replace(/\s+/g, ' ').trim())
+            .filter(Boolean)
+            .join(LABEL_GAP)
+        : snippet.replace(/\s+/g, ' ');
   const parts: SnippetPart[] = [];
   let mark = false;
   let run = '';
@@ -170,7 +209,7 @@ export function snippetParts(snippet: string, lead = 48): SnippetPart[] {
     if (run) parts.push({ text: run, mark });
     run = '';
   };
-  for (const ch of snippet.replace(/\s+/g, ' ')) {
+  for (const ch of flat) {
     if (ch === MARK_START || ch === MARK_END) {
       push();
       mark = ch === MARK_START;
@@ -188,5 +227,5 @@ export function snippetParts(snippet: string, lead = 48): SnippetPart[] {
 
 /** The words a snippet marks, each once. */
 export function markedTerms(snippet: string): string[] {
-  return [...new Set(snippetParts(snippet, Infinity).filter((p) => p.mark).map((p) => p.text))];
+  return [...new Set(snippetParts(snippet, 'text', Infinity).filter((p) => p.mark).map((p) => p.text))];
 }

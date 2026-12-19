@@ -9,17 +9,20 @@
     recently changed first. A query with nothing found says "No matches".
   - Each result shows its page's title, "Notebook › Section" and a snippet
     with what matched marked (the server's markers become <mark> elements
-    through text, never as HTML).
+    through text, never as HTML). Its icon says what matched: text (or the
+    title), code or a diagram's labels. Code shows in the code font on the
+    code surface, the line that matched; labels follow "Diagram labels:".
   - All keys: Up and Down move through the results, Enter opens the one
     shown active (its page, scrolled to its box, with the matches marked:
     jump.ts), Ctrl+F (⌘F) finds the query on the open page instead, Tab
     goes round the panel's controls (the chips are one stop, the arrows
     move along them), Escape closes it and focus goes back to where it was.
-    A press outside closes it too.
+    A press outside closes it too. Closed, it drops any answer still on its
+    way, so an Enter that waited for one opens nothing.
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import type { Id, Page, SearchHit } from '@daedalus/shared';
+  import type { Page, SearchHit, SearchHitKind } from '@daedalus/shared';
   import { api, ApiError } from '../lib/api.ts';
   import { isMac, shortcutLabel } from '../lib/keyboard.ts';
   import { app } from '../lib/state.svelte.ts';
@@ -27,7 +30,7 @@
   import Icon from '../ui/Icon.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { trapTab } from '../ui/focus.ts';
-  import { openHit, openPage, snippetParts } from './jump.ts';
+  import { openHit, openPage, snippetParts, type SnippetPart } from './jump.ts';
 
   interface Props {
     /** A page is open: Ctrl+F from here finds the query on it. */
@@ -43,6 +46,9 @@
   type Row =
     | { id: string; kind: 'hit'; hit: SearchHit }
     | { id: string; kind: 'page'; page: Page; path: string };
+
+  /** Each result's icon: what matched. */
+  const KIND_ICON: Record<SearchHitKind, string> = { title: 'description', text: 'description', code: 'code', diagram: 'schema' };
 
   /** How long typing rests before searching. */
   const TYPING_MS = 120;
@@ -65,6 +71,7 @@
   /** Escape or the back button: focus goes back to what had it. */
   let restore = false;
   let invoker: HTMLElement | null = null;
+  /** Each search asked counts up; an answer to an older one, or one after search closed, is dropped. */
   let asks = 0;
 
   const q = $derived(query.trim());
@@ -135,23 +142,36 @@
     input.focus();
     // A press outside closes it; focus goes where the press put it
     const outside = (e: PointerEvent) => {
-      if (!panel.contains(e.target as Node)) onclose();
+      if (!panel.contains(e.target as Node)) shut();
     };
     document.addEventListener('pointerdown', outside, true);
     return () => {
+      drop();
       document.removeEventListener('pointerdown', outside, true);
       if (restore && invoker?.isConnected) invoker.focus({ preventScroll: true });
     };
   });
 
+  /** No answer still on its way acts any more (an Enter that waited for one opens nothing). */
+  function drop() {
+    asks++;
+    enterWaits = false;
+  }
+
+  /** Search closes: what it asked is dropped, then the app takes it away. */
+  function shut() {
+    drop();
+    onclose();
+  }
+
   function close() {
     restore = true;
-    onclose();
+    shut();
   }
 
   /** Open a result (its page, at its box) or a recent page. */
   function choose(row: Row) {
-    onclose();
+    shut();
     if (row.kind === 'page') openPage(row.page.id);
     else openHit(row.hit, q);
   }
@@ -194,7 +214,7 @@
       input.select();
     } else if (letter === 'f' && canFind) {
       e.preventDefault();
-      onclose();
+      shut();
       onfind(q, invoker);
     }
   }
@@ -294,6 +314,8 @@
         {/if}
       </div>
     {/if}
+    <!-- A snippet's runs: what matched as <mark>, all of it as text -->
+    {#snippet marked(parts: SnippetPart[])}{#each parts as part, k (k)}{#if part.mark}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{/snippet}
     <ul bind:this={list} id="{uid}-list" class="sv-list" role="listbox" aria-label={q ? 'Results' : 'Recent pages'}>
       {#each rows as row, i (row.id)}
         <!-- svelte-ignore a11y_click_events_have_key_events (the field's keys choose it: aria-activedescendant) -->
@@ -314,18 +336,20 @@
             </span>
           {:else}
             {@const hit = row.hit}
-            <span class="sv-icon" aria-hidden="true"><Icon name={hit.boxId ? 'description' : 'title'} size={20} /></span>
+            <span class="sv-icon" aria-hidden="true"><Icon name={KIND_ICON[hit.kind]} size={20} /></span>
             <span class="sv-text">
               {#if hit.boxId}
                 <span class="sv-title">{hit.title || 'Untitled page'}</span>
                 <span class="sv-path">{hit.path.join(' › ')}</span>
-                <span class="sv-snippet">
-                  {#each snippetParts(hit.snippet) as part, k (k)}{#if part.mark}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
-                </span>
+                {#if hit.kind === 'code'}
+                  <code class="sv-code">{@render marked(snippetParts(hit.snippet, 'code'))}</code>
+                {:else}
+                  <span class="sv-snippet"
+                    >{#if hit.kind === 'diagram'}{'Diagram labels: '}{/if}{@render marked(snippetParts(hit.snippet, hit.kind))}</span
+                  >
+                {/if}
               {:else}
-                <span class="sv-title">
-                  {#each snippetParts(hit.snippet) as part, k (k)}{#if part.mark}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
-                </span>
+                <span class="sv-title">{@render marked(snippetParts(hit.snippet, 'title'))}</span>
                 <span class="sv-path">{hit.path.join(' › ')}</span>
               {/if}
             </span>
@@ -481,6 +505,22 @@
   .sv-snippet {
     margin-top: 6px;
     font: 400 14px/20px var(--font-ui);
+  }
+
+  /* Code as it is written, one line, on the code surface: the code font is for code only */
+  .sv-code {
+    display: block;
+    margin-top: 8px;
+    padding: 6px 12px;
+    overflow: hidden;
+    border-radius: var(--shape-sm);
+    background: var(--code-bg);
+    color: var(--md-sys-color-on-surface);
+    font: 400 13px/20px var(--font-code);
+    font-variant-ligatures: none;
+    text-overflow: ellipsis;
+    white-space: pre;
+    tab-size: 2;
   }
 
   mark {

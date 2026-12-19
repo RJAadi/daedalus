@@ -101,8 +101,10 @@ describe('boxes', () => {
 
     expect(findLive(db, 'aiplatform')).toEqual([{ pageId, boxId: box.id }]);
     expect(findLive(db, '"print-access-token"')).toEqual([{ pageId, boxId: box.id }]);
-    expect(db.prepare('SELECT text FROM box WHERE id = ?').get(box.id)).toEqual({
-      text: `Prediction endpoint\n${code}`,
+    // The text and the code are kept apart, so a hit can say which matched
+    expect(db.prepare('SELECT text, code FROM box WHERE id = ?').get(box.id)).toEqual({
+      text: 'Prediction endpoint',
+      code,
     });
 
     // One row per box: the old text is gone from the index
@@ -181,7 +183,7 @@ describe('diagrams', () => {
     const id = ulid();
     diagrams.create(db, { id, xml: PLAIN_DRAWIO, svg: SVG }, at(1));
     const box = newBox({ type: 'doc', content: [...codeDoc('terraform apply').content!, { type: 'diagram', attrs: { diagramId: id } }] });
-    const rows = () => db.prepare('SELECT title, body, page_id, box_id FROM search ORDER BY box_id NULLS FIRST').all();
+    const rows = () => db.prepare('SELECT title, text, code, labels, page_id, box_id FROM search ORDER BY box_id NULLS FIRST').all();
     const before = rows();
     expect(before).toHaveLength(2);
 

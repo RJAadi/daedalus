@@ -64,7 +64,7 @@ const HIDDEN_COLUMNS: Record<string, Set<string>> = {
   notebook: new Set(['deleted_root']),
   section: new Set(['deleted_root']),
   page: new Set(['deleted_root']),
-  box: new Set(['text']),
+  box: new Set(['text', 'code']),
   asset: new Set(['owner']),
 };
 

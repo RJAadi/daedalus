@@ -103,6 +103,20 @@ describe('the page surfaces, status and code colours, as the design has them', (
     }
   });
 
+  it('a code snippet in search reads at AA on the code surface of every preset, its marked match too', () => {
+    for (const [name, ramp] of Object.entries(BRAND_RAMPS)) {
+      for (const mode of ['light', 'dark'] as const) {
+        const surface = surfaceRoles(ramp, mode)['--code-bg'];
+        const text = rolesFor(ramp, NEUTRALS, mode, false)['--md-sys-color-on-surface'];
+        const mark = statusRoles(mode);
+        expect(contrast(text, surface), `${name} ${mode} snippet`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(mark['--mark-fg'], mark['--mark-bg']), `${name} ${mode} match`).toBeGreaterThanOrEqual(4.5);
+        // A match's text still reads where its highlight ends (a glyph past the background's edge)
+        expect(contrast(mark['--mark-fg'], surface), `${name} ${mode} match on the surface`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   it('the highlight palette is the design’s, and every token reads at AA on the code surface of every preset', () => {
     expect(highlightRoles('light')).toMatchObject({
       '--hl-keyword': '#932b88', '--hl-string': '#0e700e', '--hl-number': '#a62d01', '--hl-comment': '#616161', '--hl-variable': '#3c51b4',

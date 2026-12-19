@@ -504,6 +504,9 @@ test('search finds a diagram label', async ({ page, api }) => {
   const hit = search.getByRole('option').filter({ hasText: 'Diagram search page' });
   await expect(hit).toHaveCount(1);
   await expect(hit.locator('mark')).toHaveText(['Zanzibar']);
+  // It says the match is a diagram's label
+  await expect(hit.locator('use')).toHaveAttribute('href', '#i-schema');
+  await expect(hit).toContainText('Diagram labels: Zanzibar router');
   await page.keyboard.press('Enter');
   await expect(search).toHaveCount(0);
   await expect(boxes(page).first()).toHaveClass(/is-found/);

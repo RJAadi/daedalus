@@ -78,6 +78,11 @@ test('search "--output text" finds the code box and opens it', async ({ page, ap
   // The snippet's marks are <mark> elements; the markers themselves never show
   await expect(hit.locator('mark')).toHaveText(['output', 'text']);
   expect(await hit.evaluate((el) => /[\u0002\u0003]/.test(el.textContent ?? ''))).toBe(false);
+  // It matched code: the code icon, and the line as written in the code font
+  await expect(hit.locator('use')).toHaveAttribute('href', '#i-code');
+  const snippet = hit.locator('code');
+  await expect(snippet).toContainText('"cluster.identity.oidc.issuer" --output text');
+  expect(await snippet.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/Google Sans Code/);
   await expect(searchInput(page)).toHaveAttribute('aria-activedescendant', (await results(page).first().getAttribute('id'))!);
 
   await page.keyboard.press('Enter');

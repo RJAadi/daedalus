@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { ulid } from 'ulid';
 import { makeApp, at, textDoc, codeDoc, type MakeAppResult } from './helpers.ts';
 import type { DatabaseSync } from '../src/db/db.ts';
@@ -6,6 +7,7 @@ import * as notebooks from '../src/repo/notebooks.ts';
 import * as sections from '../src/repo/sections.ts';
 import * as pages from '../src/repo/pages.ts';
 import * as boxes from '../src/repo/boxes.ts';
+import * as diagrams from '../src/repo/diagrams.ts';
 import * as trash from '../src/repo/trash.ts';
 import { ftsQuery, rebuild, searchNotes, SEARCH_LIMIT } from '../src/repo/search.ts';
 import type { DocJSON, SearchHit } from '@daedalus/shared';
@@ -19,6 +21,9 @@ const REFERENCE = [
 
 /** Review Focus 1: each is searched for as text, never parsed as FTS syntax. */
 const CODE_QUERIES = ['--output text', 'cluster.identity.oidc.issuer', '"', 'NOT', 'a*b', '('];
+
+const PLAIN_DRAWIO = readFileSync(new URL('./fixtures/plain.drawio', import.meta.url), 'utf8');
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg"/>';
 
 let ctx: MakeAppResult;
 let db: DatabaseSync;
@@ -59,7 +64,7 @@ describe('search', () => {
   it('› code-like queries never throw and find code', async () => {
     const { s } = notebookWith('Work');
     const { page, boxIds } = pageIn(s.id, 'EKS', codeDoc(REFERENCE));
-    const codeHit = { pageId: page.id, boxId: boxIds[0], title: 'EKS', path: ['Work', 'Work section'] };
+    const codeHit = { pageId: page.id, boxId: boxIds[0], kind: 'code', title: 'EKS', path: ['Work', 'Work section'] };
 
     for (const q of CODE_QUERIES) {
       const res = await search(q);
@@ -135,6 +140,51 @@ describe('search', () => {
 
     // The last token is a prefix, so results follow typing
     expect((await search('desc')).json<SearchHit[]>()[0].snippet).toContain('\u0002describe\u0003-cluster');
+  });
+
+  it('› each hit says what matched (the title, text, code or a diagram’s labels), its snippet from that part', async () => {
+    const { s } = notebookWith('Work');
+    const diagramId = ulid();
+    diagrams.create(db, { id: diagramId, xml: PLAIN_DRAWIO, svg: SVG }, at(0));
+    const mixed: DocJSON = {
+      type: 'doc',
+      content: [...textDoc('Look before you leap').content!, ...codeDoc('terraform plan -out tf.plan\nterraform apply tf.plan').content!],
+    };
+    const diagramDoc: DocJSON = { type: 'doc', content: [{ type: 'diagram', attrs: { diagramId } }] };
+    const { page, boxIds } = pageIn(s.id, 'Balancer runbook', textDoc('The balancer drains first'), codeDoc('kubectl drain node-1'), diagramDoc, mixed);
+    const [textBox, codeBox, diagramBox, mixedBox] = boxIds;
+    const hits = () => {
+      const found = (q: string) =>
+        Object.fromEntries(searchNotes(db, q).map((h) => [h.boxId ?? 'title', [h.kind, h.snippet]]));
+      return {
+        balancer: found('balancer'),
+        drain: found('drain'),
+        terraform: found('terraform'),
+        before: found('before'),
+      };
+    };
+    const expected = {
+      balancer: {
+        title: ['title', '\u0002Balancer\u0003 runbook'],
+        [textBox]: ['text', 'The \u0002balancer\u0003 drains first'],
+        [diagramBox]: ['diagram', expect.stringContaining('Load \u0002balancer\u0003')],
+      },
+      drain: {
+        [textBox]: ['text', 'The balancer \u0002drains\u0003 first'],
+        [codeBox]: ['code', 'kubectl \u0002drain\u0003 node-1'],
+      },
+      // A box with text and code: the part with the most matches
+      terraform: { [mixedBox]: ['code', expect.stringContaining('\u0002terraform\u0003 plan -out')] },
+      before: { [mixedBox]: ['text', 'Look \u0002before\u0003 you leap'] },
+    };
+    expect(hits()).toEqual(expected);
+
+    // Through the route, and the same after the index is rebuilt (a restore)
+    expect((await search('kubectl')).json<SearchHit[]>()).toEqual([
+      { pageId: page.id, boxId: codeBox, kind: 'code', title: 'Balancer runbook', path: ['Work', 'Work section'], snippet: '\u0002kubectl\u0003 drain node-1' },
+    ]);
+    rebuild(db);
+    expect(hits()).toEqual(expected);
   });
 
   it('› ftsQuery quotes each token, doubles inner quotes and makes the last a prefix', () => {

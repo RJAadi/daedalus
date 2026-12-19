@@ -86,6 +86,28 @@ export function validateDoc(input: unknown): DocJSON {
  * @returns Plain text representation
  */
 export function docText(doc: DocJSON): string {
+  return blocksText(doc, false);
+}
+
+/**
+ * A document's search text in its two parts: `text`, everything but code
+ * (as docText lays it out), and `code`, each code block's text verbatim,
+ * one block after another on its own lines. Search indexes them apart, so a
+ * hit can say whether it matched text or code.
+ * @param doc - The document JSON
+ */
+export function docSearchText(doc: DocJSON): { text: string; code: string } {
+  const code: string[] = [];
+  const collect = (node: any) => {
+    if (node.type === 'code_block') code.push(blocksText(node, false));
+    else if (Array.isArray(node.content)) node.content.forEach(collect);
+  };
+  collect(doc);
+  return { text: blocksText(doc, true), code: code.join('\n') };
+}
+
+/** docText's walk; `noCode` leaves code blocks out. */
+function blocksText(doc: any, noCode: boolean): string {
   const blocks: string[] = [];
 
   function extractFromNode(node: any): string {
@@ -94,8 +116,8 @@ export function docText(doc: DocJSON): string {
       return node.text || '';
     }
 
-    // Handle block atoms that contribute nothing
-    if (node.type === 'diagram' || node.type === 'image') {
+    // Handle block atoms that contribute nothing (and code, when it is left out)
+    if (node.type === 'diagram' || node.type === 'image' || (noCode && node.type === 'code_block')) {
       return '';
     }
 
@@ -127,7 +149,7 @@ export function docText(doc: DocJSON): string {
           blocks.push(extractFromNode(item));
         });
       }
-    } else {
+    } else if (!(noCode && node.type === 'code_block')) {
       // All other blocks
       blocks.push(extractFromNode(node));
     }

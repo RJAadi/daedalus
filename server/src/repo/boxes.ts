@@ -1,5 +1,5 @@
 import { tx, type DatabaseSync } from '../db/db.ts';
-import { docRefs, docText, validateDoc, type Box, type DocJSON, type Geometry, type Id, type ISO } from '@daedalus/shared';
+import { docRefs, docSearchText, validateDoc, type Box, type DocJSON, type Geometry, type Id, type ISO } from '@daedalus/shared';
 import * as pages from './pages.ts';
 import { indexBox, unindexBox } from './search.ts';
 import { IdInUseError, insertRow, NotFoundError, rowToObject, updateRow, VersionConflictError, type Row } from './rows.ts';
@@ -21,8 +21,9 @@ export function get(db: DatabaseSync, id: Id): Box {
 }
 
 export interface DocDerived {
-  /** `box.text`: the document's search text. */
+  /** `box.text` and `box.code`: the document's search text, all but code and the code. */
   text: string;
+  code: string;
   /** The `box_ref` rows: the diagrams and images the document shows. */
   refs: Array<{ kind: 'diagram' | 'asset'; refId: Id }>;
 }
@@ -31,7 +32,7 @@ export interface DocDerived {
 export function docDerived(doc: DocJSON): DocDerived {
   const { diagramIds, assetIds } = docRefs(doc);
   return {
-    text: docText(doc),
+    ...docSearchText(doc),
     refs: [
       ...diagramIds.map((refId) => ({ kind: 'diagram' as const, refId })),
       ...assetIds.map((refId) => ({ kind: 'asset' as const, refId })),
@@ -41,8 +42,8 @@ export function docDerived(doc: DocJSON): DocDerived {
 
 /** Store the document's text and references, and reindex the box. */
 function writeDocDerived(db: DatabaseSync, id: Id, doc: DocJSON): void {
-  const { text, refs } = docDerived(doc);
-  db.prepare('UPDATE box SET text = ? WHERE id = ?').run(text, id);
+  const { text, code, refs } = docDerived(doc);
+  db.prepare('UPDATE box SET text = ?, code = ? WHERE id = ?').run(text, code, id);
   db.prepare('DELETE FROM box_ref WHERE box_id = ?').run(id);
   const ref = db.prepare('INSERT INTO box_ref (box_id, kind, ref_id) VALUES (?, ?, ?)');
   for (const { kind, refId } of refs) ref.run(id, kind, refId);

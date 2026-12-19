@@ -45,7 +45,7 @@ describe('database', () => {
 
   test('the search table is FTS5 with diacritics folded', () => {
     const db = createTestDb();
-    db.prepare("INSERT INTO search (title, body, page_id, box_id) VALUES ('', 'Café crème', 'p', 'b')").run();
+    db.prepare("INSERT INTO search (title, text, code, labels, page_id, box_id) VALUES ('', 'Café crème', '', '', 'p', 'b')").run();
     expect(db.prepare("SELECT box_id FROM search WHERE search MATCH 'cafe'").all()).toEqual([{ box_id: 'b' }]);
   });
 

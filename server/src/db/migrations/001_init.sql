@@ -63,7 +63,8 @@ CREATE TABLE box (
   z INTEGER NOT NULL,
   geom_version INTEGER NOT NULL DEFAULT 1,
   doc TEXT NOT NULL, -- ProseMirror JSON
-  text TEXT NOT NULL DEFAULT '', -- docText(doc), for search
+  text TEXT NOT NULL DEFAULT '', -- docSearchText(doc).text: all but code, for search
+  code TEXT NOT NULL DEFAULT '', -- docSearchText(doc).code: the code blocks' text, for search
   doc_version INTEGER NOT NULL DEFAULT 1,
   conflict_of TEXT, -- the box this is a conflict copy of
   created_at TEXT NOT NULL,
@@ -116,11 +117,14 @@ CREATE TABLE secret (
   value TEXT NOT NULL
 );
 
--- One row per page title (box_id NULL, body '') and one per box (title '',
--- body = box text plus the labels of the diagrams it references).
+-- One row per page title (box_id NULL, the other columns '') and one per box
+-- (title ''; text and code = box.text and box.code; labels = the labels of the
+-- diagrams it references). Apart, so a hit says which part matched.
 CREATE VIRTUAL TABLE search USING fts5(
   title,
-  body,
+  text,
+  code,
+  labels,
   page_id UNINDEXED,
   box_id UNINDEXED,
   tokenize = 'unicode61 remove_diacritics 2'

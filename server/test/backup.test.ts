@@ -362,20 +362,26 @@ describe('backup and restore', () => {
     expect(existsSync(assets.path(dataDir, f.png.sha256))).toBe(false);
   });
 
-  it('› box text, box_ref and diagram labels are rebuilt from the docs and diagrams, whatever the file says', () => {
+  it('› box text and code, box_ref and diagram labels are rebuilt from the docs and diagrams, whatever the file says', () => {
     const f = fixture();
     const backup = zipOf(exportZip(db, dataDir, clock.now()));
     const expected = snapshot();
     const diagramBox = (expected.box as Array<{ id: string; doc: string }>).find((b) => b.doc.includes(f.diagramId))!;
     const variants: Record<string, Buffer> = {
       'box_ref rows stripped': rezip(backup, (p) => (p.data.box_ref = [])),
-      'box_ref, box.text and diagram.labels left out': rezip(backup, (p) => {
+      'box_ref, box.text, box.code and diagram.labels left out': rezip(backup, (p) => {
         delete p.data.box_ref;
-        for (const row of p.data.box) delete row.text;
+        for (const row of p.data.box) {
+          delete row.text;
+          delete row.code;
+        }
         for (const row of p.data.diagram) delete row.labels;
       }),
-      'bogus text, labels and refs': rezip(backup, (p) => {
-        for (const row of p.data.box) row.text = 'bogus';
+      'bogus text, code, labels and refs': rezip(backup, (p) => {
+        for (const row of p.data.box) {
+          row.text = 'bogus';
+          row.code = 'bogus';
+        }
         for (const row of p.data.diagram) row.labels = 'bogus';
         p.data.box_ref = [{ box_id: diagramBox.id, kind: 'diagram', ref_id: 'no-such-diagram' }];
       }),
@@ -386,9 +392,9 @@ describe('backup and restore', () => {
 
       // The same rows a backup from the exporter gives
       expect(snapshot(), label).toEqual(expected);
-      // Search finds the doc text and the diagram's labels, and nothing the file made up
-      expect(searchNotes(db, 'terraform').map((h) => h.title), label).toEqual(['Runbook']);
-      expect(searchNotes(db, 'balancer').map((h) => h.boxId), label).toEqual([diagramBox.id]);
+      // Search finds the doc's code and the diagram's labels, as what they are, and nothing the file made up
+      expect(searchNotes(db, 'terraform').map((h) => [h.title, h.kind]), label).toEqual([['Runbook', 'code']]);
+      expect(searchNotes(db, 'balancer').map((h) => [h.boxId, h.kind]), label).toEqual([[diagramBox.id, 'diagram']]);
       expect(searchNotes(db, 'bogus'), label).toEqual([]);
       // The page has its diagram's metadata
       expect(diagrams.listByPage(db, f.page.id).map((d) => d.id), label).toEqual([f.diagramId]);

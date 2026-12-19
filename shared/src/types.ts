@@ -193,9 +193,13 @@ export interface BackupEntry {
 }
 
 // Search result
+/** What a search hit matched: a page's title, or a box's text, code or diagram labels. */
+export type SearchHitKind = 'title' | 'text' | 'code' | 'diagram';
+
 export interface SearchHit {
   pageId: Id;
-  boxId: Id | null;
+  boxId: Id | null; // null: the title matched
+  kind: SearchHitKind; // the snippet comes from this part
   title: string;
   path: [string, string]; // [notebook, section]
   snippet: string; // marks: \u0002…\u0003
