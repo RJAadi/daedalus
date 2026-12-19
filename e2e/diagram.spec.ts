@@ -506,6 +506,45 @@ test('a save over a newer version keeps both: a conflict copy holds this one', a
   await expect.poll(async () => (await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).draftXml).toBeNull();
 });
 
+test('restoring an old draft after a newer save makes a conflict copy', async ({ page, api }) => {
+  const diagram = await seedDiagram(api);
+  const p = await openPage(page, api, 'Diagram old draft page', [diagramDoc(diagram.id)]);
+  // An editor opened at version 1 kept a draft; version 2 was saved elsewhere (a save clears drafts, so the draft is written after it)
+  const elsewhere = FIXTURE_XML.replace('Fixture gateway', 'Saved elsewhere');
+  const v2 = await api.put<DiagramMeta>(`/api/diagrams/${diagram.id}`, { xml: elsewhere, svg: FIXTURE_SVG, version: diagram.version });
+  expect(v2.version).toBe(diagram.version + 1);
+  const oldDraft = FIXTURE_XML.replace('Fixture gateway', 'Old draft');
+  await api.put(`/api/diagrams/${diagram.id}/draft`, { xml: oldDraft, baseVersion: diagram.version });
+  expect(await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).toMatchObject({
+    version: v2.version,
+    draftXml: oldDraft,
+    draftBaseVersion: diagram.version,
+  });
+
+  await previews(page).dblclick();
+  const ask = page.getByRole('alertdialog', { name: 'Restore unsaved diagram changes?' });
+  await ask.getByRole('button', { name: 'Restore' }).click();
+  await editorReady(page);
+  await expect(drawio(page).getByText('Old draft', { exact: true })).toBeVisible();
+  await saveAndExit(page);
+
+  // The first save goes from version 1: stale, so the draft's content goes on as a copy beside the box
+  await expect(editor(page)).toHaveCount(0);
+  await expect(boxes(page)).toHaveCount(2);
+  await expect(page.getByRole('group', { name: 'Conflicting copy' }).first()).toBeVisible();
+  await expect.poll(async () => (await content(api, p.page.id)).boxes.length).toBe(2);
+  const all = (await content(api, p.page.id)).boxes;
+  const made = all.find((b) => b.id !== p.ids[0])!;
+  expect(made.conflictOf).toBe(p.ids[0]);
+  const [copyId] = diagramIds(made.doc);
+  expect(copyId).not.toBe(diagram.id);
+  expect((await api.get<DiagramFull>(`/api/diagrams/${copyId}`)).xml).toContain('Old draft');
+  // The newer version is untouched, and offers no draft to restore over it
+  const original = await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`);
+  expect(original).toMatchObject({ version: v2.version, xml: elsewhere });
+  await expect.poll(async () => (await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).draftXml).toBeNull();
+});
+
 test('an editor that doesn’t load makes nothing', async ({ page, api }) => {
   test.setTimeout(90_000);
   const p = await openPage(page, api, 'Diagram failure page');

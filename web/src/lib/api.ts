@@ -203,9 +203,12 @@ export const api = {
     /** 409 `stale` when `version` is behind; 413 `too_large` over 10 MB. */
     save: (id: Id, body: { xml: string; svg: string; version: number }): Promise<DiagramMeta> =>
       send('PUT', `/api/diagrams/${enc(id)}`, body),
-    /** The open editor's autosave; `keepalive` lets it finish as the tab closes (a small one: the browser caps those at 64 KB). */
-    saveDraft: (id: Id, xml: string, opts: { keepalive?: boolean } = {}): Promise<DiagramMeta> =>
-      send('PUT', `/api/diagrams/${enc(id)}/draft`, { xml }, opts),
+    /**
+     * The open editor's autosave, with the version that editor works from (400 above the current one); `keepalive`
+     * lets it finish as the tab closes (a small one: the browser caps those at 64 KB).
+     */
+    saveDraft: (id: Id, body: { xml: string; baseVersion: number }, opts: { keepalive?: boolean } = {}): Promise<DiagramMeta> =>
+      send('PUT', `/api/diagrams/${enc(id)}/draft`, body, opts),
     dropDraft: (id: Id): Promise<DiagramMeta> => send('DELETE', `/api/diagrams/${enc(id)}/draft`),
     /** The preview's address, for an `<img>`; `v` busts the cache when the diagram changes. */
     previewUrl: (id: Id, v?: string): string => `/api/diagrams/${enc(id)}/preview.svg${v ? `?v=${enc(v)}` : ''}`,

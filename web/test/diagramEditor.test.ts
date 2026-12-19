@@ -38,7 +38,14 @@ const meta = (id: string, version: number): DiagramMeta => ({
   createdAt: '2026-12-19T00:00:00.000Z',
   updatedAt: `2026-12-19T00:00:0${version}.000Z`,
 });
-const full = (id: string, version: number, draftXml: string | null = null): DiagramFull => ({ ...meta(id, version), xml: XML, draftXml });
+/** A diagram at `version`; a draft is based on that version unless `draftBase` says otherwise. */
+const full = (id: string, version: number, draftXml: string | null = null, draftBase = version): DiagramFull => ({
+  ...meta(id, version),
+  hasDraft: draftXml !== null,
+  xml: XML,
+  draftXml,
+  draftBaseVersion: draftXml === null ? null : draftBase,
+});
 
 beforeAll(() => {
   Element.prototype.animate = vi.fn(() => ({ finished: Promise.resolve(), cancel() {} }) as unknown as Animation);
@@ -57,10 +64,23 @@ async function settle() {
   await tick();
 }
 
-/** The editor open on `id` (null: a new diagram), with draw.io started in its frame. */
-async function open(props: { id: string | null; local?: { pageId: string; target: { kind: 'point'; x: number; y: number } } }) {
+/** The editor open on `id` (null: a new diagram), with draw.io started in its frame (once `answer` is given to the Restore question). */
+async function open(
+  props: { id: string | null; local?: { pageId: string; target: { kind: 'point'; x: number; y: number } } },
+  { answer }: { answer?: 'Restore' | 'Discard' } = {}
+) {
   const on = { oninsert: vi.fn(), onconflict: vi.fn(), onsaved: vi.fn(), onclose: vi.fn() };
   render(DiagramEditor, { props: { mode: 'light', ...on, ...props } });
+  if (answer) {
+    const button = await vi.waitFor(() => {
+      const found = Array.from(document.querySelectorAll<HTMLButtonElement>('.de-state button')).find(
+        (b) => b.textContent?.trim() === answer
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    button.click();
+  }
   await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
   const win = document.querySelector('iframe')!.contentWindow!;
   const posted: Array<Record<string, unknown>> = [];
@@ -107,9 +127,60 @@ describe('the diagram editor’s saves', () => {
     await e.send({ event: 'autosave', xml: withLabel('Draft') });
     vi.advanceTimersByTime(2_500);
     await settle();
-    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', withLabel('Draft'));
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', { xml: withLabel('Draft'), baseVersion: 1 });
     await e.save(withLabel('Edited here'));
     expect(diagrams.dropDraft).toHaveBeenCalledWith('D1');
+  });
+
+  it('a restored draft goes on from the version it was based on: a save over a newer one makes a copy', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    // Written at version 1; version 2 was saved elsewhere after it
+    diagrams.get.mockResolvedValue(full('D1', 2, withLabel('Old draft'), 1));
+    diagrams.saveDraft.mockResolvedValue(meta('D1', 2));
+    diagrams.save.mockRejectedValue(new ApiError(409, { error: 'stale' }));
+    diagrams.create.mockResolvedValue(meta('C1', 1));
+    diagrams.dropDraft.mockResolvedValue(meta('D1', 2));
+    const e = await open({ id: 'D1' }, { answer: 'Restore' });
+    expect(e.posted.find((m) => m.action === 'load')).toMatchObject({ xml: withLabel('Old draft') });
+
+    await e.send({ event: 'autosave', xml: withLabel('Old draft, more') });
+    vi.advanceTimersByTime(2_500);
+    await settle();
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', { xml: withLabel('Old draft, more'), baseVersion: 1 });
+
+    await e.save(withLabel('Old draft, more'));
+    expect(diagrams.save).toHaveBeenCalledWith('D1', { xml: withLabel('Old draft, more'), svg: expect.stringContaining('<svg'), version: 1 });
+    expect(diagrams.create).toHaveBeenCalledWith(expect.objectContaining({ xml: withLabel('Old draft, more') }));
+    expect(e.onconflict).toHaveBeenCalledWith('D1', meta('C1', 1));
+  });
+
+  it('a discarded draft: the saved diagram opens at its own version', async () => {
+    diagrams.get.mockResolvedValue(full('D1', 2, withLabel('Old draft'), 1));
+    diagrams.dropDraft.mockResolvedValue(meta('D1', 2));
+    diagrams.save.mockResolvedValue(meta('D1', 3));
+    const e = await open({ id: 'D1' }, { answer: 'Discard' });
+    expect(e.posted.find((m) => m.action === 'load')).toMatchObject({ xml: XML });
+    await e.save(withLabel('Fresh'));
+    expect(diagrams.dropDraft).toHaveBeenCalledWith('D1');
+    expect(diagrams.save).toHaveBeenCalledWith('D1', { xml: withLabel('Fresh'), svg: expect.stringContaining('<svg'), version: 2 });
+  });
+
+  it('a draft goes with the version the editor works from, a save’s new one once it lands', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    diagrams.get.mockResolvedValue(full('D1', 1));
+    diagrams.saveDraft.mockResolvedValue(meta('D1', 1));
+    let land!: (m: DiagramMeta) => void;
+    diagrams.save.mockImplementation(() => new Promise<DiagramMeta>((resolve) => (land = resolve)));
+    const e = await open({ id: 'D1' });
+    await e.save(withLabel('Saved'));
+    // Edited while that save is on its way: the draft waits for it, and is based on what it made
+    await e.send({ event: 'autosave', xml: withLabel('Saved, then more') });
+    vi.advanceTimersByTime(2_500);
+    await settle();
+    expect(diagrams.saveDraft).not.toHaveBeenCalled();
+    land(meta('D1', 2));
+    await settle();
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', { xml: withLabel('Saved, then more'), baseVersion: 2 });
   });
 
   it('a save that fails: what it held becomes the draft, and draw.io says the changes are unsaved', async () => {
@@ -119,7 +190,7 @@ describe('the diagram editor’s saves', () => {
     diagrams.saveDraft.mockResolvedValue(meta('D1', 1));
     const e = await open({ id: 'D1' });
     await e.save(withLabel('Not saved'));
-    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', withLabel('Not saved'));
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', { xml: withLabel('Not saved'), baseVersion: 1 });
     expect(e.status()).toEqual({ action: 'status', messageKey: 'unsavedChanges', modified: false });
     expect(document.querySelector('.de-notice')?.textContent).toContain('Couldn’t save the diagram. Try again.');
   });
@@ -132,7 +203,7 @@ describe('the diagram editor’s saves', () => {
     const e = await open({ id: 'D1' });
     await e.save(withLabel('Not saved'));
     expect(e.status()).toEqual({ action: 'status', messageKey: 'unsavedChanges', modified: false });
-    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', withLabel('Not saved'));
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', { xml: withLabel('Not saved'), baseVersion: 1 });
   });
 
   it('a new diagram’s first save: kept in this browser before it goes, and still there when it fails', async () => {

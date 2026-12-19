@@ -12,7 +12,7 @@ import {
   type DiagramMeta,
 } from '@daedalus/shared';
 import * as diagramsRepo from '../../repo/diagrams.ts';
-import { NotFoundError, VersionConflictError } from '../../repo/rows.ts';
+import { BaseVersionError, NotFoundError, VersionConflictError } from '../../repo/rows.ts';
 
 /**
  * The preview is draw.io's SVG export, shown only through <img>. If it is ever
@@ -48,6 +48,9 @@ function previewEtag({ version, updatedAt }: { version: number; updatedAt: strin
 function writeError(reply: FastifyReply, error: unknown): FastifyReply {
   if (error instanceof NotFoundError) return reply.status(404).send({ error: 'not_found' });
   if (error instanceof VersionConflictError) return reply.status(409).send({ error: 'stale', current: error.current });
+  if (error instanceof BaseVersionError) {
+    return reply.status(400).send({ error: 'invalid', issues: [{ path: ['baseVersion'], message: error.message }] });
+  }
   throw error;
 }
 
@@ -87,13 +90,13 @@ export function register(app: FastifyInstance, deps: RouteDeps): void {
     }
   });
 
-  // The open editor's autosave; the saved diagram and its version stay as they are
+  // The open editor's autosave and the version it opened; the saved diagram and its version stay as they are
   app.put('/api/diagrams/:id/draft', { bodyLimit: DRAFT_BODY_LIMIT }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const { xml } = DiagramDraftSchema.parse(request.body);
+    const { xml, baseVersion } = DiagramDraftSchema.parse(request.body);
     if (tooLarge(xml)) return reply.status(413).send({ error: 'too_large' });
     try {
-      const meta = diagramsRepo.setDraft(db, id, xml);
+      const meta = diagramsRepo.setDraft(db, id, xml, baseVersion);
       emitUpsert(meta);
       return meta;
     } catch (error) {

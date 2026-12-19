@@ -141,6 +141,8 @@ export interface DiagramMeta {
 export interface DiagramFull extends DiagramMeta {
   xml: string;
   draftXml: string | null;
+  /** The version the draft's editor was working from; null exactly when draftXml is. */
+  draftBaseVersion: number | null;
 }
 
 /** The image types an upload may be (SVG is not one: it can carry script). */

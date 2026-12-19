@@ -2,7 +2,7 @@ import { tx, type DatabaseSync } from '../db/db.ts';
 import type { DiagramFull, DiagramMeta, Id, ISO } from '@daedalus/shared';
 import { labelsFromXml } from '../diagrams/labels.ts';
 import { reindexDiagram } from './search.ts';
-import { NotFoundError, VersionConflictError, type Row } from './rows.ts';
+import { BaseVersionError, NotFoundError, VersionConflictError, type Row } from './rows.ts';
 
 const META_COLUMNS = 'id, version, draft_xml IS NOT NULL AS has_draft, created_at, updated_at';
 
@@ -56,9 +56,16 @@ export function create(db: DatabaseSync, input: { id: Id; xml: string; svg: stri
 }
 
 export function get(db: DatabaseSync, id: Id): DiagramFull {
-  const row = db.prepare(`SELECT ${META_COLUMNS}, xml, draft_xml FROM diagram WHERE id = ?`).get(id) as Row | undefined;
+  const row = db.prepare(`SELECT ${META_COLUMNS}, xml, draft_xml, draft_base_version FROM diagram WHERE id = ?`).get(id) as
+    | Row
+    | undefined;
   if (!row) throw new NotFoundError('Diagram', id);
-  return { ...toMeta(row), xml: row.xml as string, draftXml: row.draft_xml as string | null };
+  return {
+    ...toMeta(row),
+    xml: row.xml as string,
+    draftXml: row.draft_xml as string | null,
+    draftBaseVersion: row.draft_base_version as number | null,
+  };
 }
 
 /** Save the editor's XML and SVG preview: checks and bumps the version, clears the draft, reindexes referencing boxes. */
@@ -67,23 +74,31 @@ export function save(db: DatabaseSync, id: Id, xml: string, svg: string, version
     const current = meta(db, id);
     if (current.version !== version) throw new VersionConflictError(current);
     db.prepare(
-      'UPDATE diagram SET xml = ?, svg = ?, labels = ?, draft_xml = NULL, version = version + 1, updated_at = ? WHERE id = ?'
+      'UPDATE diagram SET xml = ?, svg = ?, labels = ?, draft_xml = NULL, draft_base_version = NULL, version = version + 1, updated_at = ? WHERE id = ?'
     ).run(xml, svg, labelText(xml), now, id);
     reindexDiagram(db, id);
     return meta(db, id);
   });
 }
 
-/** Store the open editor's autosave. The saved diagram, its version and updatedAt stay as they are. */
-export function setDraft(db: DatabaseSync, id: Id, xml: string): DiagramMeta {
-  meta(db, id);
-  db.prepare('UPDATE diagram SET draft_xml = ? WHERE id = ?').run(xml, id);
-  return meta(db, id);
+/**
+ * Store the open editor's autosave with the version its content is built on.
+ * The saved diagram, its version and updatedAt stay as they are. A save can
+ * land elsewhere after that editor opened, so the base may be older than the
+ * current version, but never newer.
+ */
+export function setDraft(db: DatabaseSync, id: Id, xml: string, baseVersion: number): DiagramMeta {
+  return tx(db, () => {
+    const current = meta(db, id);
+    if (baseVersion > current.version) throw new BaseVersionError(current.version);
+    db.prepare('UPDATE diagram SET draft_xml = ?, draft_base_version = ? WHERE id = ?').run(xml, baseVersion, id);
+    return meta(db, id);
+  });
 }
 
 export function clearDraft(db: DatabaseSync, id: Id): DiagramMeta {
   meta(db, id);
-  db.prepare('UPDATE diagram SET draft_xml = NULL WHERE id = ?').run(id);
+  db.prepare('UPDATE diagram SET draft_xml = NULL, draft_base_version = NULL WHERE id = ?').run(id);
   return meta(db, id);
 }
 

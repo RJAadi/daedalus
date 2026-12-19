@@ -205,13 +205,26 @@ const ROWS = {
       xml: maxBytes(DIAGRAM_MAX_BYTES),
       svg: maxBytes(DIAGRAM_MAX_BYTES),
       draft_xml: maxBytes(DIAGRAM_MAX_BYTES).nullable(),
+      draft_base_version: int.positive().nullable(),
       // Derived from xml: computed again on restore, so it may be left out
       labels: z.string().optional(),
       version: int,
       created_at: iso,
       updated_at: iso,
     })
-    .strict(),
+    .strict()
+    // As the server writes them: a draft has a base version, at most the saved one, and no draft has none
+    .superRefine((row, ctx) => {
+      if ((row.draft_xml === null) !== (row.draft_base_version === null)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['draft_base_version'],
+          message: 'A draft and its base version come together',
+        });
+      } else if (row.draft_base_version !== null && row.draft_base_version > row.version) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['draft_base_version'], message: 'Above the diagram version' });
+      }
+    }),
   asset: z
     .object({
       id,

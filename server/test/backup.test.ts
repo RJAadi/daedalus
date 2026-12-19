@@ -97,7 +97,7 @@ function fixture() {
   const sub = pages.create(db, { sectionId: s.id, title: 'Old steps', parentPageId: page.id }, now);
   const diagramId = ulid();
   diagrams.create(db, { id: diagramId, xml: XML, svg: SVG }, now);
-  diagrams.setDraft(db, diagramId, `${XML}<!-- draft -->`);
+  diagrams.setDraft(db, diagramId, `${XML}<!-- draft -->`, 1);
   const png = assets.put(db, dataDir, PNG, 'image/png', 'shot.png', now);
   const gif = assets.put(db, dataDir, GIF, 'image/gif', 'anim.gif', now);
   const box = (pageId: string, doc: DocJSON) =>
@@ -320,6 +320,16 @@ describe('backup and restore', () => {
     expectRefused(rezip(backup, (p) => (p.data.box[0].doc = '{"type":"paragraph"}')), 'invalid_backup', /box\.0\.doc/);
     expectRefused(rezip(backup, (p) => (p.data.asset[0].sha256 = '../../escape')), 'invalid_backup', /asset\.0\.sha256/);
     expectRefused(rezip(backup, (p) => (p.data.notebook[0].surprise = 1)), 'invalid_backup');
+    // A diagram draft comes with the version it was based on, never above the saved one
+    const drafted = (p: { data: Record<string, any[]> }) => p.data.diagram.find((d) => d.draft_xml !== null);
+    expectRefused(rezip(backup, (p) => (drafted(p).draft_base_version = null)), 'invalid_backup', /draft_base_version/);
+    expectRefused(rezip(backup, (p) => (drafted(p).draft_base_version = 2)), 'invalid_backup', /draft_base_version/);
+    expectRefused(rezip(backup, (p) => delete drafted(p).draft_base_version), 'invalid_backup', /draft_base_version/);
+    expectRefused(
+      rezip(backup, (p) => Object.assign(drafted(p), { draft_xml: null })),
+      'invalid_backup',
+      /draft_base_version/
+    );
     // A backup can't carry secrets: the passcode is the server's
     expectRefused(
       rezip(backup, (p) => (p.data.secret = [{ key: 'passcode_hash', value: 'scrypt$planted' }])),

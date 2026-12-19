@@ -49,6 +49,7 @@ describe('api mutations', () => {
     await api.boxes.geometry('b1', { x: 16, y: 24, width: null, z: 2, geomVersion: 4 });
     await api.boxes.doc('b1', { doc, docVersion: 7 });
     await api.diagrams.save('d1', { xml: '<mxfile/>', svg: '<svg/>', version: 2 });
+    await api.diagrams.saveDraft('d1', { xml: '<mxfile/>', baseVersion: 1 });
     await api.trash.restore('section', 's1');
     await api.settings.patch({ theme: { mode: 'dark' } });
     expect(calls(fetch).map(([url, init]) => `${init?.method} ${url} ${init?.body}`)).toEqual([
@@ -60,6 +61,7 @@ describe('api mutations', () => {
       'PATCH /api/boxes/b1/geometry {"x":16,"y":24,"width":null,"z":2,"geomVersion":4}',
       'PUT /api/boxes/b1/doc {"doc":{"type":"doc","content":[]},"docVersion":7}',
       'PUT /api/diagrams/d1 {"xml":"<mxfile/>","svg":"<svg/>","version":2}',
+      'PUT /api/diagrams/d1/draft {"xml":"<mxfile/>","baseVersion":1}',
       'POST /api/trash/section/s1/restore {}',
       'PATCH /api/settings {"theme":{"mode":"dark"}}',
     ]);

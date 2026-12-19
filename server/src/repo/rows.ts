@@ -44,6 +44,14 @@ export class DepthError extends Error {
   }
 }
 
+/** A diagram draft claims a base version the diagram has not reached. */
+export class BaseVersionError extends Error {
+  constructor(public readonly current: number) {
+    super(`baseVersion is above the current version (${current})`);
+    this.name = 'BaseVersionError';
+  }
+}
+
 export type Row = Record<string, unknown>;
 
 // JSON column definitions per table

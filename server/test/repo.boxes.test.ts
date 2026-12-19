@@ -198,13 +198,20 @@ describe('diagrams', () => {
     // create is idempotent on id
     expect(diagrams.create(db, { id, xml: '<other/>', svg: SVG }, at(2)).version).toBe(1);
 
-    expect(diagrams.setDraft(db, id, '<mxfile draft="1"/>')).toMatchObject({ hasDraft: true, version: 1 });
-    expect(diagrams.get(db, id)).toMatchObject({ xml: '<mxfile/>', draftXml: '<mxfile draft="1"/>', hasDraft: true });
+    expect(diagrams.setDraft(db, id, '<mxfile draft="1"/>', 1)).toMatchObject({ hasDraft: true, version: 1 });
+    expect(diagrams.get(db, id)).toMatchObject({
+      xml: '<mxfile/>',
+      draftXml: '<mxfile draft="1"/>',
+      draftBaseVersion: 1,
+      hasDraft: true,
+    });
     expect(diagrams.clearDraft(db, id)).toMatchObject({ hasDraft: false });
-    diagrams.setDraft(db, id, '<mxfile draft="2"/>');
+    expect(diagrams.get(db, id)).toMatchObject({ draftXml: null, draftBaseVersion: null });
+    diagrams.setDraft(db, id, '<mxfile draft="2"/>', 1);
 
     const saved = diagrams.save(db, id, '<mxfile v="2"/>', '<svg v="2"/>', 1, at(3));
     expect(saved).toEqual({ id, version: 2, hasDraft: false, createdAt: at(1), updatedAt: at(3) });
+    expect(diagrams.get(db, id)).toMatchObject({ draftXml: null, draftBaseVersion: null });
     expect(diagrams.preview(db, id)).toEqual({ svg: '<svg v="2"/>', version: 2, updatedAt: at(3) });
 
     let error: unknown;

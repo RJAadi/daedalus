@@ -48,8 +48,12 @@ function saveDiagram(id: string, body: { xml: string; svg: string; version: numb
   return ctx.app.inject({ method: 'PUT', url: `/api/diagrams/${id}`, payload: body });
 }
 
-function putDraft(id: string, xml: string) {
-  return ctx.app.inject({ method: 'PUT', url: `/api/diagrams/${id}/draft`, payload: { xml } });
+function putDraft(id: string, xml: string, baseVersion: number = 1) {
+  return putDraftBody(id, { xml, baseVersion });
+}
+
+function putDraftBody(id: string, body: Record<string, unknown>) {
+  return ctx.app.inject({ method: 'PUT', url: `/api/diagrams/${id}/draft`, payload: body });
 }
 
 function deleteDraft(id: string) {
@@ -86,7 +90,7 @@ describe('diagram routes', () => {
 
     const full = await getDiagram(id);
     expect(full.statusCode).toBe(200);
-    expect(full.json<DiagramFull>()).toEqual({ ...meta, xml: PLAIN_DRAWIO, draftXml: null });
+    expect(full.json<DiagramFull>()).toEqual({ ...meta, xml: PLAIN_DRAWIO, draftXml: null, draftBaseVersion: null });
 
     ctx.clock.advance(60_000);
     const saved = await saveDiagram(id, { xml: COMPRESSED_DRAWIO, svg: SVG_V2, version: 1 });
@@ -133,6 +137,7 @@ describe('diagram routes', () => {
     expect((await getDiagram(id)).json<DiagramFull>()).toMatchObject({
       xml: PLAIN_DRAWIO,
       draftXml: '<mxfile draft="1"/>',
+      draftBaseVersion: 1,
       hasDraft: true,
       version: 1,
     });
@@ -140,7 +145,7 @@ describe('diagram routes', () => {
     const cleared = await deleteDraft(id);
     expect(cleared.statusCode).toBe(200);
     expect(cleared.json()).toMatchObject({ id, version: 1, hasDraft: false });
-    expect((await getDiagram(id)).json<DiagramFull>()).toMatchObject({ draftXml: null, hasDraft: false });
+    expect((await getDiagram(id)).json<DiagramFull>()).toMatchObject({ draftXml: null, draftBaseVersion: null, hasDraft: false });
 
     await putDraft(id, '<mxfile draft="2"/>');
     const saved = await saveDiagram(id, { xml: '<mxfile saved="1"/>', svg: SVG_V2, version: 1 });
@@ -149,8 +154,50 @@ describe('diagram routes', () => {
     expect((await getDiagram(id)).json<DiagramFull>()).toMatchObject({
       xml: '<mxfile saved="1"/>',
       draftXml: null,
+      draftBaseVersion: null,
       hasDraft: false,
     });
+  });
+
+  it('› a draft keeps the version it was based on, even after a newer save', async () => {
+    const id = ulid();
+    await createDiagram({ id, xml: PLAIN_DRAWIO, svg: SVG });
+    await saveDiagram(id, { xml: '<mxfile saved="1"/>', svg: SVG_V2, version: 1 });
+
+    // An editor opened at version 1 writes its draft after version 2 landed
+    const put = await putDraft(id, '<mxfile draft="old"/>', 1);
+    expect(put.statusCode).toBe(200);
+    expect(put.json()).toMatchObject({ version: 2, hasDraft: true });
+    expect((await getDiagram(id)).json<DiagramFull>()).toMatchObject({
+      xml: '<mxfile saved="1"/>',
+      version: 2,
+      draftXml: '<mxfile draft="old"/>',
+      draftBaseVersion: 1,
+    });
+
+    // The latest draft's base replaces the earlier one
+    await putDraft(id, '<mxfile draft="new"/>', 2);
+    expect((await getDiagram(id)).json<DiagramFull>()).toMatchObject({ draftXml: '<mxfile draft="new"/>', draftBaseVersion: 2 });
+  });
+
+  it('› a draft base version that is missing, not a positive integer, or above the current version → 400; nothing written', async () => {
+    const id = ulid();
+    await createDiagram({ id, xml: PLAIN_DRAWIO, svg: SVG });
+    await putDraft(id, '<mxfile draft="kept"/>', 1);
+    events.length = 0;
+
+    const xml = '<mxfile draft="bad"/>';
+    for (const body of [{ xml }, ...[0, -1, 1.5, '1', null, 2].map((baseVersion) => ({ xml, baseVersion }))]) {
+      const response = await putDraftBody(id, body);
+      expect(response.statusCode, JSON.stringify(body)).toBe(400);
+      expect(response.json(), JSON.stringify(body)).toMatchObject({ error: 'invalid' });
+    }
+    expect((await putDraft(id, xml, 2)).json()).toEqual({
+      error: 'invalid',
+      issues: [{ path: ['baseVersion'], message: 'baseVersion is above the current version (1)' }],
+    });
+    expect((await getDiagram(id)).json<DiagramFull>()).toMatchObject({ draftXml: '<mxfile draft="kept"/>', draftBaseVersion: 1 });
+    expect(events).toEqual([]);
   });
 
   it('› preview.svg has the Global Constraints CSP, nosniff, image/svg+xml and an ETag of the version and save time', async () => {
@@ -293,6 +340,6 @@ describe('diagram routes', () => {
     await createDiagram({ id, xml: PLAIN_DRAWIO, svg: SVG });
     await boxWith(diagramDoc(id));
     const response = await ctx.app.inject({ method: 'GET', url: `/api/pages/${pageId}/content` });
-    expect(response.json().diagrams).toEqual([(await getDiagram(id)).json<DiagramFull>()].map(({ xml: _x, draftXml: _d, ...m }) => m));
+    expect(response.json().diagrams).toEqual([(await getDiagram(id)).json<DiagramFull>()].map(({ xml: _x, draftXml: _d, draftBaseVersion: _b, ...m }) => m));
   });
 });

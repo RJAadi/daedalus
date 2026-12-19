@@ -16,6 +16,9 @@
     pause; at once as the tab closes). Opening a diagram with a draft asks
     "Restore unsaved diagram changes?" (Restore / Discard) in the editor's
     place before it starts; Escape there closes it with the draft kept.
+    A draft records the version it was built on; a restored one goes on
+    from that version, so if a save landed after it, its first save makes
+    a conflict copy rather than going over the newer one.
   - Exit (draw.io's, Escape, the scrim) with unsaved changes asks "Discard
     changes to this diagram?" (Discard / Keep editing), the app's confirm.
   - No editor within 15 s: "The diagram editor didn't load." with Retry and
@@ -84,8 +87,8 @@
   let protocol: Protocol | null = null;
   /** What the editor was started with, for Retry. */
   let shown: { xml: string; modified: boolean } | null = null;
-  /** The saved diagram and its draft, as opened. */
-  let opened: { xml: string; draft: string | null } | null = null;
+  /** The saved diagram and its draft (with the version the draft was based on), as opened. */
+  let opened: { xml: string; draft: string | null; draftBase: number | null } | null = null;
   /** The diagram the saves go to, at the version they are built on; null until a new one's first save. */
   let target: { id: Id; version: number } | null = null;
   /** The id a new diagram (or a conflict's copy) is made with, the same for each try (the server takes a retry as the same). */
@@ -123,7 +126,7 @@
       const diagram = await api.diagrams.get(id);
       if (closed) return;
       target = { id: diagram.id, version: diagram.version };
-      opened = { xml: diagram.xml, draft: diagram.draftXml };
+      opened = { xml: diagram.xml, draft: diagram.draftXml, draftBase: diagram.draftBaseVersion };
       drafted = diagram.draftXml !== null;
       if (diagram.draftXml !== null && diagram.draftXml !== diagram.xml) askRestore();
       else start(diagram.xml, false);
@@ -156,10 +159,16 @@
     void tick().then(() => restoreButton?.focus());
   }
 
-  /** Restore: the draft goes in, as changes not saved yet (a new diagram's, under a new id). */
+  /**
+   * Restore: the draft goes in, as changes not saved yet (a new diagram's, under a new id). It goes on from
+   * the version it was based on: if a save landed after it was written, the first save here is stale and
+   * makes a copy rather than going over that newer version.
+   */
   function restore() {
     const xml = opened?.draft ?? local?.draft?.xml;
-    if (xml) start(xml, true);
+    if (!xml) return;
+    if (target && opened?.draftBase != null) target = { id: target.id, version: opened.draftBase };
+    start(xml, true);
   }
 
   /** Discard the draft: the saved diagram opens (a new diagram's: the editor closes). */
@@ -263,25 +272,29 @@
     });
   }
 
-  /** The editor's autosave: on the server for a diagram that exists, in this browser for a new one (until its first save). */
+  /**
+   * The editor's autosave: on the server for a diagram that exists, in this browser for a new one (until its
+   * first save). It goes with the version the editor works from, read when it is sent: one written while a
+   * save is on its way builds on what that save made.
+   */
   function writeDraft(xml: string, keepalive = false) {
-    const to = target;
-    if (!to) {
+    if (!target) {
       keepLocal(xml);
       return;
     }
     drafted = true;
     if (keepalive) {
       // The tab is closing: now, not after what is queued
-      void api.diagrams.saveDraft(to.id, xml, { keepalive: true }).catch(() => {});
+      void api.diagrams.saveDraft(target.id, { xml, baseVersion: target.version }, { keepalive: true }).catch(() => {});
       return;
     }
-    enqueue(() =>
-      api.diagrams.saveDraft(to.id, xml).then(
+    enqueue(() => {
+      const to = target!;
+      return api.diagrams.saveDraft(to.id, { xml, baseVersion: to.version }).then(
         () => {},
         (error: unknown) => console.warn('Couldn’t keep the diagram’s draft', error)
-      )
-    );
+      );
+    });
   }
 
   /** A new diagram's draft, kept in this browser until its first save. */

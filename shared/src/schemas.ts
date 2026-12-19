@@ -144,6 +144,8 @@ export const DiagramSaveSchema = z.object({
 
 export const DiagramDraftSchema = z.object({
   xml: z.string().min(1),
+  // The version the editor's diagram was opened at; the server also checks it is at most the current one
+  baseVersion: z.number().int().positive(),
 });
 
 // Settings schema (deep partial)
