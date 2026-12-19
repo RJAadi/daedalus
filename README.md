@@ -23,7 +23,7 @@ docker compose -f deploy/compose.yaml up -d
 
 This starts `rjaadi001/daedalus:alpha-1.0` with port 4790 published on `127.0.0.1`, and stores the data in a named volume.
 
-In a container the server listens on `0.0.0.0` and answers requests for any host name. Before you publish the port beyond `127.0.0.1`, set a passcode (`DAEDALUS_PASSCODE`, or Settings → Security); see [Reaching Daedalus from other devices](docs/configuration.md#reaching-daedalus-from-other-devices).
+In a container the server listens on `0.0.0.0`. While no passcode is set, it answers only `localhost`, `127.0.0.1`, `[::1]` and IP addresses as the host name, so a page on another site can't reach it by making its own name resolve to this machine (DNS rebinding). To open it under a name such as `notes.lan`, list the name in `DAEDALUS_HOSTS` (`-e DAEDALUS_HOSTS=notes.lan`) or set a passcode. Before you publish the port beyond `127.0.0.1`, set a passcode (`DAEDALUS_PASSCODE`, or Settings → Security): without one, anyone who can reach the port can read and change every note. See [Reaching Daedalus from other devices](docs/configuration.md#reaching-daedalus-from-other-devices) and [Host names](docs/configuration.md#host-names).
 
 From a clone, with Node.js 22.13 or later:
 

@@ -4,14 +4,17 @@ services:
   daedalus:
     image: rjaadi001/daedalus:alpha-1.0
     ports:
-      # This machine only. In the container the server listens on 0.0.0.0 and answers
-      # any Host header, so set DAEDALUS_PASSCODE before publishing the port more widely.
+      # This machine only. In the container the server listens on 0.0.0.0. With no passcode set it
+      # answers localhost, 127.0.0.1, [::1], IP addresses and the DAEDALUS_HOSTS names only, so a page
+      # on another site can't reach it by DNS rebinding. Set DAEDALUS_PASSCODE before publishing the
+      # port more widely: without one, anyone who can reach the port can change every note.
       - "127.0.0.1:4790:4790"
     volumes:
       - daedalus-data:/data
     # Optional: uncomment to set
     # environment:
     #   DAEDALUS_PASSCODE: "choose-a-passcode"   # 4 to 128 characters; only while none is stored
+    #   DAEDALUS_HOSTS: "notes.lan"              # more host names to answer without a passcode, comma-separated
     #   TZ: "Europe/Amsterdam"                   # backups and the daily cleanup run at server time
     #   TRUST_PROXY: "1"                         # one reverse proxy in front; see docs/configuration.md#trust_proxy
     #   PORT: "4790"                             # change the port entry above to match

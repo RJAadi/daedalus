@@ -18,10 +18,11 @@ The server reads a few environment variables at start. Everything else is set in
 | `HOST` | `127.0.0.1` | `0.0.0.0` | Address to listen on. Anything other than `127.0.0.1`, `::1` or `localhost` counts as reachable from other devices (see [below](#reaching-daedalus-from-other-devices)). |
 | `DATA_DIR` | `./data` | `/data` | Directory for the database, `assets/` and `backups/`, created if missing. A relative path is relative to the working directory. |
 | `DAEDALUS_PASSCODE` | unset | unset | Passcode to set at start when none is stored yet, 4 to 128 characters. A value outside that range stops the server at start. See [Passcode and sessions](#passcode-and-sessions). |
+| `DAEDALUS_HOSTS` | unset | unset | More host names to answer while no passcode is set, comma-separated, such as `notes.lan,notes.example.com`. Case-insensitive; a port in an entry is ignored. Read only when `HOST` is not a loopback address. An entry that isn't a host name (a scheme, a path, a `*`) stops the server at start. See [Host names](#host-names). |
 | `TZ` | the system time zone | unset (UTC) | IANA time zone name, such as `Europe/Amsterdam`, for the times scheduled backups and the daily cleanup run at. An unknown name logs a warning, and the scheduler uses the host's zone, else UTC. See [Time zone](#time-zone). |
 | `TRUST_PROXY` | unset (off) | unset (off) | Which reverse proxies' `X-Forwarded-For` and `X-Forwarded-Proto` headers to trust. A value it doesn't accept stops the server at start. See [`TRUST_PROXY`](#trust_proxy). |
 
-`deploy/compose.yaml` lists `DAEDALUS_PASSCODE`, `TZ`, `TRUST_PROXY` and `PORT` as commented entries.
+`deploy/compose.yaml` lists `DAEDALUS_PASSCODE`, `DAEDALUS_HOSTS`, `TZ`, `TRUST_PROXY` and `PORT` as commented entries.
 
 ### `TRUST_PROXY`
 
@@ -52,17 +53,27 @@ Each job runs once per period. A job missed while the server was down runs once 
 
 `npm start` listens on `127.0.0.1` only. To accept connections from other devices, set `HOST=0.0.0.0` (or a specific address), and set a passcode.
 
-While `HOST` is not a loopback address and no passcode is set, Settings → Security opens with a warning: "Daedalus can be reached from other devices and has no passcode, so anyone on your network can open it and change anything. Set a passcode below, or run it on 127.0.0.1 only." The check looks at `HOST` only: in a container `HOST` is `0.0.0.0`, so the warning shows even when the published port is bound to `127.0.0.1`.
+While `HOST` is not a loopback address and no passcode is set, Settings → Security opens with a warning: "Daedalus listens beyond this machine and has no passcode. If other devices can reach its port, anyone on your network can open it and change anything. Set a passcode below, or make the port reachable from this machine only." The server knows its own `HOST`, not where a container's port is published, so in a container (`HOST=0.0.0.0`) the warning shows whatever the publish address. With the port published on `127.0.0.1`, as in the Quick start and `deploy/compose.yaml`, other devices can't reach it and the [Host check](#host-names) refuses pages on other sites; the warning applies as soon as the port is published more widely.
 
-Set `DAEDALUS_PASSCODE` (or a passcode in Settings → Security) before the port is reachable from beyond this machine: without one, anyone who can reach the port can read and change every note.
+Set `DAEDALUS_PASSCODE` (or a passcode in Settings → Security) before the port is reachable from beyond this machine: without one, anyone who can reach the port can open Daedalus by its IP address and read and change every note.
 
 ## Host names
 
-With `HOST` set to `127.0.0.1`, `::1` or `localhost` (the `npm start` default), the server checks the `Host` header of every request before any route runs. It answers `localhost`, `127.0.0.1` and `[::1]` on any port; any other name gets status 403 and `{"error":"invalid_host"}`. This keeps a web page on another site from reaching the API through DNS rebinding, where the page's own name is made to resolve to `127.0.0.1`.
+The server checks the `Host` header of every request before any route runs. This keeps a web page on another site from reaching the API through DNS rebinding: the page's own name is made to resolve to the Daedalus address, and the browser sends that name as the `Host`.
 
-With any other `HOST`, there is no check: the server answers every host name, since names on a LAN or behind a proxy vary. This is the case in a container, where the image sets `HOST=0.0.0.0`, whatever address the port is published on. A page on another site that gets its name to resolve to the Daedalus address can then reach the API; with a passcode set, its requests carry no session and get status 401. Set a passcode on any instance that listens beyond the loopback address.
+| `HOST` | Passcode | Host names answered, on any port |
+|---|---|---|
+| `127.0.0.1`, `::1` or `localhost` (the `npm start` default) | set or not | `localhost`, `127.0.0.1` and `[::1]` |
+| any other address (the image sets `0.0.0.0`) | not set | `localhost`, `127.0.0.1`, `[::1]`, any IP address (IPv4, or IPv6 in brackets), and the names in `DAEDALUS_HOSTS` |
+| any other address | set | every name |
 
-A reverse proxy in front of a server listening on `127.0.0.1` must send a loopback `Host`, such as `127.0.0.1:4790`, or every request gets 403. nginx does by default (`proxy_pass http://127.0.0.1:4790;` sends the upstream's address); Caddy and Traefik pass the original `Host` unless told otherwise (Caddy: `header_up Host {upstream_hostport}`, below). A server that listens on another address, such as a container, answers any `Host`.
+An IP address involves no name lookup, so there is no name to rebind. With a passcode set, a rebinding page's requests carry no session (the cookie is `SameSite=Strict`) and get status 401, so every name is answered. Setting or removing the passcode in Settings → Security changes the check from the next request on.
+
+A refused name gets status 403. Under `/api` the body is `{"error":"invalid_host","message":"…"}`; elsewhere (the app's pages, `/drawio/`) it is the same message as plain text, which the browser shows. The message is "This server does not answer to that host name.", followed by "To use it under this name, list the name in DAEDALUS_HOSTS or set a passcode (DAEDALUS_PASSCODE, or Settings → Security)." or, on a loopback `HOST`, "Listening on a loopback address, it answers localhost, 127.0.0.1 and [::1] only."
+
+`DAEDALUS_HOSTS` is for the names you open Daedalus by without a passcode: a LAN name, say, or a reverse proxy's name, as in `DAEDALUS_HOSTS=notes.lan,notes.example.com`. Names are compared case-insensitively, and a port in an entry is ignored. There are no wildcards. On a loopback `HOST` the variable has no effect.
+
+A reverse proxy in front of a server listening on `127.0.0.1` must send a loopback `Host`, such as `127.0.0.1:4790`, or every request gets 403. nginx does by default (`proxy_pass http://127.0.0.1:4790;` sends the upstream's address); Caddy and Traefik pass the original `Host` unless told otherwise (Caddy: `header_up Host {upstream_hostport}`, below). In front of a container, a proxy that sends the upstream's address is answered too, since that is an IP address; one that passes the original `Host` needs the name in `DAEDALUS_HOSTS`, or a passcode set.
 
 ## HTTPS
 
@@ -88,7 +99,7 @@ notes.example.com {
 }
 ```
 
-That is enough for a container, which answers any `Host`. With the server itself on `127.0.0.1` (the `npm start` default), Caddy must send the upstream's address as the host name, as described under [Host names](#host-names):
+Caddy passes the browser's `Host`, `notes.example.com`. A container answers it once a passcode is set, or with `DAEDALUS_HOSTS=notes.example.com`. A server on `127.0.0.1` (the `npm start` default) answers loopback names only, so there Caddy must send the upstream's address as the host name, as described under [Host names](#host-names); this works in front of a container too:
 
 ```text
 notes.example.com {

@@ -57,7 +57,7 @@ The default `HOST=127.0.0.1` accepts connections from the same machine only. To 
 HOST=0.0.0.0 DAEDALUS_PASSCODE='choose-a-passcode' npm start
 ```
 
-With any `HOST` other than a loopback address the server answers requests for every host name, so set the passcode before the port is reachable from other machines. See [Reaching Daedalus from other devices](configuration.md#reaching-daedalus-from-other-devices).
+With any `HOST` other than a loopback address and no passcode set, the server answers `localhost`, `127.0.0.1`, `[::1]`, IP addresses and the names in `DAEDALUS_HOSTS`; with a passcode set, it answers any host name (see [Host names](configuration.md#host-names)). Set the passcode before the port is reachable from other machines: without one, anyone who can reach the port can read and change every note. See [Reaching Daedalus from other devices](configuration.md#reaching-daedalus-from-other-devices).
 
 `SIGTERM` and `SIGINT` (Ctrl+C) stop the scheduler, close the server and close the database.
 
@@ -88,7 +88,7 @@ The image:
 - sets `HOST=0.0.0.0`, `PORT=4790` and `DATA_DIR=/data`, and declares `/data` as a volume;
 - has a `HEALTHCHECK` on `/api/health` every 30 s, on the port `PORT` names.
 
-`-p 127.0.0.1:4790:4790` publishes the port on the host's loopback address only. In the container the server listens on `0.0.0.0`, so it answers any `Host` header (see [Host names](configuration.md#host-names)). To reach it from other devices, set a passcode first (`-e DAEDALUS_PASSCODE=…`), then publish the port with `-p 4790:4790`. A bind mount in place of the named volume must be writable by uid 1000.
+`-p 127.0.0.1:4790:4790` publishes the port on the host's loopback address only. In the container the server listens on `0.0.0.0`. While no passcode is set it answers `localhost`, `127.0.0.1`, `[::1]` and IP addresses as the `Host`, and the names in `DAEDALUS_HOSTS` (`-e DAEDALUS_HOSTS=notes.lan`); any other name gets status 403, which keeps pages on other sites out (see [Host names](configuration.md#host-names)). To reach it from other devices, set a passcode first (`-e DAEDALUS_PASSCODE=…`), then publish the port with `-p 4790:4790`. A bind mount in place of the named volume must be writable by uid 1000.
 
 The image has no time zone set, so the server's clock times (scheduled backups, the daily cleanup) are UTC unless you pass `-e TZ=Europe/Amsterdam` or another IANA name. See [Time zone](configuration.md#time-zone).
 
@@ -101,7 +101,7 @@ Logs: `docker logs daedalus`. Health: `docker inspect --format '{{.State.Health.
 - port `127.0.0.1:4790:4790`;
 - the named volume `daedalus-data` on `/data`. Compose prefixes volume names with the project name, which defaults to the compose file's directory, so `docker volume ls` lists it as `deploy_daedalus-data`;
 - `restart: unless-stopped`;
-- a commented `environment:` block with `DAEDALUS_PASSCODE`, `TZ`, `TRUST_PROXY` and `PORT`.
+- a commented `environment:` block with `DAEDALUS_PASSCODE`, `DAEDALUS_HOSTS`, `TZ`, `TRUST_PROXY` and `PORT`.
 
 ```bash
 docker compose -f deploy/compose.yaml up -d      # pull if needed, then start
