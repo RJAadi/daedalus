@@ -420,8 +420,9 @@
     opacity: 1;
   }
 
+  /* Seven and a half rows: the half row at the foot shows the list goes on */
   .lm-list {
-    max-height: 288px;
+    max-height: calc(7.5 * 40px);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -498,6 +499,10 @@
   @media (pointer: coarse) {
     .mi {
       height: 48px;
+    }
+
+    .lm-list {
+      max-height: calc(7.5 * 48px);
     }
   }
 </style>
