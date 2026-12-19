@@ -250,6 +250,7 @@
   bind:this={panel}
   class="search-view"
   role="dialog"
+  data-enter
   aria-modal="true"
   aria-label="Search"
   tabindex="-1"

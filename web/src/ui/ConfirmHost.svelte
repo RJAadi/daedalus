@@ -9,7 +9,6 @@
   import RichText from './RichText.svelte';
   import { confirms } from './confirm.svelte.ts';
 
-  let { reduced = false }: { reduced?: boolean } = $props();
 </script>
 
 {#each confirms.current ? [confirms.current] : [] as req (req.id)}
@@ -18,7 +17,6 @@
     labelledby="confirm-title-{req.id}"
     describedby={[req.message && `confirm-text-${req.id}`, req.note && `confirm-note-${req.id}`].filter(Boolean).join(' ') || undefined}
     width={420}
-    {reduced}
     onclose={() => req.answer(false)}
   >
     <h2 id="confirm-title-{req.id}">{req.title}</h2>

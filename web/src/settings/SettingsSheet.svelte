@@ -8,6 +8,7 @@
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { motion } from '../motion/motion.svelte.ts';
   import { cubicBezier, decelerateEase } from '../motion/tokens.ts';
   import Icon from '../ui/Icon.svelte';
   import IconButton from '../ui/IconButton.svelte';
@@ -25,6 +26,7 @@
     open: boolean;
     /** The section shown (kept while the sheet is closed, so it opens where it was). */
     section: SectionId;
+    /** Motion reduced: the sheet fades in and out rather than sliding (with motion off, it shows and goes at once). */
     reduced?: boolean;
     /** The Settings button, which focus goes back to. */
     returnFocus?: HTMLElement | null;
@@ -44,19 +46,25 @@
 
   const accelerate = cubicBezier(0.3, 0, 0.8, 0.15);
 
+  /** With motion off: no transition at all. */
+  const STILL = { duration: 0 };
+
   function slideIn(_node: Element) {
+    if (motion.off) return STILL;
     return reduced
       ? { duration: 150, css: (t: number) => `opacity: ${t}` }
       : { duration: 450, easing: decelerateEase, css: (_t: number, u: number) => `transform: translateX(${u * 100}%)` };
   }
 
   function slideOut(_node: Element) {
+    if (motion.off) return STILL;
     return reduced
       ? { duration: 150, css: (t: number) => `opacity: ${t}` }
       : { duration: 200, easing: accelerate, css: (_t: number, u: number) => `transform: translateX(${u * 100}%)` };
   }
 
   function fade(_node: Element, { duration }: { duration: number }) {
+    if (motion.off) return STILL;
     return { duration: reduced ? 150 : duration, css: (t: number) => `opacity: ${t}` };
   }
 

@@ -122,7 +122,6 @@
   import { api, ApiError } from '../lib/api.ts';
   import { isMac } from '../lib/keyboard.ts';
   import { app } from '../lib/state.svelte.ts';
-  import { motion } from '../motion/motion.svelte.ts';
   import { saver } from '../sync/saver.svelte.ts';
   import FormatBar from '../editor/FormatBar.svelte';
   import FindBar from '../search/FindBar.svelte';
@@ -751,7 +750,7 @@
   </div>
 </div>
 
-<FormatBar editor={formatEditor} bounds={scroller} reduced={motion.reduced} />
+<FormatBar editor={formatEditor} bounds={scroller} />
 
 <FindBar bind:this={findBar} {model} {editors} {scroller} onfocuspage={focusPage} />
 
@@ -760,7 +759,6 @@
     <DiagramEditor
       id={session.id}
       mode={editorMode()}
-      reduced={motion.reduced}
       oninsert={(meta) => {
         diagrams.set(meta);
         session.insert(meta.id);
@@ -782,7 +780,6 @@
     at={menu?.at ?? null}
     entries={menuEntries}
     label="Box options"
-    reduced={motion.reduced}
     returnFocus={menuReturn}
     onclose={() => (menu = null)}
   />

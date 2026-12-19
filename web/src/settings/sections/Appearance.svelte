@@ -147,7 +147,7 @@
   <div class="st-group">
     <span class="st-label">
       <span class="st-cap">Motion</span>
-      <span class="st-hint">“Same as the system” follows the system’s reduce-motion setting.</span>
+      <span class="st-hint">With reduced motion, brief fades stay and nothing moves; with motion off, every change is instant. By default this follows the system’s reduce-motion setting.</span>
     </span>
     <Segmented
       label="Motion"

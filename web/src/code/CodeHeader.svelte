@@ -42,7 +42,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { LANGUAGES } from '@daedalus/shared';
-  import { motion } from '../motion/motion.svelte.ts';
   import Icon from '../ui/Icon.svelte';
   import { languageLabel, languageMatches } from './languages.ts';
 
@@ -197,8 +196,8 @@
       bind:this={menu}
       use:portal
       class="menu lang-menu"
-      class:reduced={motion.reduced}
       role="menu"
+      data-enter
       tabindex="-1"
       aria-label="Language"
       style:left="{pos.left}px"
@@ -374,10 +373,6 @@
     outline: 0;
     --md-sys-color-primary: var(--primary-raised);
     animation: menu-in var(--dur-short4) var(--ease-emphasized-decel);
-  }
-
-  .menu.reduced {
-    animation-duration: 1ms;
   }
 
   @keyframes menu-in {

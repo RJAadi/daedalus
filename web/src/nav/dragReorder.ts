@@ -61,8 +61,8 @@ export interface DragReorderOptions {
   onSpring?: (target: HTMLElement) => void;
   onStart?: (id: Id) => void;
   onEnd?: () => void;
-  /** No movement but the pointer's: the ghost and line jump rather than glide. */
-  reduced?: () => boolean;
+  /** Motion off: the dropped copy goes at once rather than fading out. */
+  still?: () => boolean;
   /** Presses that don't start a drag (default: buttons, fields and `[data-no-drag]`). */
   ignore?: string;
   /** Where the line starts at depth 0, from the list's left edge (default 32 px: the pages' text column). */
@@ -357,7 +357,7 @@ export function dragReorder(listEl: HTMLElement, initial: DragReorderOptions) {
     opts.onEnd?.();
 
     d.line.remove();
-    if (opts.reduced?.()) {
+    if (opts.still?.()) {
       d.layer.remove();
       return;
     }

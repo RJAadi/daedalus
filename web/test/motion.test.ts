@@ -1,14 +1,17 @@
 /**
  * Settings → Motion is one switch for the whole page: `data-motion`
- * on <html> for the CSS, `motion.reduced` for scripts. "full" animates even
- * when the OS asks for reduced motion, "reduced" (and "off") stills it, and
- * "system" follows the OS media query as it changes.
+ * on <html> for the CSS, `motion.reduced` and `motion.off` for scripts.
+ * "full" animates even when the OS asks for reduced motion; "reduced" keeps
+ * short fades (150 ms at most) and drops movement and scaling; "off" is
+ * instant; "system" follows the OS media query as it changes (reduce means
+ * "reduced").
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { applyMotion, motion } from '../src/motion/motion.svelte.ts';
+import { motionLevel } from '../src/motion/tokens.ts';
 import { followAppearance } from '../src/theme/live.svelte.ts';
 import { AppState } from '../src/lib/state.svelte.ts';
 import { DEFAULT_SETTINGS } from '@daedalus/shared';
@@ -45,15 +48,22 @@ describe('one Motion switch for the page', () => {
   it('"full" animates even when the OS asks for reduced motion', () => {
     os.set(true);
     applyMotion('full');
-    expect([root(), motion.reduced]).toEqual(['full', false]);
+    expect([root(), motion.reduced, motion.off]).toEqual(['full', false, false]);
   });
 
-  it('"reduced" and "off" still the page even when the OS asks for nothing', () => {
+  it('"reduced" and "off" are two different things, whatever the OS asks', () => {
     os.set(false);
     applyMotion('reduced');
-    expect([root(), motion.reduced]).toEqual(['reduced', true]);
+    expect([root(), motion.reduced, motion.off]).toEqual(['reduced', true, false]);
     applyMotion('off');
-    expect([root(), motion.reduced]).toEqual(['reduced', true]);
+    expect([root(), motion.reduced, motion.off]).toEqual(['off', true, true]);
+    os.set(true);
+    expect([root(), motion.reduced, motion.off]).toEqual(['off', true, true]);
+  });
+
+  it('each setting has its own level', () => {
+    expect((['system', 'full', 'reduced', 'off'] as const).map((s) => motionLevel(s, false))).toEqual(['full', 'full', 'reduced', 'off']);
+    expect((['system', 'full', 'reduced', 'off'] as const).map((s) => motionLevel(s, true))).toEqual(['reduced', 'full', 'reduced', 'off']);
   });
 
   it('"system" follows the OS, and keeps following it as it changes', () => {
@@ -127,9 +137,45 @@ describe('nothing reads the OS media query on its own', () => {
       readFileSync(path, 'utf8')
         .split('\n')
         .forEach((line, i) => {
-          if (/\[data-motion=/.test(line) && !/:root\[data-motion='reduced'\]/.test(line)) loose.push(`${rel}:${i + 1}`);
+          if (/\[data-motion=/.test(line) && !/:root\[data-motion='(reduced|off)'\]/.test(line)) loose.push(`${rel}:${i + 1}`);
         });
     }
     expect(loose).toEqual([]);
+  });
+});
+
+describe('what each level does to the CSS (app.css)', () => {
+  const css = readFileSync(join(__dirname, '../src/app.css'), 'utf8');
+  /** The declarations of the first rule whose selector starts with `selector`. */
+  const rule = (selector: string) => {
+    const at = css.indexOf(`${selector} {`) >= 0 ? css.indexOf(`${selector} {`) : css.indexOf(`${selector},`);
+    expect(at, selector).toBeGreaterThanOrEqual(0);
+    const open = css.indexOf('{', at);
+    return css.slice(open + 1, css.indexOf('}', open));
+  };
+  const ms = (value: string) => (value.trim().endsWith('ms') ? parseFloat(value) : parseFloat(value) * 1000);
+  const tokens = (body: string) => Object.fromEntries([...body.matchAll(/(--dur-[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], ms(m[2])]));
+
+  it('reduced: every duration token is 150 ms at most, and only fades and colour changes run', () => {
+    const full = tokens(rule(':root'));
+    const reduced = tokens(rule(":root[data-motion='reduced']"));
+    expect(Object.keys(full).length).toBeGreaterThan(0);
+    // What the reduced root sets, else the token as it is
+    for (const name of Object.keys(full)) expect(reduced[name] ?? full[name], name).toBeLessThanOrEqual(150);
+    const everything = rule(":root[data-motion='reduced'] *");
+    const properties = /transition-property:\s*([^;!]+)/.exec(everything)?.[1].split(',').map((p) => p.trim()) ?? [];
+    expect(properties).toContain('opacity');
+    for (const moving of ['all', 'transform', 'translate', 'scale', 'rotate', 'grid-template-columns', 'width', 'height', 'top', 'left', 'border-radius', 'clip-path'])
+      expect(properties, moving).not.toContain(moving);
+    // Keyframe animations move or scale: they end at once, and what comes in with a fade fades instead
+    expect(everything).toMatch(/animation-duration:\s*1ms\s*!important/);
+    expect(rule(":root[data-motion='reduced'] [data-enter]")).toMatch(/animation:\s*fade-in\s+var\(--dur-fade\)/);
+    expect(tokens(rule(':root'))['--dur-fade']).toBeLessThanOrEqual(150);
+  });
+
+  it('off: nothing moves or fades', () => {
+    const off = rule(":root[data-motion='off'] *");
+    expect(off).toMatch(/animation-duration:\s*1ms\s*!important/);
+    expect(off).toMatch(/transition-duration:\s*1ms\s*!important/);
   });
 });

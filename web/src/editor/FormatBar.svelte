@@ -57,10 +57,9 @@
     editor: BoxEditorHandle | null;
     /** The sheet's scrolling view: the bar stays inside it. */
     bounds: HTMLElement | null;
-    reduced?: boolean;
   }
 
-  let { editor, bounds, reduced = false }: Props = $props();
+  let { editor, bounds }: Props = $props();
 
   const mac = isMac();
   const { marks } = schema;
@@ -505,8 +504,8 @@
         class="fmt"
         class:is-off={pos.off}
         class:is-below={pos.below}
-        class:reduced
         role="toolbar"
+        data-enter
         aria-label="Format"
         aria-orientation="horizontal"
         style:left="{pos.left}px"
@@ -574,8 +573,8 @@
       <div
         bind:this={palette}
         class="fmt fmt-colours"
-        class:reduced
         role="toolbar"
+        data-enter
         aria-label="Highlight"
         style:left="{palettePos.left}px"
         style:top="{palettePos.top}px"
@@ -639,7 +638,6 @@
     anchor={headingButton}
     entries={headingEntries}
     label="Heading"
-    {reduced}
     returnFocus={viaKeys ? headingButton : (editor?.view.dom ?? null)}
     onclose={() => (popup = null)}
   />
@@ -674,10 +672,6 @@
 
   .fmt.is-off {
     visibility: hidden;
-  }
-
-  .fmt.reduced {
-    animation: none;
   }
 
   @keyframes fmt-in {

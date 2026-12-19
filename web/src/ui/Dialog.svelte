@@ -16,7 +16,6 @@
     describedby?: string;
     /** `alertdialog` for a question that needs an answer, such as a confirm. */
     role?: 'dialog' | 'alertdialog';
-    reduced?: boolean;
     /** The box's width; it never grows past the window. */
     width?: number;
     /** The whole window but its 24 px margin, with nothing around the content (the diagram editor). */
@@ -25,7 +24,7 @@
     children: Snippet;
   }
 
-  let { label, labelledby, describedby, role = 'dialog', reduced = false, width = 420, fill = false, onclose, children }: Props = $props();
+  let { label, labelledby, describedby, role = 'dialog', width = 420, fill = false, onclose, children }: Props = $props();
 
   const CONTROLS =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -68,12 +67,13 @@
 
 <!-- The hidden placeholder keeps this component's place while the dialog lives at the end of <body> -->
 <div class="portal-home" hidden>
-  <div class="dialog" class:reduced use:portal>
-    <div class="dialog-scrim" role="presentation" onclick={onclose}></div>
+  <div class="dialog" use:portal>
+    <div class="dialog-scrim" role="presentation" data-enter onclick={onclose}></div>
     <div
       bind:this={box}
       class="dialog-box"
       class:is-fill={fill}
+      data-enter
       {role}
       aria-modal="true"
       aria-label={label}
@@ -126,11 +126,6 @@
     padding: 0;
     overflow: hidden;
     border-radius: var(--shape-lg);
-  }
-
-  .reduced .dialog-scrim,
-  .reduced .dialog-box {
-    animation-duration: 1ms;
   }
 
   @keyframes dialog-fade {

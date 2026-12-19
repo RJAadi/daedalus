@@ -14,7 +14,6 @@ import { mount, unmount } from 'svelte';
 import type { Id } from '@daedalus/shared';
 import Figure, { FigureState } from '../editor/Figure.svelte';
 import { api } from '../lib/api.ts';
-import { motion } from '../motion/motion.svelte.ts';
 import Viewer from './Viewer.svelte';
 
 /** An image's name when it has none of its own. */
@@ -62,7 +61,7 @@ export class ImageView implements NodeView {
     if (this.viewer) return;
     this.viewer = mount(Viewer, {
       target: document.body,
-      props: { src: this.figure.src, alt: this.figure.alt, reduced: motion.reduced, onclose: () => this.close() },
+      props: { src: this.figure.src, alt: this.figure.alt, onclose: () => this.close() },
     });
   }
 

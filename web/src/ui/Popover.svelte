@@ -116,6 +116,7 @@
     class:menu
     class:end={align === 'end'}
     role="dialog"
+    data-enter
     aria-label={label}
     tabindex="-1"
     style:left="{pos.left}px"
@@ -165,7 +166,4 @@
     }
   }
 
-  :global(:root[data-motion='reduced']) .pop {
-    animation-duration: 1ms;
-  }
 </style>

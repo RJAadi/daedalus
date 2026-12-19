@@ -17,11 +17,10 @@
     src: string;
     /** The image's name (its alt text). */
     alt: string;
-    reduced?: boolean;
     onclose: () => void;
   }
 
-  let { src, alt, reduced = false, onclose }: Props = $props();
+  let { src, alt, onclose }: Props = $props();
 
   /** The room kept around the image on the stage. */
   const MARGIN = 24;
@@ -64,7 +63,7 @@
   }
 </script>
 
-<Dialog label={alt} fill {reduced} {onclose}>
+<Dialog label={alt} fill {onclose}>
   <div class="iv">
     <div class="iv-bar">
       <p class="iv-name">{alt}</p>

@@ -80,13 +80,19 @@ export const standardEase = cubicBezier(0.2, 0, 0, 1);
 export const decelerateEase = cubicBezier(0.05, 0.7, 0.1, 1);
 
 /**
- * Whether motion should be reduced: Settings → Motion wins, and "system"
- * follows the OS setting (`osPrefersReduced`). The page applies it once, in
- * motion.svelte.ts.
+ * How much the page moves: "full" animates; "reduced" keeps short fades (150 ms
+ * at most) and drops movement and scaling; "off" changes at once.
  */
-export function reducedMotion(setting: Settings['display']['motion'], osPrefersReduced: boolean): boolean {
-  if (setting === 'system') return osPrefersReduced;
-  return setting === 'reduced' || setting === 'off';
+export type MotionLevel = 'full' | 'reduced' | 'off';
+
+/**
+ * The level for a Settings → Motion choice: the setting wins, and "system"
+ * follows the OS setting (`osPrefersReduced` means "reduced"). The page
+ * applies it once, in motion.svelte.ts.
+ */
+export function motionLevel(setting: Settings['display']['motion'], osPrefersReduced: boolean): MotionLevel {
+  if (setting === 'system') return osPrefersReduced ? 'reduced' : 'full';
+  return setting;
 }
 
 /**

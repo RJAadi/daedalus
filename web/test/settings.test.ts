@@ -168,7 +168,7 @@ describe('the Settings sheet', () => {
   });
 
   it('leaves the focus alone when a confirm dialog is open above it', async () => {
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     void confirms.ask({ title: 'Empty trash?', confirmLabel: 'Empty trash', danger: true });
     const dialog = await question('Empty trash?');
     const cancel = screen.getByRole('button', { name: 'Cancel' });
@@ -249,7 +249,7 @@ describe('Security', () => {
 
   it('removing the passcode and signing out everywhere ask first, and do nothing on Cancel', async () => {
     app.load(bootstrap({ auth: { required: true, exposedWithoutPasscode: false } }));
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     render(Security);
 
     await fireEvent.input(screen.getByLabelText('Current passcode'), { target: { value: 'old one' } });
@@ -274,7 +274,7 @@ describe('Security', () => {
 
 describe('Backup & restore', () => {
   it('deleting a backup asks first; Delete backup deletes it', async () => {
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     render(Backup);
     const del = await waitFor(() => screen.getByRole('button', { name: /Delete daedalus-20261218-030000\.zip|^Delete$/ }));
     await fireEvent.click(del);
@@ -291,7 +291,7 @@ describe('Backup & restore', () => {
 
   it('restoring from a file asks first; Restore sends it and the sheet is told', async () => {
     const onrestored = vi.fn();
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     const { container } = render(Backup, { props: { onrestored } });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.accept).toContain('.zip');
@@ -324,7 +324,7 @@ describe('before a restore, this tab’s changes go first', () => {
     let saved!: () => void;
     const flush = vi.spyOn(saver, 'flush').mockReturnValue(new Promise<void>((resolve) => (saved = resolve)));
     vi.spyOn(saver, 'hasAnyPending').mockReturnValue(false);
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     const { container } = render(Backup);
     await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [zip()] } });
     expect(flush).toHaveBeenCalledOnce();
@@ -341,7 +341,7 @@ describe('before a restore, this tab’s changes go first', () => {
   it('says so when some can’t be saved (offline, refused, or still going after 10 s): the restore replaces them too', async () => {
     vi.spyOn(saver, 'flush').mockResolvedValue();
     vi.spyOn(saver, 'hasAnyPending').mockReturnValue(true);
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     const { container } = render(Backup);
     await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [zip()] } });
     const dialog = await question('Restore from this file?');

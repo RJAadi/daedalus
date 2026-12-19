@@ -387,7 +387,6 @@
     {status}
     persistent={saver.persistent}
     passcode={app.auth.required}
-    {reduced}
     ontogglerail={toggleRail}
     onhome={() => router.go({ name: 'home' })}
     {searching}
@@ -404,7 +403,6 @@
       mode={prefs.navMode}
       widths={prefs.navWidths}
       collapsed={prefs.collapsedPages}
-      {reduced}
       oncollapse={collapse}
       onresize={resize}
       onexpand={() => setNavMode('full')}
@@ -474,7 +472,7 @@
 
   {#if pageMenu && page}
     <!-- Read through ?. : the menu's props are read once more while it closes, after it is gone here -->
-    <Menu anchor={pageMenuButton ?? null} entries={pageMenu ?? []} label="Page options" {reduced} onclose={() => (pageMenu = null)} />
+    <Menu anchor={pageMenuButton ?? null} entries={pageMenu ?? []} label="Page options" onclose={() => (pageMenu = null)} />
   {/if}
 
   {#if searching}
@@ -491,7 +489,7 @@
   <div class="loading" aria-busy="true"></div>
 {/if}
 
-<ConfirmHost {reduced} />
+<ConfirmHost />
 <Snackbar />
 <Tooltip />
 

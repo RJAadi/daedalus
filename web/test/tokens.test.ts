@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cubicBezier, easing, standardEase, reducedMotion } from '../src/motion/tokens.ts';
+import { cubicBezier, easing, standardEase, motionLevel } from '../src/motion/tokens.ts';
 
 describe('cubicBezier', () => {
   it('starts at 0 and ends at 1', () => {
@@ -29,15 +29,15 @@ describe('cubicBezier', () => {
   });
 });
 
-describe('reducedMotion', () => {
-  it('follows the OS when the setting is "system"', () => {
-    expect(reducedMotion('system', true)).toBe(true);
-    expect(reducedMotion('system', false)).toBe(false);
+describe('motionLevel', () => {
+  it('follows the OS when the setting is "system" (reduce means "reduced")', () => {
+    expect(motionLevel('system', true)).toBe('reduced');
+    expect(motionLevel('system', false)).toBe('full');
   });
 
   it('lets the setting override the OS', () => {
-    expect(reducedMotion('full', true)).toBe(false);
-    expect(reducedMotion('reduced', false)).toBe(true);
-    expect(reducedMotion('off', false)).toBe(true);
+    expect(motionLevel('full', true)).toBe('full');
+    expect(motionLevel('reduced', false)).toBe('reduced');
+    expect(motionLevel('off', false)).toBe('off');
   });
 });

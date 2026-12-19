@@ -58,7 +58,7 @@ describe('the dialog', () => {
 
 describe('the confirm dialog', () => {
   it('asks with Cancel focused, so a stray Enter or Delete can’t confirm; Escape counts as Cancel', async () => {
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     const asked = confirm({ title: 'Empty the Trash?', message: [{ strong: '4 items' }, ' are deleted for good.'], confirmLabel: 'Empty Trash', danger: true });
     await tick();
     const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
@@ -77,7 +77,7 @@ describe('the confirm dialog', () => {
   });
 
   it('answers yes from its confirm button', async () => {
-    render(ConfirmHost, { props: { reduced: true } });
+    render(ConfirmHost);
     const asked = confirm({ title: 'Empty the Trash?', confirmLabel: 'Empty Trash', danger: true });
     await tick();
     const yes = Array.from(document.querySelectorAll('[role="alertdialog"] button')).find((b) => b.textContent?.trim() === 'Empty Trash')!;

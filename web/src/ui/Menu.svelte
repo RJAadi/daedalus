@@ -87,7 +87,6 @@
     at?: { x: number; y: number } | null;
     entries: MenuEntry[];
     label: string;
-    reduced?: boolean;
     /** Focus the first (or checked) item on open, as for the keyboard; otherwise the menu itself takes focus. */
     focusFirst?: boolean;
     /** Where focus goes back to after Escape or a choice; the anchor when not set. */
@@ -102,7 +101,6 @@
     at = null,
     entries,
     label,
-    reduced = false,
     focusFirst = true,
     returnFocus = null,
     onclose,
@@ -303,8 +301,8 @@
     bind:this={menu}
     use:portal
     class="menu"
-    class:reduced
     role="menu"
+    data-enter
     tabindex="-1"
     aria-label={label}
     data-menu-tree={tree}
@@ -364,7 +362,6 @@
       anchor={sub.item}
       entries={subEntry.submenu ?? []}
       label={subEntry.label}
-      {reduced}
       parent={{ tree, level: level + 1, closeAll }}
       onclose={() => closeSub(true)}
     />
@@ -388,10 +385,6 @@
     /* Primary text that reads at AA on this lighter surface (theme/roles.ts raisedPrimary) */
     --md-sys-color-primary: var(--primary-raised);
     animation: menu-in var(--dur-short4) var(--ease-emphasized-decel);
-  }
-
-  .menu.reduced {
-    animation-duration: 1ms;
   }
 
   @keyframes menu-in {

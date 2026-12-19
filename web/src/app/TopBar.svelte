@@ -21,7 +21,6 @@
     persistent: boolean;
     /** A passcode is set: the session menu shows. */
     passcode: boolean;
-    reduced?: boolean;
     /** The menu button: the notebooks drawer collapses to a rail and opens again (hidden navigation shows). */
     ontogglerail: () => void;
     onhome: () => void;
@@ -40,7 +39,6 @@
     status,
     persistent,
     passcode,
-    reduced = false,
     ontogglerail,
     onhome,
     searching = false,
@@ -113,7 +111,7 @@
 </header>
 
 {#if sessionOpen && sessionEl}
-  <Menu anchor={sessionEl} entries={sessionEntries} label="Session" {reduced} onclose={() => (sessionOpen = false)} />
+  <Menu anchor={sessionEl} entries={sessionEntries} label="Session" onclose={() => (sessionOpen = false)} />
 {/if}
 
 <style>

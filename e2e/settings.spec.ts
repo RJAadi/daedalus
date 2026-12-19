@@ -114,6 +114,51 @@ test('theme and mode switch', async ({ page, api }) => {
   await expect.poll(() => mode(page)).toBe('dark');
 });
 
+test('Motion: Full animates, Reduced only fades (150 ms at most), Off is instant', async ({ page, api }) => {
+  await openApp(page);
+  /** What a menu does as it opens, and what the snackbar's transition is (its slide and its fade). */
+  const measure = async () => {
+    await page.getByRole('button', { name: 'Hide navigation' }).focus();
+    const more = page.getByRole('main').getByRole('button', { name: 'Page options' });
+    await more.click();
+    const menu = page.getByRole('menu', { name: 'Page options' });
+    await expect(menu).toBeVisible();
+    const opening = await menu.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { name: s.animationName, ms: parseFloat(s.animationDuration) * 1000 };
+    });
+    await page.keyboard.press('Escape');
+    const snackbar = await page.locator('.snackbar').evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { props: s.transitionProperty.split(', '), ms: Math.max(...s.transitionDuration.split(', ').map((d) => parseFloat(d) * 1000)) };
+    });
+    return { opening, snackbar };
+  };
+
+  await api.patchSettings({ display: { motion: 'full' } });
+  await expect.poll(() => root(page, 'motion')).toBe('full');
+  const full = await measure();
+  // Svelte scopes a component's keyframes: the name ends with the one in its style
+  expect(full.opening.name).toMatch(/menu-in$/);
+  expect(full.opening.ms).toBe(200);
+  expect(full.snackbar.props).toContain('transform');
+  expect(full.snackbar.ms).toBe(300);
+
+  await api.patchSettings({ display: { motion: 'reduced' } });
+  await expect.poll(() => root(page, 'motion')).toBe('reduced');
+  const reduced = await measure();
+  expect(reduced.opening).toEqual({ name: 'fade-in', ms: 150 });
+  expect(reduced.snackbar.props).not.toContain('transform');
+  expect(reduced.snackbar.props).toContain('opacity');
+  expect(reduced.snackbar.ms).toBeLessThanOrEqual(150);
+
+  await api.patchSettings({ display: { motion: 'off' } });
+  await expect.poll(() => root(page, 'motion')).toBe('off');
+  const off = await measure();
+  expect(off.opening.ms).toBeLessThanOrEqual(1);
+  expect(off.snackbar.ms).toBeLessThanOrEqual(1);
+});
+
 test('snap off is honoured on drag', async ({ page, api }) => {
   const { page: p, ids } = await openPage(page, api, 'Snapping', [{ x: 16, y: 16, text: 'Drag me by the grip' }]);
   await openSettings(page, 'Editor');

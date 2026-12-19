@@ -18,6 +18,7 @@
   import type { NavMode, NavWidths } from '../lib/prefs.ts';
   import { router } from '../lib/router.svelte.ts';
   import { app } from '../lib/state.svelte.ts';
+  import { motion } from '../motion/motion.svelte.ts';
   import type { RowMenuAt } from '../types.ts';
   import Menu, { type MenuEntry } from '../ui/Menu.svelte';
   import SwatchPicker from '../ui/SwatchPicker.svelte';
@@ -49,7 +50,6 @@
     widths: NavWidths;
     /** Pages whose subpages are folded away. */
     collapsed: Id[];
-    reduced?: boolean;
     oncollapse: (collapsed: Id[]) => void;
     onresize: (key: keyof NavWidths, width: number, save: boolean) => void;
     /** Open the drawer from the rail, to name a notebook in it. */
@@ -60,7 +60,7 @@
     ontrash?: () => void;
   }
 
-  let { mode, widths, collapsed, reduced = false, oncollapse, onresize, onexpand, trashCount = 0, trashOpen = false, ontrash }: Props = $props();
+  let { mode, widths, collapsed, oncollapse, onresize, onexpand, trashCount = 0, trashOpen = false, ontrash }: Props = $props();
 
   // ---- What the lists show ----
 
@@ -249,13 +249,13 @@
       dragFrom = null;
       peek = null;
     },
-    reduced: () => reduced,
+    still: () => motion.off,
   };
 
   // ---- Notebook and section reorder ----
 
   /** These lists have no levels (a step sideways means nothing); a press on a row's button drags it, one on its more button doesn't. */
-  const flat = { ignore: 'input, textarea, .row-more, [data-no-drag]', reduced: () => reduced };
+  const flat = { ignore: 'input, textarea, .row-more, [data-no-drag]', still: () => motion.off };
 
   function reorder(kind: ListKind, row: ListRow, after: Id | null) {
     if (!isSameSpot(act.siblingsOf(kind, row), row.id, after)) void act.reorder(kind, row, after);
@@ -414,7 +414,6 @@
     entries={menu?.entries ?? []}
     label={menu?.label ?? ''}
     returnFocus={menu?.row ?? null}
-    {reduced}
     onclose={() => (menu = null)}
   />
 {/if}
@@ -435,7 +434,6 @@
     subpages={moving ? subtreeIds(app.pagesOf(moving.sectionId), moving.id).length - 1 : 0}
     notebooks={app.notebookList}
     sectionsOf={(id) => app.sectionsOf(id)}
-    {reduced}
     onmove={(sectionId) => {
       const page = moving;
       moving = null;

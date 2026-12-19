@@ -15,12 +15,11 @@
     subpages: number;
     notebooks: Notebook[];
     sectionsOf: (notebookId: Id) => Section[];
-    reduced?: boolean;
     onmove: (sectionId: Id) => void;
     onclose: () => void;
   }
 
-  let { page: given, subpages, notebooks, sectionsOf, reduced = false, onmove, onclose }: Props = $props();
+  let { page: given, subpages, notebooks, sectionsOf, onmove, onclose }: Props = $props();
 
   // The page as the dialog opened for it: it stays the same while the dialog closes
   const page = untrack(() => given);
@@ -35,7 +34,7 @@
   }
 </script>
 
-<Dialog labelledby="move-title-{uid}" describedby="move-text-{uid}" width={400} {reduced} {onclose}>
+<Dialog labelledby="move-title-{uid}" describedby="move-text-{uid}" width={400} {onclose}>
   <form class="move" onsubmit={submit}>
     <h2 id="move-title-{uid}">Move to…</h2>
     <p id="move-text-{uid}">

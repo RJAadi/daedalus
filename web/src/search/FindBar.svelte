@@ -242,7 +242,7 @@
 
 {#if isOpen}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={root} class="find-bar" role="search" aria-label="Find on page" onkeydown={keydown}>
+  <div bind:this={root} class="find-bar" role="search" aria-label="Find on page" data-enter onkeydown={keydown}>
     <Icon name="search" size={20} />
     <input
       bind:this={input}

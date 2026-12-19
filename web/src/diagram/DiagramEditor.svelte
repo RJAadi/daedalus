@@ -48,7 +48,6 @@
     /** The diagram to edit; null makes a new one. */
     id: Id | null;
     mode: EditorMode;
-    reduced?: boolean;
     /** A new diagram's first save went through: put it in the page. */
     oninsert: (meta: DiagramMeta) => void;
     /** A save met a newer version of `original`: what was edited here is now the diagram `copy`. */
@@ -65,7 +64,7 @@
     ondiscarded?: () => void;
   }
 
-  let { id, mode, reduced = false, oninsert, onconflict, onsaved, onclose, local, ondiscarded }: Props = $props();
+  let { id, mode, oninsert, onconflict, onsaved, onclose, local, ondiscarded }: Props = $props();
 
   /** How often the protocol's clock is checked. */
   const TICK_MS = 250;
@@ -390,7 +389,7 @@
   });
 </script>
 
-<Dialog label="Diagram editor" fill {reduced} onclose={requestClose}>
+<Dialog label="Diagram editor" fill onclose={requestClose}>
   <div class="de" data-mode={mode} aria-busy={phase === 'opening' || (phase === 'editing' && !ready)}>
     {#if phase === 'editing' || phase === 'discard'}
       {#key attempt}

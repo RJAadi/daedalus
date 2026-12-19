@@ -5,7 +5,7 @@
 </script>
 
 {#if open}
-  <Dialog labelledby="harness-title" reduced {onclose}>
+  <Dialog labelledby="harness-title" {onclose}>
     <h2 id="harness-title">Harness</h2>
     <button type="button">First</button>
     <button type="button" data-autofocus>Second</button>

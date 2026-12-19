@@ -22,7 +22,6 @@
 
 <script lang="ts">
   import Figure, { type FigureState } from '../editor/Figure.svelte';
-  import { motion } from '../motion/motion.svelte.ts';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import Menu, { type MenuEntry } from '../ui/Menu.svelte';
@@ -72,7 +71,7 @@
 </Figure>
 
 {#if menuOpen}
-  <Menu anchor={more ?? null} {entries} label="Diagram options" reduced={motion.reduced} onclose={() => (menuOpen = false)} />
+  <Menu anchor={more ?? null} {entries} label="Diagram options" onclose={() => (menuOpen = false)} />
 {/if}
 
 <style>
