@@ -121,7 +121,7 @@ Failed sign-ins are counted per client address (see [`TRUST_PROXY`](#trust_proxy
 
 ## Settings
 
-Settings opens from the Settings button (the gear) in the top bar, as a sheet from the right. Each change saves as it is made; there is no Save button. Escape, the close button or a click outside closes it.
+Settings opens from the Settings button (the gear) in the top bar, as a sheet from the right. It loads on first use; if that fails (the server unreachable, say), the snackbar says "Couldn’t open Settings. Reload the page to try again." with **Reload**, since the browser does not fetch a part of the app that failed to load again until the page reloads. Each change saves as it is made; there is no Save button. Escape, the close button or a click outside closes it.
 
 ### Appearance
 

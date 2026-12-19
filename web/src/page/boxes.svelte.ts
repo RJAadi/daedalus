@@ -94,6 +94,7 @@ export class PageBoxes {
     rekeyed: (from, to) => this.rekeyed(from, to),
     replaced: (from, copy) => this.whenLoaded(() => this.replaced(from, copy)),
     placeCopy: (original) => this.placeCopy(original),
+    keepRefused: (id) => this.whenLoaded(() => this.keepRefused(id)),
   };
 
   constructor(
@@ -418,12 +419,19 @@ export class PageBoxes {
     if (box) this.saver.copyBox(box, doc);
   }
 
-  /** Keep this copy: it stops being a conflict copy. */
+  /** Keep this copy: it stops being a conflict copy (until the server refuses it, `keepRefused`). */
   keep(id: Id): void {
     const box = this.boxes.get(id);
     if (!box?.conflictOf) return;
     this.boxes.set(id, { ...box, conflictOf: null });
     this.saver.keepCopy(box);
+  }
+
+  /** The server refused Keep: the box is a conflict copy again, of what the server still says. */
+  private keepRefused(id: Id): void {
+    const now = this.boxes.get(id);
+    const theirs = this.server.get(id);
+    if (now && theirs?.conflictOf && now.conflictOf === null) this.boxes.set(id, { ...now, conflictOf: theirs.conflictOf });
   }
 
   // ---- Geometry: drags, nudges, stacking ----

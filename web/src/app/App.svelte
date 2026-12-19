@@ -83,8 +83,18 @@
   let settingsButton = $state<HTMLButtonElement>();
   const trashView = $derived(router.route.name === 'trash');
 
+  /**
+   * Settings loads on first use. A load that fails says so and offers Reload: the browser keeps a module that
+   * failed to load as failed for the rest of the page's life, so only a reload fetches it again. Nothing is
+   * remembered here, so a browser that does fetch it again opens it on the next press.
+   */
   async function openSettings() {
-    SettingsSheet ??= (await import('../settings/SettingsSheet.svelte')).default;
+    try {
+      SettingsSheet ??= (await import('../settings/SettingsSheet.svelte')).default;
+    } catch {
+      snackbar.show({ text: 'Couldn’t open Settings. Reload the page to try again.', action: { label: 'Reload', run: () => location.reload() } });
+      return;
+    }
     settingsOpen = true;
   }
 

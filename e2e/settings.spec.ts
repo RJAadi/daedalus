@@ -82,6 +82,23 @@ async function newCodeBlock(page: PwPage, x: number, y: number) {
   return block;
 }
 
+test('Settings that can’t load says so, and opens after Reload', async ({ page }) => {
+  await openApp(page);
+  let refuse = true;
+  await page.route('**/assets/SettingsSheet-*.js', (route) => (refuse ? route.fulfill({ status: 503, body: '' }) : route.continue()));
+  const button = page.getByRole('banner').getByRole('button', { name: 'Settings' });
+  await button.click();
+  await expect(snackbar(page)).toContainText('Couldn’t open Settings. Reload the page to try again.');
+  await expect(sheet(page)).toHaveCount(0);
+
+  // The browser keeps the failed module as failed until the page loads again: Reload, then it opens
+  refuse = false;
+  await snackbar(page).getByRole('button', { name: 'Reload' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await button.click();
+  await expect(sheet(page)).toBeVisible();
+});
+
 test('theme and mode switch', async ({ page, api }) => {
   await openApp(page);
   await openSettings(page, 'Appearance');

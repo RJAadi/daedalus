@@ -75,7 +75,8 @@ export function loadLanguage(id: LanguageId, sample?: string): Promise<Extension
         return ext;
       },
       (err: unknown) => {
-        // Not loaded (offline mid-deploy, say): the block stays plain, and the next try loads it again
+        // Not loaded (offline mid-deploy, say): the block stays plain, and the next try asks again (a browser that
+        // keeps the failed module answers with the same failure until the page loads again)
         loading.delete(key);
         throw err;
       }

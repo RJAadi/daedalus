@@ -70,6 +70,7 @@ export const TOO_LARGE = 'This box is too large to save (5 MB limit).';
 export const REFUSED = 'This box couldn’t be saved.';
 export const TITLE_FAILED = 'Couldn’t save the title. Try again.';
 export const DATE_FAILED = 'Couldn’t change the page date. Try again.';
+export const KEEP_FAILED = 'Couldn’t keep this copy.';
 
 export type SaveState = 'saved' | 'saving' | 'offline' | 'unsaved';
 export type Refusal = 'too_large' | 'invalid';
@@ -204,6 +205,8 @@ export interface BoxSink {
   rekeyed(from: Id, to: Id): void;
   /** Where a conflict copy of this box goes (beside it as shown here); null leaves it to the saver. */
   placeCopy?(original: Box): Geometry | null;
+  /** The server refused Keep this copy: the box is still a conflict copy there. */
+  keepRefused?(id: Id): void;
 }
 
 /** What page writes need from the app's tree. */
@@ -1214,7 +1217,10 @@ export class Saver {
       if (this.entries.get(key) !== e) return false;
       if (isStatus(error, 404)) return this.lost(key, e);
       if (error instanceof ApiError && !mayPass(error) && error.status !== 401) {
+        // Refused for good: the mark comes back, and the snackbar says why it did
         e.keep = false;
+        this.each(e.pageId, (sink) => sink.keepRefused?.(e.id));
+        snackbar.show({ text: KEEP_FAILED });
         this.after(key, e);
         return true;
       }

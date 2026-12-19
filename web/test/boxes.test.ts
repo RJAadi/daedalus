@@ -643,6 +643,20 @@ describe('PageBoxes and the saver', () => {
     expect(saver.hasAnyPending()).toBe(false);
   });
 
+  it('a Keep the server refuses puts the mark back and says so', async () => {
+    const { snackbar } = await import('../src/ui/snackbar.svelte.ts');
+    snackbar.dismiss();
+    const model = await loaded(box('c', { conflictOf: 'a' }));
+    calls.keep.mockRejectedValue(new ApiError(409, { error: 'conflict' }));
+    model.keep('c');
+    expect(model.boxes.get('c')?.conflictOf).toBeNull();
+    await vi.waitFor(() => expect(calls.keep).toHaveBeenCalledWith('c'));
+    await settle();
+    expect(model.boxes.get('c')?.conflictOf).toBe('a');
+    expect(snackbar.message).toBe('Couldn’t keep this copy.');
+    expect(saver.hasAnyPending()).toBe(false);
+  });
+
   it('a page model let go is told nothing more', async () => {
     const model = await loaded(box('a'));
     model.close();

@@ -147,7 +147,7 @@ Line numbers are off by default. Each block turns them on or off from its langua
 
 ### Language
 
-Languages: Shell, PowerShell, JSON, YAML, Python, JavaScript, TypeScript, Go, SQL, Terraform (HCL), Dockerfile, XML/HTML, Markdown and Plain text. The language sets the highlighting and the default indentation; code is never run or checked.
+Languages: Shell, PowerShell, JSON, YAML, Python, JavaScript, TypeScript, Go, SQL, Terraform (HCL), Dockerfile, XML/HTML, Markdown and Plain text. The language sets the highlighting and the default indentation; code is never run or checked. Each language's highlighting loads when a block first needs it; if that fails, the code shows as plain text and the snackbar says so ("Couldn’t load Python highlighting. Reload the page to try again.").
 
 The language is detected when a block is made from a paste, and again after each later paste while it is still detected. The header then reads, for example, "Shell · detected". Detection tries these rules first:
 
@@ -238,7 +238,7 @@ There is no Save button. A box saves a moment after typing stops (600 ms) and wh
 
 Changes not yet confirmed by the server are kept in the browser's storage (IndexedDB), so a refresh, a closed tab or a server restart doesn't lose them; they are sent again on the next visit or reconnect. Where the browser can't keep them, a note above the page says so, and closing the tab with changes waiting asks first.
 
-Every open tab follows changes live. When two tabs edit the same box's text, the one that saves second doesn't overwrite the first: its box shows the saved text, and its own text goes into a **conflicting copy**, a new box placed 24 px to the right, with the chip "Conflicting copy · edited here at 14:02" and the buttons **Keep this copy** (it becomes an ordinary box) and **Delete copy**. Moving a box in one tab while typing in it in another is not a conflict. For titles, names, positions and order, the newer copy wins.
+Every open tab follows changes live. When two tabs edit the same box's text, the one that saves second doesn't overwrite the first: its box shows the saved text, and its own text goes into a **conflicting copy**, a new box placed 24 px to the right, with the chip "Conflicting copy · edited here at 14:02" and the buttons **Keep this copy** (it becomes an ordinary box; if the server refuses, the chip comes back and the snackbar says "Couldn’t keep this copy.") and **Delete copy**. Moving a box in one tab while typing in it in another is not a conflict. For titles, names, positions and order, the newer copy wins.
 
 A page sent to Trash in another tab stays open here with "This page is in Trash." and **Restore**; its boxes still save.
 

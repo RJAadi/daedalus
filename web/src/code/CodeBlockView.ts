@@ -51,7 +51,7 @@ import { cmExtensions, lineHeightFor, reconfigure } from './cmSetup.ts';
 import CodeHeader, { CodeHeaderState } from './CodeHeader.svelte';
 import { copyCode } from './copy.ts';
 import { detectIndent } from './indent.ts';
-import { loadedLanguage, loadLanguage, looksLikeHtml } from './languages.ts';
+import { languageLabel, loadedLanguage, loadLanguage, looksLikeHtml } from './languages.ts';
 
 /** What a code block needs from its box. */
 export interface CodeBlockHost {
@@ -378,8 +378,14 @@ export class CodeBlockView implements NodeView {
       this.language = key;
       cm.dispatch({ effects: reconfigure.language(ext) });
     };
+    // Not loaded (offline mid-deploy, say): the code stays plain, and the snackbar says so. The browser keeps a
+    // module that failed as failed until the page loads again, so the reload is what fetches it again.
+    const failed = () => {
+      if (this.destroyed || this.cm !== cm || this.node.attrs.language !== id) return;
+      this.host.notify(`Couldn’t load ${languageLabel(id)} highlighting. Reload the page to try again.`);
+    };
     if (ready) apply(ready);
-    else void loadLanguage(id, sample).then(apply, () => {});
+    else void loadLanguage(id, sample).then(apply, failed);
   }
 
   // ---- CodeMirror → ProseMirror ----
