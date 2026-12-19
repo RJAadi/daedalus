@@ -24,6 +24,9 @@
     a conflict copy rather than going over the newer one.
   - Exit (draw.io's, Escape, the scrim) with unsaved changes asks "Discard
     changes to this diagram?" (Discard / Keep editing), the app's confirm.
+    While a save is being written and nothing changed since, it doesn't ask:
+    the editor closes once the save is written (and stays open, saying so,
+    if it couldn't be).
   - No editor within 15 s: "The diagram editor didn't load." with Retry and
     Close; nothing is made or changed. The diagram itself not loaded: "This
     diagram was deleted." with Close only (404), else "Couldn't load the
@@ -212,7 +215,8 @@
           writeDraft(action.xml);
           break;
         case 'exit':
-          if (action.modified) void askDiscard();
+          if (action.writing) closeAfterWrite = true;
+          else if (action.modified) void askDiscard();
           else close();
           break;
         case 'failed':
@@ -275,7 +279,13 @@
         protocol?.saved(saved.mark);
         onsaved(meta);
         if (saved.exit) close();
+        else if (closeAfterWrite) {
+          // Changed again since it was left: it stays open; else it closes once the last save is written
+          if (protocol?.unsaved) closeAfterWrite = false;
+          else if (!protocol?.modified) close();
+        }
       } catch (error) {
+        closeAfterWrite = false;
         // Not saved: draw.io says so, and what this save held is the draft again (lost otherwise if the tab closes now)
         protocol?.saveFailed();
         writeDraft(saved.xml);
@@ -335,6 +345,9 @@
 
   // ---- Leaving ----
 
+  /** Left while a save was being written, nothing changed since: it closes once that save is written. */
+  let closeAfterWrite = false;
+
   function close() {
     if (closed) return;
     closed = true;
@@ -371,8 +384,10 @@
 
   /** Escape on the frame, or the scrim. Asked about a draft, it closes with the draft kept. */
   function requestClose() {
-    if (phase === 'editing' && protocol?.modified) void askDiscard();
-    else if (phase !== 'discard') close();
+    if (phase === 'editing' && protocol?.modified) {
+      if (protocol.unsaved) void askDiscard();
+      else closeAfterWrite = true;
+    } else if (phase !== 'discard') close();
   }
 
   onMount(() => {

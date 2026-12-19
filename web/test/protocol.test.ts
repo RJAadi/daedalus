@@ -188,6 +188,35 @@ describe('the draw.io protocol', () => {
     expect(restored.send({ event: 'exit', modified: false })).toEqual([{ type: 'exit', modified: true }]);
   });
 
+  it('exit while a save is being written, with nothing changed since: not a question, the host closes once it is written', () => {
+    const h = harness();
+    h.open();
+    h.send({ event: 'autosave', xml: EDITED });
+    h.send({ event: 'save', xml: EDITED });
+    const [saved] = h.send({ event: 'export', format: 'svg', data: svgDataUri(SVG), message: h.posted.at(-1)! });
+    expect(saved.type).toBe('saved');
+    // The write is on its way: still modified, but nothing beyond it
+    expect(h.protocol.modified).toBe(true);
+    expect(h.protocol.unsaved).toBe(false);
+    expect(h.send({ event: 'exit', modified: false })).toEqual([{ type: 'exit', modified: false, writing: true }]);
+
+    // A change after that save: a question again
+    h.send({ event: 'autosave', xml: XML });
+    expect(h.protocol.unsaved).toBe(true);
+    expect(h.send({ event: 'exit', modified: false })).toEqual([{ type: 'exit', modified: true }]);
+  });
+
+  it('a write that failed is unsaved again', () => {
+    const h = harness();
+    h.open();
+    h.send({ event: 'autosave', xml: EDITED });
+    h.send({ event: 'save', xml: EDITED });
+    h.send({ event: 'export', format: 'svg', data: svgDataUri(SVG), message: h.posted.at(-1)! });
+    h.protocol.saveFailed();
+    expect(h.protocol.unsaved).toBe(true);
+    expect(h.send({ event: 'exit', modified: false })).toEqual([{ type: 'exit', modified: true }]);
+  });
+
   it('exit while a save is exporting finishes the save, then exits', () => {
     const h = harness();
     h.open();

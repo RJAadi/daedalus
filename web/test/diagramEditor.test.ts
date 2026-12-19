@@ -11,6 +11,7 @@ import type { DiagramFull, DiagramMeta } from '@daedalus/shared';
 import { ApiError } from '../src/lib/api.ts';
 import { readLocalDraft } from '../src/diagram/localDraft.ts';
 import { formatDayTime } from '../src/lib/dates.ts';
+import { confirms } from '../src/ui/confirm.svelte.ts';
 
 const diagrams = vi.hoisted(() => ({
   get: vi.fn(),
@@ -138,6 +139,43 @@ describe('a diagram that can’t be opened', () => {
     buttons[1].click();
     await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
     expect(diagrams.get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('leaving while a save is being written', () => {
+  it('Exit with nothing changed since the save: no question; it closes once the save is written', async () => {
+    let written!: (meta: DiagramMeta) => void;
+    diagrams.get.mockResolvedValue(full('D1', 1));
+    diagrams.save.mockImplementation(() => new Promise<DiagramMeta>((resolve) => (written = resolve)));
+    const e = await open({ id: 'D1' });
+    await e.send({ event: 'autosave', xml: withLabel('Edited') });
+    await e.save(withLabel('Edited'));
+    expect(diagrams.save).toHaveBeenCalledTimes(1);
+    await e.send({ event: 'exit', modified: false });
+    expect(confirms.current).toBeNull();
+    expect(e.onclose).not.toHaveBeenCalled();
+    written(meta('D1', 2));
+    await settle();
+    expect(e.onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape the same way; and if the write then fails, it stays open and says so', async () => {
+    let failed!: (error: unknown) => void;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    diagrams.get.mockResolvedValue(full('D1', 1));
+    diagrams.save.mockImplementation(() => new Promise<DiagramMeta>((_, reject) => (failed = reject)));
+    diagrams.saveDraft.mockResolvedValue(meta('D1', 1));
+    const e = await open({ id: 'D1' });
+    await e.send({ event: 'autosave', xml: withLabel('Edited') });
+    await e.save(withLabel('Edited'));
+    document.querySelector<HTMLElement>('.dialog-box')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(confirms.current).toBeNull();
+    expect(e.onclose).not.toHaveBeenCalled();
+    failed(new ApiError(503, { error: 'unavailable' }));
+    await settle();
+    expect(e.onclose).not.toHaveBeenCalled();
+    expect(document.querySelector('.de-notice')?.textContent).toContain('Couldn’t save the diagram. Try again.');
   });
 });
 

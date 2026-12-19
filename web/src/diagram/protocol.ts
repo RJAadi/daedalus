@@ -24,7 +24,11 @@
  *   will be lost!" itself; it is told after each change that nothing is
  *   unsaved, so the app asks instead, in its own words, and draw.io doesn't
  *   hold up a reload either. An exit while a save is exporting lets the save
- *   finish and then exits (`saved` with `exit`). `close()` stops it all.
+ *   finish and then exits (`saved` with `exit`). An exit while a save is
+ *   being written, with nothing changed since, is no question:
+ *   `exit{modified: false, writing: true}`, and the host closes once the
+ *   write lands (`unsaved` says the same for the host's own ways out).
+ *   `close()` stops it all.
  * - `exportAs` asks for an export of what shows (the hidden editor's SVG,
  *   PNG and XML) → `exported{format, data, xml}`.
  */
@@ -46,7 +50,8 @@ export type ProtocolAction =
   /** A save to write; `mark` goes back to `saved()` once it is written. */
   | { type: 'saved'; xml: string; svg: string; exit: boolean; mark: number }
   | { type: 'draft'; xml: string }
-  | { type: 'exit'; modified: boolean }
+  /** `writing`: nothing is unsaved beyond a save still being written; close once it is. */
+  | { type: 'exit'; modified: boolean; writing?: true }
   /** An export asked for with `exportAs`: SVG as text, PNG as a data URI (XML: in `xml`, no data). */
   | { type: 'exported'; format: ExportFormat; data: string; xml: string }
   | { type: 'failed' };
@@ -67,6 +72,8 @@ export interface Protocol {
   readonly state: ProtocolState;
   /** Something here isn't saved: a change since the last save, or a restored draft. */
   readonly modified: boolean;
+  /** Something here isn't saved and isn't in a save being written either. */
+  readonly unsaved: boolean;
   /** The diagram to show (`modified`: it isn't what is saved, a restored draft). */
   load(xml: string, opts?: { modified?: boolean }): ProtocolAction[];
   onMessage(data: unknown): ProtocolAction[];
@@ -124,9 +131,10 @@ export function createProtocol(opts: ProtocolOptions): Protocol {
   let state: ProtocolState = 'starting';
   let xml: string | null = null;
   let refs = 0;
-  /** Changes counted so far, and the count the last written save had. */
+  /** Changes counted so far, the count the last written save had, and the count the save being written has. */
   let changes = 0;
   let clean = 0;
+  let writing = 0;
   let draft: { xml: string; first: number; last: number } | null = null;
   let saving: { xml: string; exit: boolean; mark: number; ref: number } | null = null;
   let exitAfterSave = false;
@@ -149,6 +157,7 @@ export function createProtocol(opts: ProtocolOptions): Protocol {
       saving = null;
       const exit = done.exit || exitAfterSave;
       exitAfterSave = false;
+      writing = Math.max(writing, done.mark);
       return [{ type: 'saved', xml: done.xml, svg: svgText(data), exit, mark: done.mark }];
     }
     const format = typeof ref === 'number' ? exports.get(ref) : undefined;
@@ -164,6 +173,10 @@ export function createProtocol(opts: ProtocolOptions): Protocol {
     },
     get modified() {
       return changes > clean;
+    },
+
+    get unsaved() {
+      return changes > Math.max(clean, writing);
     },
 
     load(next, loadOpts = {}) {
@@ -217,6 +230,7 @@ export function createProtocol(opts: ProtocolOptions): Protocol {
             exitAfterSave = true;
             return [];
           }
+          if (changes > clean && changes <= writing) return [{ type: 'exit', modified: false, writing: true }];
           return [{ type: 'exit', modified: changes > clean }];
         default:
           return [];
@@ -242,6 +256,8 @@ export function createProtocol(opts: ProtocolOptions): Protocol {
     },
 
     saveFailed() {
+      // Not written: what it held is unsaved again
+      writing = clean;
       if (open()) post({ action: 'status', messageKey: 'unsavedChanges', modified: false });
     },
 
