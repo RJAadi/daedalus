@@ -9,7 +9,8 @@
   dialog, notebook and section drags (reorder), and page drags: in the list
   to reorder and nest (tree.ts works out where a drop lands), onto another
   section to move there, resting on a notebook to see its sections. The app's shortcuts for pages call the
-  functions this exports (`newPage`, `nest`, `unnest`).
+  functions this exports (`newPage`, `nest`, `unnest`), and the sheet's page menu
+  and empty states `movePage`, `deletePage`, `newSection` and `newNotebook`.
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
@@ -300,6 +301,28 @@
     if (!target) return;
     if (!target.ok) snackbar.show({ text: act.TOO_DEEP });
     else place(page, target.place);
+  }
+
+  // ---- The sheet's page menu and its empty states ----
+
+  /** Move to…: the row menu's dialog, for the page open in the sheet. */
+  export function movePage(page: Page): void {
+    moving = app.pages.get(page.id) ?? page;
+  }
+
+  /** Delete page: to Trash, with Undo, as from the row menu. */
+  export function deletePage(page: Page): void {
+    void act.trash('page', app.pages.get(page.id) ?? page);
+  }
+
+  /** A new section, named in the sections list (an empty notebook's sheet asks for one). */
+  export function newSection(): void {
+    if (current.notebookId) startEdit('section', 'new');
+  }
+
+  /** A new notebook, named in the drawer (the sheet asks for one when there is none). */
+  export function newNotebook(): void {
+    startEdit('notebook', 'new');
   }
 
   /** Ctrl+Alt+[: the open page one level out. */

@@ -1,7 +1,7 @@
 <!--
   The page head: the title, large and editable in place, and under it the
   page's date and time ("Fri 18 Dec 2026 · 09:41"), which opens a date and
-  time field to change it.
+  time field to change it (so does the sheet bar's page menu: `openDate`).
 
   - The title saves as it is typed (a moment after each pause, and when it is
     left). Enter and Escape leave it; it takes no line breaks. Emptied, it
@@ -34,6 +34,14 @@
   let titleEl: HTMLHeadingElement;
   let dateButton = $state<HTMLButtonElement>();
   let dateOpen = $state(false);
+  /** Where focus goes back to when the date field closes: the date, or the control that opened it. */
+  let dateOpener = $state<HTMLElement | null>(null);
+
+  /** The date and time field, opened from elsewhere (the page menu); focus goes back to `opener` when it closes. */
+  export function openDate(opener: HTMLElement | null = null) {
+    dateOpener = opener;
+    dateOpen = true;
+  }
 
   /** What the field holds, and whether it is being typed in. */
   let text = $state('');
@@ -132,14 +140,17 @@
     aria-haspopup="dialog"
     aria-expanded={dateOpen}
     data-tip="Change date and time"
-    onclick={() => (dateOpen = !dateOpen)}
+    onclick={() => {
+      dateOpener = null;
+      dateOpen = !dateOpen;
+    }}
   >
     {dateText}
   </button>
 </header>
 
 {#if dateOpen && dateButton}
-  <Popover anchor={dateButton} label="Page date" width={320} onclose={() => (dateOpen = false)}>
+  <Popover anchor={dateButton} label="Page date" width={320} opener={dateOpener} onclose={() => (dateOpen = false)}>
     <DateTimePicker value={Date.parse(pageDate)} {tz} now={Date.now()} future={false} label="Page date" onchange={dated} />
   </Popover>
 {/if}

@@ -502,6 +502,79 @@ test('rail and hidden modes', async ({ page, api }) => {
   await expect.poll(width).toBe(192);
 });
 
+test('the sheet bar’s page menu finds, moves, changes the date and deletes, with the navigation hidden', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  const elsewhere = await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Elsewhere', color: 'grape' });
+  const p = await newPage(api, section.id, 'Menu page');
+  await openApp(page, `/n/${notebook.id}/s/${section.id}/p/${p.id}`);
+  await expect(heading(page, 'Menu page')).toBeVisible();
+  await page.keyboard.press('Control+Backslash');
+  await expect(page.locator('.shell')).toHaveAttribute('data-nav', 'hidden');
+
+  const more = page.getByRole('main').getByRole('button', { name: 'Page options' });
+  const menu = page.getByRole('menu', { name: 'Page options' });
+  await expect(more).toHaveAttribute('aria-haspopup', 'menu');
+  await more.click();
+  await expect(menu.getByRole('menuitem')).toHaveText([/^\s*Find on page\s*Ctrl\+F\s*$/, /^\s*Move to…\s*$/, /^\s*Change date and time\s*$/, /^\s*Delete page\s*$/]);
+
+  // Find on page: the find bar, as Ctrl+F opens it
+  await menu.getByRole('menuitem', { name: /^Find on page/ }).click();
+  const find = page.getByRole('search', { name: 'Find on page' });
+  await expect(find.getByRole('textbox', { name: 'Find on page' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(find).toHaveCount(0);
+
+  // Change date and time: the page date's field, as the date under the title opens it
+  await more.click();
+  await menu.getByRole('menuitem', { name: 'Change date and time' }).click();
+  await expect(page.getByRole('dialog', { name: 'Page date' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Page date' })).toHaveCount(0);
+
+  // Move to…: the row menu's dialog; the page stays open, in its new section
+  await more.click();
+  await menu.getByRole('menuitem', { name: 'Move to…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Move to…' });
+  await dialog.getByRole('radio', { name: 'Elsewhere' }).check();
+  await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+  await expect.poll(async () => (await pagesOf(api, elsewhere.id)).map((x) => x.title)).toEqual(['Menu page']);
+  await expect(heading(page, 'Menu page')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Location' }).getByRole('button', { name: 'Elsewhere' })).toBeVisible();
+
+  // Delete page: to Trash with Undo, as from the row menu
+  await more.click();
+  await menu.getByRole('menuitem', { name: 'Delete page' }).click();
+  await expect(snackbar(page)).toContainText('Page moved to Trash');
+  await expect
+    .poll(async () => (await api.get<TrashEntry[]>('/api/trash')).map((t) => [t.kind, t.id]))
+    .toContainEqual(['page', p.id]);
+  await expect(heading(page, 'Menu page')).toHaveCount(0);
+});
+
+test('an empty section or notebook says so on the sheet, with a button for its first page or section', async ({ page, api }) => {
+  const { notebook } = await firstRun(api);
+  const empty = await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Networking', color: 'teal' });
+  await openApp(page, `/n/${notebook.id}/s/${empty.id}`);
+  const sheet = page.getByRole('main');
+
+  await expect(sheet.getByText('Networking has no pages yet')).toBeVisible();
+  await sheet.getByRole('button', { name: 'New page' }).click();
+  await expect(pageRow(page, 'Untitled page')).toHaveAttribute('aria-selected', 'true');
+  await expect(sheet.getByText('Networking has no pages yet')).toHaveCount(0);
+  await expect.poll(async () => (await pagesOf(api, empty.id)).length).toBe(1);
+
+  const side = await api.post<Notebook>('/api/notebooks', { name: 'Side projects', color: 'berry' });
+  await notebooksCol(page).getByRole('button', { name: side.name, exact: true }).click();
+  await expect(sheet.getByText('Side projects has no sections yet')).toBeVisible();
+  await sheet.getByRole('button', { name: 'New section' }).click();
+  const name = sectionsCol(page).getByRole('textbox', { name: 'Section name' });
+  await expect(name).toBeFocused();
+  await name.fill('Ideas');
+  await name.press('Enter');
+  await expect(sectionsCol(page).getByRole('button', { name: 'Ideas', exact: true })).toHaveAttribute('aria-current', 'true');
+  await expect(sheet.getByText('Ideas has no pages yet')).toBeVisible();
+});
+
 test('columns resize at their edge and keep their widths', async ({ page, api }) => {
   await firstRun(api);
   await openApp(page);

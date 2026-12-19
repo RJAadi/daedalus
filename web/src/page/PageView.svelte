@@ -352,9 +352,17 @@
     focusPage,
   };
 
-  /** Ctrl+F (or search's Ctrl+F, with its query). */
+  /** Ctrl+F (or search's Ctrl+F, with its query, or the page menu's Find on page). */
   export function openFind(opts?: { query?: string; returnTo?: HTMLElement | null }) {
     findBar?.open(opts);
+  }
+
+  let header = $state<PageHeader>();
+
+  /** The page menu's Change date and time: back to the page's head, its date field open; focus goes back to `opener`. */
+  export function changeDate(opener: HTMLElement | null = null) {
+    scroller?.scrollTo({ top: 0 });
+    header?.openDate(opener);
   }
 
   onMount(() => {
@@ -719,7 +727,7 @@
   ondrop={drop}
 >
   <div class="page">
-    <PageHeader {page} spellcheck={app.settings.editor.spellcheck} />
+    <PageHeader bind:this={header} {page} spellcheck={app.settings.editor.spellcheck} />
     <Canvas
       bind:this={canvas}
       bind:el={canvasEl}

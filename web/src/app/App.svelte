@@ -14,6 +14,13 @@
   put in Trash elsewhere stays open (with its banner) until another opens.
   /trash shows the Trash view in the sheet, with the drawer beside it.
 
+  The sheet bar ends in the page menu (Page options): Find on page, Move to…,
+  Change date and time, and Delete page, the same actions as the page list's
+  row menu and the date under the title, so they are there with the
+  navigation hidden too. With no page to show, the sheet says what is empty
+  ("Networking has no pages yet") and offers its first page, section or
+  notebook.
+
   Settings (the top bar's button) is a modal sheet, loaded the first time it
   is needed; it opens at the section it was left on.
 
@@ -24,7 +31,7 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
-  import type { Id } from '@daedalus/shared';
+  import type { Id, Page } from '@daedalus/shared';
   import { api, ApiError } from '../lib/api.ts';
   import { installShortcuts, keyShortcuts, shortcutLabel } from '../lib/keyboard.ts';
   import { getPrefs, setPrefs, type NavMode, type NavWidths } from '../lib/prefs.ts';
@@ -34,6 +41,7 @@
   import { app, type Current } from '../lib/state.svelte.ts';
   import { motion } from '../motion/motion.svelte.ts';
   import { saveState, saver, warnOnLeave } from '../sync/saver.svelte.ts';
+  import { createPage } from '../nav/actions.ts';
   import NavColumns from '../nav/NavColumns.svelte';
   import InsertBar from '../page/InsertBar.svelte';
   import PageView from '../page/PageView.svelte';
@@ -46,6 +54,7 @@
   import Button from '../ui/Button.svelte';
   import ConfirmHost from '../ui/ConfirmHost.svelte';
   import IconButton from '../ui/IconButton.svelte';
+  import Menu, { type MenuEntry } from '../ui/Menu.svelte';
   import Snackbar from '../ui/Snackbar.svelte';
   import Tooltip from '../ui/Tooltip.svelte';
   import { confirm, confirms } from '../ui/confirm.svelte.ts';
@@ -319,6 +328,55 @@
 
   const hidden = $derived(prefs.navMode === 'hidden');
   const hideLabel = $derived(hidden ? 'Show navigation' : 'Hide navigation');
+
+  // ---- The page menu (the sheet bar's Page options) ----
+
+  let pageMenu = $state<MenuEntry[] | null>(null);
+  let pageMenuButton = $state<HTMLButtonElement>();
+
+  /** The open page's actions; Move and Delete wait while it is in Trash (its banner offers Restore). */
+  function pageMenuOf(open: Page): MenuEntry[] {
+    const trashed = !!open.deletedAt;
+    return [
+      { kind: 'item', label: 'Find on page', icon: 'search', hint: shortcutLabel('find'), onselect: () => view?.openFind() },
+      { kind: 'item', label: 'Move to…', icon: 'folder_open', disabled: trashed, onselect: () => nav?.movePage(open) },
+      { kind: 'item', label: 'Change date and time', icon: 'history', onselect: () => view?.changeDate(pageMenuButton) },
+      { kind: 'separator' },
+      { kind: 'item', label: 'Delete page', icon: 'delete', danger: true, disabled: trashed, onselect: () => nav?.deletePage(open) },
+    ];
+  }
+
+  // ---- Nothing to show: what is empty, and its first page, section or notebook ----
+
+  /** The navigation shown again (as it was) when it is hidden, so a new name can be typed in its list. */
+  function showNav() {
+    if (hidden) toggleHidden();
+  }
+
+  const empty = $derived.by(() => {
+    const { notebookId, sectionId } = app.current;
+    const section = sectionId ? app.sections.get(sectionId) : undefined;
+    if (section) return { text: `${section.name} has no pages yet`, label: 'New page', create: () => void createPage(section.id) };
+    const nb = notebookId ? app.notebooks.get(notebookId) : undefined;
+    if (nb) {
+      return {
+        text: `${nb.name} has no sections yet`,
+        label: 'New section',
+        create: () => {
+          showNav();
+          nav?.newSection();
+        },
+      };
+    }
+    return {
+      text: 'No notebooks yet',
+      label: 'New notebook',
+      create: () => {
+        showNav();
+        nav?.newNotebook();
+      },
+    };
+  });
 </script>
 
 {#if session.signedOut}
@@ -383,6 +441,17 @@
           <span class="spacer"></span>
           {#if page}
             <InsertBar oninsert={(kind) => view?.insert(kind)} />
+            <IconButton
+              size="sm"
+              icon="more_vert"
+              iconSize={20}
+              ariaLabel="Page options"
+              tip="Page options"
+              ariaHaspopup="menu"
+              ariaExpanded={!!pageMenu}
+              bind:el={pageMenuButton}
+              onclick={() => (pageMenu = pageMenu ? null : pageMenuOf(page))}
+            />
           {/if}
         </div>
         {#if page}
@@ -390,7 +459,10 @@
             <PageView bind:this={view} {page} onscrolled={(s) => (scrolled = s)} />
           {/key}
         {:else}
-          <div class="sheet-empty"></div>
+          <div class="sheet-empty">
+            <p>{empty.text}</p>
+            <Button variant="tonal" icon="add" onclick={empty.create}>{empty.label}</Button>
+          </div>
         {/if}
       {/if}
     </main>
@@ -398,6 +470,11 @@
 
   {#if SettingsSheet}
     <SettingsSheet open={settingsOpen} bind:section={settingsSection} {reduced} returnFocus={settingsButton} onclose={() => (settingsOpen = false)} />
+  {/if}
+
+  {#if pageMenu && page}
+    <!-- Read through ?. : the menu's props are read once more while it closes, after it is gone here -->
+    <Menu anchor={pageMenuButton ?? null} entries={pageMenu ?? []} label="Page options" {reduced} onclose={() => (pageMenu = null)} />
   {/if}
 
   {#if searching}
@@ -526,8 +603,21 @@
     color: var(--md-sys-color-on-surface-3);
   }
 
+  /* Nothing to show: one line in the canvas hint's style, where a page's text would start, and its first page,
+     section or notebook */
   .sheet-empty {
+    display: flex;
     flex: 1 1 auto;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 16px 40px;
+  }
+
+  .sheet-empty p {
+    margin: 0;
+    padding: 8px 0;
+    font: 400 16px/24px var(--font-ui);
+    color: var(--md-sys-color-on-surface-3);
   }
 
   /* ---- Loading, and a first load that failed ---- */

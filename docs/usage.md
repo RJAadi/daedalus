@@ -20,7 +20,7 @@ On a Mac, `Ctrl` in the shortcuts below is `⌘`, except in `Ctrl+Alt+N`, `Ctrl+
 
 - **Top bar:** the button that collapses the notebooks column to a rail (and back), the search bar (`Ctrl+E`), the save status, **Settings**, and, while a passcode is set, the account menu (**Sign out**, **Sign out everywhere**).
 - **Navigation** on the left: the notebooks, then one panel with the sections of the open notebook and the pages of the open section. Each column is resized by dragging its right edge. `Ctrl+\` hides the whole navigation, and shows it again as it was; while it is hidden, the bar above the page shows the notebook and section.
-- **The page** on the right: its title and date, the insert toolbar (**Code block**, **Diagram**, **Image**), and the boxes.
+- **The page** on the right: its title and date, the insert toolbar (**Code block**, **Diagram**, **Image**), the page menu (**Page options**, at the end of the bar above the page), and the boxes. With no page to show, the sheet says what is empty ("Networking has no pages yet", "Work has no sections yet", "No notebooks yet") and offers **New page**, **New section** or **New notebook**.
 
 ## Notebooks, sections and pages
 
@@ -30,6 +30,7 @@ A notebook holds sections, a section holds pages, and a page can have subpages, 
 - **Rename:** **Rename** in the row's menu, or `F2` on the row. A page is also renamed by typing its title on the page.
 - **Colour:** notebooks and sections take one of the Fluent shared colours (**Colour** in the row's menu).
 - **Row menu:** right-click a row, or its more button on hover, or `Shift+F10` (or the menu key) on the row. Notebooks and sections have **Rename**, **Colour** and **Delete**; pages have **Rename**, **Move to…** and **Delete**.
+- **Page menu:** the open page's **Page options** button, at the right end of the bar above the page, works with the navigation hidden too. It has **Find on page** (`Ctrl+F`), **Move to…**, **Change date and time** and **Delete page**. While the page is in Trash, **Move to…** and **Delete page** are off.
 - **Reorder:** drag a row, or press `Alt+Shift+Up` and `Alt+Shift+Down` on it. Notebooks reorder among notebooks, sections within their notebook, pages among their siblings.
 - **Nest a page:** drag it a step right or left in the list, or press `Ctrl+Alt+]` (make it a subpage of the page above) and `Ctrl+Alt+[` (move it up a level) on the open page. A move that would go deeper than two levels is refused, and the snackbar says so. Subpages fold away under their page's twisty.
 - **Move a page to another section:** drag it onto the section (resting on a notebook while dragging opens that notebook's sections), or use **Move to…** and pick a section in any notebook. It goes to the end of that section, with its subpages.
@@ -39,7 +40,7 @@ The page list works as a tree from the keyboard: `Up` and `Down` move, `Home` an
 
 ### The page head
 
-The title is edited in place and saves as you type. `Enter` and `Escape` leave it; it takes no line breaks. An empty title shows as "Untitled page". Under it is the page's date and time ("Fri 18 Dec 2026 · 09:41"), set when the page was made; click it to change it.
+The title is edited in place and saves as you type. `Enter` and `Escape` leave it; it takes no line breaks. An empty title shows as "Untitled page". Under it is the page's date and time ("Fri 18 Dec 2026 · 09:41"), set when the page was made; click it, or use **Change date and time** in the page menu, to change it.
 
 ## Boxes
 
