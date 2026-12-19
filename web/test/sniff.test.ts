@@ -17,6 +17,13 @@ describe('sniffDiagramFile', () => {
     expect(await sniffDiagramFile(file(fixture('fixture.drawio.svg'), 'network.drawio.svg', 'image/svg+xml'))).toBe('svg');
   });
 
+  it('a .drawio.svg file as draw.io saves it: XML declaration, its comment and the SVG DOCTYPE first', async () => {
+    const saved = fixture('saved.drawio.svg');
+    expect(saved.toString('utf8')).toMatch(/^<\?xml [^>]*\?>\n<!--[^>]*-->\n<!DOCTYPE svg PUBLIC [^>]*>\n<svg /);
+    expect(await sniffDiagramFile(file(saved, 'network.drawio.svg', 'image/svg+xml'))).toBe('svg');
+    expect(await sniffDiagramFile(file(saved, 'network.svg', 'image/svg+xml'))).toBe('svg');
+  });
+
   it('a .drawio.png file (the diagram in an mxfile text chunk)', async () => {
     expect(await sniffDiagramFile(file(fixture('fixture.drawio.png'), 'network.drawio.png', 'image/png'))).toBe('png');
   });

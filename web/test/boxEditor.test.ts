@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { undo } from 'prosemirror-history';
-import { TextSelection } from 'prosemirror-state';
-import { DEFAULT_SETTINGS, type DocJSON } from '@daedalus/shared';
+import { NodeSelection, TextSelection } from 'prosemirror-state';
+import { DEFAULT_SETTINGS, schema, type DocJSON } from '@daedalus/shared';
 import { DiagramIndex } from '../src/diagram/DiagramView.ts';
 import { createBoxEditor, docIsEmpty, type EditorServices } from '../src/editor/createBoxEditor.ts';
 import { snackbar } from '../src/ui/snackbar.svelte.ts';
@@ -73,6 +73,76 @@ describe('the box editor', () => {
     expect(docIsEmpty({ type: 'doc' })).toBe(true);
     expect(docIsEmpty(doc('', 'x'))).toBe(false);
     expect(docIsEmpty({ type: 'doc', content: [{ type: 'horizontal_rule' }] })).toBe(false);
+  });
+
+  describe('inserting a block', () => {
+    const diagramDoc: DocJSON = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Above' }] },
+        { type: 'diagram', attrs: { diagramId: 'D1', displayWidth: null } },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Below' }] },
+      ],
+    };
+    const types = (e: ReturnType<typeof editorWith>['editor']) => (e.view.state.doc.toJSON() as DocJSON).content!.map((n) => (n as { type: string }).type);
+    const ids = (e: ReturnType<typeof editorWith>['editor']) =>
+      (e.view.state.doc.toJSON() as DocJSON).content!.flatMap((n) => {
+        const a = (n as { attrs?: { diagramId?: string } }).attrs;
+        return a?.diagramId ? [a.diagramId] : [];
+      });
+    const code = () => schema.nodes.code_block.create({ language: 'plain', languageSource: 'auto', lineNumbers: null });
+    const diagram = (id: string) => schema.nodes.diagram.create({ diagramId: id, displayWidth: null });
+    /** The diagram node selected, as a click on it does. */
+    const selectDiagram = (e: ReturnType<typeof editorWith>['editor']) => {
+      let at = -1;
+      e.view.state.doc.descendants((n, pos) => {
+        if (n.type.name === 'diagram') at = pos;
+      });
+      e.view.dispatch(e.view.state.tr.setSelection(NodeSelection.create(e.view.state.doc, at)));
+    };
+
+    it('a code block with a diagram selected: the diagram stays, the block goes after it', () => {
+      const { editor } = editorWith(diagramDoc);
+      selectDiagram(editor);
+      editor.insertBlock(code());
+      expect(types(editor)).toEqual(['paragraph', 'diagram', 'code_block', 'paragraph']);
+      expect(ids(editor)).toEqual(['D1']);
+      editor.destroy();
+    });
+
+    it('a diagram with a diagram selected (its first save, later): both, the new one after', () => {
+      const { editor } = editorWith(diagramDoc);
+      selectDiagram(editor);
+      editor.insertBlock(diagram('D2'), { focus: false });
+      expect(ids(editor)).toEqual(['D1', 'D2']);
+      editor.destroy();
+    });
+
+    it('later (focus: false), text selected meanwhile stays; at a given point, nothing is replaced', () => {
+      const { editor } = editorWith(doc('Keep this text'));
+      const { state } = editor.view;
+      editor.view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, 1, 10)));
+      editor.insertBlock(diagram('D2'), { focus: false });
+      expect(editor.view.state.doc.textContent).toBe('Keep this text');
+      expect(ids(editor)).toEqual(['D2']);
+
+      // At a point before the diagram that is there: it goes in before, the diagram stays
+      const { editor: other } = editorWith(diagramDoc);
+      other.insertBlock(diagram('D3'), { focus: false, at: 7 });
+      expect(ids(other)).toEqual(['D3', 'D1']);
+      expect(other.view.state.doc.textContent).toBe('AboveBelow');
+      editor.destroy();
+      other.destroy();
+    });
+
+    it('a code block over selected text replaces it (as typing would)', () => {
+      const { editor } = editorWith(doc('Replace me'));
+      const { state } = editor.view;
+      editor.view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, 1, 11)));
+      editor.insertBlock(code());
+      expect(types(editor)).toEqual(['code_block']);
+      editor.destroy();
+    });
   });
 
   it('spell-check follows the setting in text, and is always off in code', () => {

@@ -20,7 +20,10 @@
   copy of its box. A new diagram's draft is kept in this browser until its
   first save; the page opened with one offers it back (Restore), and saved,
   it goes into the box it was going to if that is still here, else a new box
-  in the middle of the view.
+  in the middle of the view. A new diagram asked for on a page keeping one
+  offers that one first. An insert never replaces a selected diagram (it goes
+  after it), and a first save that comes back after the page has closed
+  still goes into its box (through the box's document).
 
   A page that went to Trash while open here stays open with "This page is in
   Trash." and Restore above its head; its boxes still save (the page can be
@@ -43,7 +46,9 @@
    */
   export type InsertTarget =
     | { kind: 'box'; id: Id; editor: BoxEditorHandle }
-    | { kind: 'new'; at: { x: number; y: number }; create: (doc: DocJSON, opts?: { focus?: boolean }) => Id };
+    | { kind: 'new'; at: { x: number; y: number }; create: (doc: DocJSON, opts?: { focus?: boolean }) => Id }
+    /** A box whose editor has gone (the page closed before a diagram's first save came back): into its document. */
+    | { kind: 'doc'; id: Id; put: (node: PmNode) => void };
 
   /** What an inserter can ask of the page. */
   export interface InsertContext {
@@ -57,6 +62,7 @@
   /** A block into the target: at the box's caret, replacing the selection, or as a new box's content. */
   export function insertBlock(target: InsertTarget, node: PmNode, opts: { focus?: boolean } = {}): void {
     if (target.kind === 'box') target.editor.insertBlock(node, opts);
+    else if (target.kind === 'doc') target.put(node);
     else target.create({ type: 'doc', content: [node.toJSON()] }, opts);
   }
 
@@ -76,7 +82,7 @@
 
 <script lang="ts">
   import { onMount, tick, untrack, type Component } from 'svelte';
-  import { Selection as PmSelection, TextSelection } from 'prosemirror-state';
+  import { EditorState, TextSelection } from 'prosemirror-state';
   import { ulid } from 'ulid';
   import type { Box, DiagramMeta, Page } from '@daedalus/shared';
   import { detectLanguage } from '../code/detect.ts';
@@ -152,7 +158,7 @@
 
   type EditorLocal = { pageId: Id; target: LocalDraftTarget; draft?: LocalDraft };
   /** The diagram editor while it is open: on which diagram (null: a new one), where a new one goes, and its draft in this browser. */
-  let editing = $state<{ key: number; id: Id | null; insert: (id: Id) => void; local?: EditorLocal } | null>(null);
+  let editing = $state<{ key: number; id: Id | null; insert: (id: Id) => void; local?: EditorLocal; ondiscarded?: () => void } | null>(null);
   let edits = 0;
   type EditorProps = {
     id: Id | null;
@@ -163,17 +169,24 @@
     onsaved: (meta: DiagramMeta) => void;
     onclose: () => void;
     local?: EditorLocal;
+    ondiscarded?: () => void;
   };
   /** The editor's code, loaded the first time it opens. */
   let DiagramEditor = $state.raw<Component<EditorProps> | null>(null);
 
   function openDiagram(id: Id | null, insert: (id: Id) => void, draftTarget?: LocalDraftTarget) {
+    // A new diagram on a page keeping one not saved yet: that one is offered first (the new one's draft would replace it)
+    const kept = id === null && draftTarget ? readLocalDraft(page.id) : null;
+    if (kept) {
+      offer(kept, () => openDiagram(id, insert, draftTarget));
+      return;
+    }
     openEditor(id, insert, draftTarget && { pageId: page.id, target: draftTarget });
   }
 
-  function openEditor(id: Id | null, insert: (id: Id) => void, local?: EditorLocal) {
+  function openEditor(id: Id | null, insert: (id: Id) => void, local?: EditorLocal, ondiscarded?: () => void) {
     if (editing) return;
-    editing = { key: ++edits, id, insert, local };
+    editing = { key: ++edits, id, insert, local, ondiscarded };
     if (DiagramEditor) return;
     import('../diagram/DiagramEditor.svelte').then(
       (m) => (DiagramEditor = m.default as Component<EditorProps>),
@@ -188,20 +201,40 @@
   /** A new diagram's draft kept in this browser: offered back as the page opens. */
   function offerLocalDraft() {
     const draft = readLocalDraft(page.id);
-    if (!draft || editing) return;
-    openEditor(null, (id) => placeRestored(draft.target, id), { pageId: page.id, target: draft.target, draft });
+    if (draft && !editing) offer(draft);
+  }
+
+  /** The kept draft's Restore / Discard; `ondiscarded`: what to do once it is discarded (the insert that was asked for). */
+  function offer(draft: LocalDraft, ondiscarded?: () => void) {
+    openEditor(null, (id) => placeRestored(draft.target, id), { pageId: page.id, target: draft.target, draft }, ondiscarded);
   }
 
   /** A restored new diagram, saved: into the box it was going to, at that point of its text, if the box is still here; else a new box in the middle of the view. */
   function placeRestored(target: LocalDraftTarget, id: Id) {
     const node = schema.nodes.diagram.create({ diagramId: id, displayWidth: null });
-    const editor = target.kind === 'box' ? editors.get(target.boxId) : undefined;
-    if (target.kind === 'box' && editor) {
-      const { state } = editor.view;
-      const at = Math.max(0, Math.min(target.pos, state.doc.content.size));
-      editor.view.dispatch(state.tr.setSelection(PmSelection.near(state.doc.resolve(at))));
-      insertBlock({ kind: 'box', id: target.boxId, editor }, node, { focus: false });
-    } else insertBlock(newBox(centre()), node, { focus: false });
+    if (target.kind === 'box' && placeInBox(target.boxId, node, target.pos)) return;
+    insertBlock(newBox(centre()), node, { focus: false });
+  }
+
+  /**
+   * A block into a box, nothing replaced: through its editor while it is open
+   * (at `pos`, else after its selection), else into its document, saved (the
+   * page closed before a diagram's first save came back). False when the box
+   * is gone.
+   */
+  function placeInBox(boxId: Id, node: PmNode, pos?: number): boolean {
+    const editor = editors.get(boxId);
+    if (editor) {
+      editor.insertBlock(node, { focus: false, ...(pos === undefined ? {} : { at: pos }) });
+      return true;
+    }
+    const box = model.boxes.get(boxId);
+    if (!box) return false;
+    const state = EditorState.create({ schema, doc: schema.nodeFromJSON(box.doc) });
+    const at = Math.max(0, Math.min(pos ?? state.doc.content.size, state.doc.content.size));
+    model.typed(boxId, state.tr.replaceRangeWith(at, at, node).doc.toJSON() as DocJSON, false);
+    model.left(boxId, false);
+    return true;
   }
 
   const editorMode = (): 'light' | 'dark' => (document.documentElement.dataset.mode === 'dark' ? 'dark' : 'light');
@@ -534,7 +567,7 @@
   }
 
   /** A new box at `at`, made when the insert puts something in it (with the caret, unless `focus: false`). */
-  function newBox(at: { x: number; y: number }): InsertTarget {
+  function newBox(at: { x: number; y: number }): Extract<InsertTarget, { kind: 'new' }> {
     return {
       kind: 'new',
       at,
@@ -547,7 +580,7 @@
   }
 
   /** Where an insert goes now: the box being typed in, or a new box in the middle of the view. */
-  export function insertTarget(): InsertTarget {
+  export function insertTarget(): Extract<InsertTarget, { kind: 'box' | 'new' }> {
     const editor = focusedId ? editors.get(focusedId) : undefined;
     if (focusedId && editor) return { kind: 'box', id: focusedId, editor };
     return newBox(centre());
@@ -557,11 +590,20 @@
     const target = insertTarget();
     const was = target.kind === 'box' ? model.boxes.get(target.id) : undefined;
     const where = was ? { x: was.x, y: was.y } : null;
+    // Where a later insert goes in the box: after a selected node (never over it), else the caret's end
+    const pos = target.kind === 'box' ? target.editor.view.state.selection.to : 0;
     INSERTERS[kind]?.(target, {
       services,
-      later: () => (target.kind === 'new' || editors.get(target.id) === target.editor ? target : newBox(where ?? centre())),
-      draftTarget:
-        target.kind === 'box' ? { kind: 'box', boxId: target.id, pos: target.editor.view.state.selection.from } : { kind: 'point', ...target.at },
+      later: () => {
+        if (target.kind !== 'box') return target;
+        const editor = editors.get(target.id);
+        if (editor) return { kind: 'box', id: target.id, editor };
+        // The page closed meanwhile, the box is still there: into its document
+        if (model.boxes.has(target.id)) return { kind: 'doc', id: target.id, put: (node) => placeInBox(target.id, node, pos) };
+        // The box went (an empty one, left): a new box where it was
+        return newBox(where ?? centre());
+      },
+      draftTarget: target.kind === 'box' ? { kind: 'box', boxId: target.id, pos } : { kind: 'point', ...target.at },
     });
   }
 
@@ -661,6 +703,7 @@
       onconflict={diagramConflict}
       onsaved={(meta) => diagrams.set(meta)}
       local={session.local}
+      ondiscarded={session.ondiscarded}
       onclose={() => {
         if (editing?.key === session.key) editing = null;
       }}

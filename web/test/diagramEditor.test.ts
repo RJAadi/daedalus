@@ -1,0 +1,177 @@
+/**
+ * The diagram editor's writes, with draw.io played by the test: messages go
+ * in as the editor's window would send them, what the app posts back is
+ * read off that window, and the API is a set of mocks.
+ */
+
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import type { DiagramFull, DiagramMeta } from '@daedalus/shared';
+import { ApiError } from '../src/lib/api.ts';
+import { readLocalDraft } from '../src/diagram/localDraft.ts';
+
+const diagrams = vi.hoisted(() => ({
+  get: vi.fn(),
+  create: vi.fn(),
+  save: vi.fn(),
+  saveDraft: vi.fn(),
+  dropDraft: vi.fn(),
+}));
+
+vi.mock('../src/lib/api.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/api.ts')>();
+  return { ...actual, api: { ...actual.api, diagrams: { ...actual.api.diagrams, ...diagrams } } };
+});
+
+import DiagramEditor from '../src/diagram/DiagramEditor.svelte';
+
+const XML = '<mxfile><diagram id="p" name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>';
+const withLabel = (label: string) => XML.replace('</root>', `<mxCell id="2" value="${label}" vertex="1" parent="1"/></root>`);
+const SVG_URI = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>')}`;
+const PAGE = '01JPAGE0000000000000000000';
+
+const meta = (id: string, version: number): DiagramMeta => ({
+  id,
+  version,
+  hasDraft: false,
+  createdAt: '2026-12-19T00:00:00.000Z',
+  updatedAt: `2026-12-19T00:00:0${version}.000Z`,
+});
+const full = (id: string, version: number, draftXml: string | null = null): DiagramFull => ({ ...meta(id, version), xml: XML, draftXml });
+
+beforeAll(() => {
+  Element.prototype.animate = vi.fn(() => ({ finished: Promise.resolve(), cancel() {} }) as unknown as Animation);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  for (const fn of Object.values(diagrams)) fn.mockReset();
+  localStorage.clear();
+  document.body.innerHTML = '';
+});
+
+/** Settle the editor's queued writes (each a few awaits deep). */
+async function settle() {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  await tick();
+}
+
+/** The editor open on `id` (null: a new diagram), with draw.io started in its frame. */
+async function open(props: { id: string | null; local?: { pageId: string; target: { kind: 'point'; x: number; y: number } } }) {
+  const on = { oninsert: vi.fn(), onconflict: vi.fn(), onsaved: vi.fn(), onclose: vi.fn() };
+  render(DiagramEditor, { props: { mode: 'light', ...on, ...props } });
+  await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
+  const win = document.querySelector('iframe')!.contentWindow!;
+  const posted: Array<Record<string, unknown>> = [];
+  vi.spyOn(win, 'postMessage').mockImplementation((m: unknown) => void posted.push(JSON.parse(m as string) as Record<string, unknown>));
+  const send = async (msg: Record<string, unknown>) => {
+    window.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(msg), source: win, origin: location.origin }));
+    await settle();
+  };
+  await send({ event: 'configure' });
+  await send({ event: 'init' });
+  await send({ event: 'load' });
+  /** draw.io's Save: the app asks for the SVG, draw.io answers. */
+  const save = async (xml: string, exit = false) => {
+    await send({ event: 'save', xml, exit });
+    const ask = posted.findLast((m) => m.action === 'export');
+    await send({ event: 'export', format: 'svg', data: SVG_URI, xml, message: ask });
+  };
+  const status = () => posted.filter((m) => m.action === 'status').at(-1);
+  return { ...on, posted, send, save, status };
+}
+
+describe('the diagram editor’s saves', () => {
+  it('a save over a newer version: the copy is made, and the original’s draft from here goes', async () => {
+    diagrams.get.mockResolvedValue(full('D1', 1, XML));
+    diagrams.save.mockRejectedValue(new ApiError(409, { error: 'stale' }));
+    diagrams.create.mockResolvedValue(meta('C1', 1));
+    diagrams.dropDraft.mockResolvedValue(meta('D1', 2));
+    const e = await open({ id: 'D1' });
+    await e.save(withLabel('Edited here'));
+    expect(diagrams.create).toHaveBeenCalledWith(expect.objectContaining({ xml: withLabel('Edited here') }));
+    expect(e.onconflict).toHaveBeenCalledWith('D1', meta('C1', 1));
+    // Its content lives in the copy now: offered again on the original, a Restore would put it over the newer version
+    expect(diagrams.dropDraft).toHaveBeenCalledWith('D1');
+  });
+
+  it('a draft written here, then a save over a newer version: that draft goes too', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    diagrams.get.mockResolvedValue(full('D1', 1));
+    diagrams.saveDraft.mockResolvedValue(meta('D1', 1));
+    diagrams.save.mockRejectedValue(new ApiError(409, { error: 'stale' }));
+    diagrams.create.mockResolvedValue(meta('C1', 1));
+    diagrams.dropDraft.mockResolvedValue(meta('D1', 2));
+    const e = await open({ id: 'D1' });
+    await e.send({ event: 'autosave', xml: withLabel('Draft') });
+    vi.advanceTimersByTime(2_500);
+    await settle();
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', withLabel('Draft'));
+    await e.save(withLabel('Edited here'));
+    expect(diagrams.dropDraft).toHaveBeenCalledWith('D1');
+  });
+
+  it('a save that fails: what it held becomes the draft, and draw.io says the changes are unsaved', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    diagrams.get.mockResolvedValue(full('D1', 1));
+    diagrams.save.mockRejectedValue(new ApiError(500, { error: 'internal' }));
+    diagrams.saveDraft.mockResolvedValue(meta('D1', 1));
+    const e = await open({ id: 'D1' });
+    await e.save(withLabel('Not saved'));
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', withLabel('Not saved'));
+    expect(e.status()).toEqual({ action: 'status', messageKey: 'unsavedChanges', modified: false });
+    expect(document.querySelector('.de-notice')?.textContent).toContain('Couldn’t save the diagram. Try again.');
+  });
+
+  it('a save refused for a lapsed session: draw.io doesn’t stay on “Saving”, and the draft keeps it', async () => {
+    diagrams.get.mockResolvedValue(full('D1', 1));
+    diagrams.save.mockRejectedValue(new ApiError(401, { error: 'unauthorized' }));
+    diagrams.saveDraft.mockRejectedValue(new ApiError(401, { error: 'unauthorized' }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const e = await open({ id: 'D1' });
+    await e.save(withLabel('Not saved'));
+    expect(e.status()).toEqual({ action: 'status', messageKey: 'unsavedChanges', modified: false });
+    expect(diagrams.saveDraft).toHaveBeenCalledWith('D1', withLabel('Not saved'));
+  });
+
+  it('a new diagram’s first save: kept in this browser before it goes, and still there when it fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const local = { pageId: PAGE, target: { kind: 'point' as const, x: 40, y: 40 } };
+    let keptAsItWent: string | undefined;
+    diagrams.create.mockImplementation(() => {
+      keptAsItWent = readLocalDraft(PAGE)?.xml;
+      return Promise.reject(new TypeError('Failed to fetch'));
+    });
+    const e = await open({ id: null, local });
+    await e.save(withLabel('New and unsaved'));
+    expect(keptAsItWent).toBe(withLabel('New and unsaved'));
+    expect(readLocalDraft(PAGE)?.xml).toBe(withLabel('New and unsaved'));
+    expect(e.status()).toEqual({ action: 'status', messageKey: 'unsavedChanges', modified: false });
+    expect(e.oninsert).not.toHaveBeenCalled();
+  });
+
+  it('a retried first save: what the server kept from the first try is replaced by this one', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // The first try's answer is lost (it was made); the retry gets back that first diagram, whatever it sent
+    diagrams.create.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(meta('N1', 1));
+    diagrams.save.mockResolvedValue(meta('N1', 2));
+    const e = await open({ id: null });
+    await e.save(withLabel('First'));
+    await e.save(withLabel('Second'));
+    const [first, second] = diagrams.create.mock.calls.map(([body]) => (body as { id: string }).id);
+    expect(second).toBe(first);
+    expect(diagrams.save).toHaveBeenCalledWith(first, { xml: withLabel('Second'), svg: expect.stringContaining('<svg'), version: 1 });
+    expect(e.oninsert).toHaveBeenCalledWith(meta('N1', 2));
+    expect(e.onsaved).toHaveBeenLastCalledWith(meta('N1', 2));
+  });
+
+  it('a first save that is no retry is just made', async () => {
+    diagrams.create.mockResolvedValue(meta('N1', 1));
+    const e = await open({ id: null });
+    await e.save(withLabel('Only'));
+    expect(diagrams.create).toHaveBeenCalledTimes(1);
+    expect(diagrams.save).not.toHaveBeenCalled();
+    expect(e.oninsert).toHaveBeenCalledWith(meta('N1', 1));
+  });
+});

@@ -26,6 +26,7 @@ const previews = (page: PwPage) => canvas(page).locator('.diagram img');
 const editor = (page: PwPage) => page.getByRole('dialog', { name: 'Diagram editor' });
 const drawio = (page: PwPage) => page.frameLocator('iframe[title="draw.io diagram editor"]');
 const insertBar = (page: PwPage) => page.getByRole('toolbar', { name: 'Insert' });
+const codeBlocksIn = (page: PwPage) => canvas(page).locator('.code-block');
 
 const diagramDoc = (id: string, displayWidth: number | null = null): DocJSON => ({
   type: 'doc',
@@ -175,31 +176,43 @@ test('Download .drawio contains the label', async ({ page, api }) => {
   expect(text).toBe(FIXTURE_XML);
 });
 
-test('drop a .drawio file → preview at the drop point', async ({ page, api }) => {
-  const p = await openPage(page, api, 'Diagram drop page');
-  const c = (await canvas(page).boundingBox())!;
-  const at = { x: c.x + 320, y: c.y + 200 };
-  const files = await page.evaluateHandle((b64) => {
-    const data = new DataTransfer();
-    const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
-    data.items.add(new File([bytes], 'network.drawio'));
-    return data;
-  }, fixture('fixture.drawio').toString('base64'));
-  await canvas(page).dispatchEvent('dragover', { dataTransfer: files, clientX: at.x, clientY: at.y });
-  await canvas(page).dispatchEvent('drop', { dataTransfer: files, clientX: at.x, clientY: at.y });
+// The files as draw.io saves them: XML, an SVG with its file header (declaration, comment, DOCTYPE), a PNG with the XML in a text chunk
+const DROPS = [
+  { name: 'network.drawio', fixture: 'fixture.drawio', type: '' },
+  { name: 'network.drawio.svg', fixture: 'saved.drawio.svg', type: 'image/svg+xml' },
+  { name: 'network.drawio.png', fixture: 'fixture.drawio.png', type: 'image/png' },
+];
 
-  await expect(previews(page)).toHaveCount(1, { timeout: 30_000 });
-  await expectLoaded(previews(page));
-  // The picture starts where it was dropped (the box's corner a grid step or so up and left of it)
-  const shown = (await previews(page).boundingBox())!;
-  expect(Math.abs(shown.x - at.x)).toBeLessThanOrEqual(16);
-  expect(Math.abs(shown.y - at.y)).toBeLessThanOrEqual(24);
+for (const drop of DROPS) {
+  test(`drop a ${drop.name.slice('network'.length)} file → preview at the drop point`, async ({ page, api }) => {
+    const p = await openPage(page, api, `Diagram drop page ${drop.name}`);
+    const c = (await canvas(page).boundingBox())!;
+    const at = { x: c.x + 320, y: c.y + 200 };
+    const files = await page.evaluateHandle(
+      ({ b64, name, type }) => {
+        const data = new DataTransfer();
+        const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+        data.items.add(new File([bytes], name, { type }));
+        return data;
+      },
+      { b64: fixture(drop.fixture).toString('base64'), name: drop.name, type: drop.type }
+    );
+    await canvas(page).dispatchEvent('dragover', { dataTransfer: files, clientX: at.x, clientY: at.y });
+    await canvas(page).dispatchEvent('drop', { dataTransfer: files, clientX: at.x, clientY: at.y });
 
-  await expect.poll(async () => (await content(api, p.page.id)).boxes.length).toBe(1);
-  const [box] = (await content(api, p.page.id)).boxes;
-  const [id] = diagramIds(box.doc);
-  expect((await api.get<DiagramFull>(`/api/diagrams/${id}`)).xml).toContain('Fixture gateway');
-});
+    await expect(previews(page)).toHaveCount(1, { timeout: 30_000 });
+    await expectLoaded(previews(page));
+    // The picture starts where it was dropped (the box's corner a grid step or so up and left of it)
+    const shown = (await previews(page).boundingBox())!;
+    expect(Math.abs(shown.x - at.x)).toBeLessThanOrEqual(16);
+    expect(Math.abs(shown.y - at.y)).toBeLessThanOrEqual(24);
+
+    await expect.poll(async () => (await content(api, p.page.id)).boxes.length).toBe(1);
+    const [box] = (await content(api, p.page.id)).boxes;
+    const [id] = diagramIds(box.doc);
+    expect((await api.get<DiagramFull>(`/api/diagrams/${id}`)).xml).toContain('Fixture gateway');
+  });
+}
 
 test('draft restore after reload', async ({ page, api }) => {
   const diagram = await seedDiagram(api);
@@ -330,6 +343,121 @@ test('a new diagram’s draft discarded: gone, and nothing made', async ({ page,
   await expect(editor(page)).toHaveCount(0);
 });
 
+test('an Insert on a page keeping a new diagram’s draft offers that one first', async ({ page, api }) => {
+  const p = await openPage(page, api, 'Diagram kept draft page');
+  await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
+  await editorReady(page);
+  await addRectangle(page, 'Kept shape');
+  await expect.poll(() => localDraft(page, p.page.id), { timeout: 15_000 }).toContain('Kept shape');
+  await page.reload();
+  const ask = page.getByRole('alertdialog', { name: 'Restore unsaved diagram changes?' });
+  await expect(ask).toBeVisible();
+  // Not now: it stays
+  await page.keyboard.press('Escape');
+  await expect(editor(page)).toHaveCount(0);
+
+  // Another new diagram would replace it: it is offered first
+  await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
+  await expect(ask).toBeVisible();
+  expect(await localDraft(page, p.page.id)).toContain('Kept shape');
+  // Discarded: it goes, and the diagram asked for opens, blank
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  await editorReady(page);
+  expect(await localDraft(page, p.page.id)).toBe('');
+  await expect(drawio(page).getByText('Kept shape', { exact: true })).toHaveCount(0);
+  await addRectangle(page, 'Fresh shape');
+  await expect.poll(() => localDraft(page, p.page.id), { timeout: 15_000 }).toContain('Fresh shape');
+});
+
+/** A box holding text, a diagram and text; the diagram selected by a click, as the box is typed in. */
+async function selectedDiagramPage(page: PwPage, api: Api, title: string) {
+  const diagram = await seedDiagram(api);
+  const doc: DocJSON = {
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Above' }] },
+      { type: 'diagram', attrs: { diagramId: diagram.id, displayWidth: null } },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Below' }] },
+    ],
+  };
+  const p = await openPage(page, api, title, [doc]);
+  await expectLoaded(previews(page));
+  await previews(page).click();
+  await expect(page.getByRole('toolbar', { name: 'Diagram' }).getByRole('button', { name: 'Edit' })).toBeVisible();
+  return { ...p, diagram };
+}
+
+const nodeTypes = (doc: DocJSON) => (doc.content ?? []).map((n) => (n as { type: string }).type);
+
+test('an insert with a diagram selected never replaces it: a code block goes after it', async ({ page, api }) => {
+  const p = await selectedDiagramPage(page, api, 'Diagram selected code page');
+  await insertBar(page).getByRole('button', { name: 'Code block' }).click();
+  await expect(codeBlocksIn(page)).toHaveCount(1);
+  await expect(previews(page)).toHaveCount(1);
+  await expect
+    .poll(async () => nodeTypes((await content(api, p.page.id)).boxes[0].doc))
+    .toEqual(['paragraph', 'diagram', 'code_block', 'paragraph']);
+  expect(diagramIds((await content(api, p.page.id)).boxes[0].doc)).toEqual([p.diagram.id]);
+});
+
+test('an insert with a diagram selected never replaces it: a new diagram goes after it, on its first save', async ({ page, api }) => {
+  const p = await selectedDiagramPage(page, api, 'Diagram selected diagram page');
+  await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
+  await editorReady(page);
+  await addRectangle(page, 'Second diagram');
+  await saveAndExit(page);
+  await expect(editor(page)).toHaveCount(0);
+  await expect(previews(page)).toHaveCount(2);
+  await expect.poll(async () => diagramIds((await content(api, p.page.id)).boxes[0].doc).length).toBe(2);
+  const [first, second] = diagramIds((await content(api, p.page.id)).boxes[0].doc);
+  expect(first).toBe(p.diagram.id);
+  expect((await api.get<DiagramFull>(`/api/diagrams/${second}`)).xml).toContain('Second diagram');
+  expect(nodeTypes((await content(api, p.page.id)).boxes[0].doc)).toEqual(['paragraph', 'diagram', 'diagram', 'paragraph']);
+});
+
+for (const kind of ['a new box', 'the box being typed in'] as const) {
+  test(`a new diagram’s first save that comes back after the page has gone still lands in ${kind}`, async ({ page, api }) => {
+    const boot = await api.bootstrap();
+    const section = boot.sections[0];
+    const made = await api.post<Page>('/api/pages', { sectionId: section.id, title: 'Diagram leaving page' });
+    const boxId = ulid();
+    if (kind === 'the box being typed in') {
+      const text: DocJSON = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Before' }] }] };
+      await api.post<Box>('/api/boxes', { id: boxId, pageId: made.id, x: 40, y: 40, width: null, z: 0, doc: text });
+    }
+    // Into the page from another, so Back stays in the app
+    await openApp(page, `/n/${section.notebookId}/s/${section.id}`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Welcome to Daedalus');
+    await page.getByText('Diagram leaving page').first().click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Diagram leaving page');
+    if (kind === 'the box being typed in') {
+      await boxes(page).first().locator('.ProseMirror p').click();
+      await page.keyboard.press('End');
+    }
+    await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
+    await editorReady(page);
+    await addRectangle(page, 'Late shape');
+    // A slow network: the save comes back after Back has left the page
+    let answered = false;
+    await page.route('**/api/diagrams', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      await new Promise((done) => setTimeout(done, 3_000));
+      await route.continue();
+      answered = true;
+    });
+    await saveAndExit(page);
+    await page.evaluate(() => history.back());
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Welcome to Daedalus');
+    await expect.poll(() => answered, { timeout: 15_000 }).toBe(true);
+
+    await expect
+      .poll(async () => (await content(api, made.id)).boxes.map((b) => ({ own: b.id === boxId, types: nodeTypes(b.doc) })))
+      .toEqual(kind === 'a new box' ? [{ own: false, types: ['diagram'] }] : [{ own: true, types: ['paragraph', 'diagram'] }]);
+    const [box] = (await content(api, made.id)).boxes;
+    expect((await api.get<DiagramFull>(`/api/diagrams/${diagramIds(box.doc)[0]}`)).xml).toContain('Late shape');
+  });
+}
+
 test('search finds a diagram label', async ({ page, api }) => {
   const p = await openPage(page, api, 'Diagram search page');
   await insertBar(page).getByRole('button', { name: 'Diagram' }).click();
@@ -350,7 +478,10 @@ test('a save over a newer version keeps both: a conflict copy holds this one', a
   // Saved elsewhere meanwhile
   const elsewhere = FIXTURE_XML.replace('Fixture gateway', 'Saved elsewhere');
   await api.put(`/api/diagrams/${diagram.id}`, { xml: elsewhere, svg: FIXTURE_SVG, version: diagram.version });
+  const drafted = page.waitForResponse((r) => r.url().endsWith(`/api/diagrams/${diagram.id}/draft`) && r.request().method() === 'PUT' && r.ok());
   await addRectangle(page, 'Edited here');
+  await drafted;
+  expect((await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).draftXml).toContain('Edited here');
   await saveAndExit(page);
 
   await expect(editor(page)).toHaveCount(0);
@@ -371,6 +502,8 @@ test('a save over a newer version keeps both: a conflict copy holds this one', a
   expect((made.doc.content?.[0] as { attrs: { displayWidth: number } }).attrs.displayWidth).toBe(240);
   expect((await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).xml).toBe(elsewhere);
   expect((await api.get<DiagramFull>(`/api/diagrams/${copyId}`)).xml).toContain('Edited here');
+  // What was drafted on the original lives in the copy: the original offers nothing to restore over its newer version
+  await expect.poll(async () => (await api.get<DiagramFull>(`/api/diagrams/${diagram.id}`)).draftXml).toBeNull();
 });
 
 test('an editor that doesn’t load makes nothing', async ({ page, api }) => {

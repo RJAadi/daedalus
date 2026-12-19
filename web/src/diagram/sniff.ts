@@ -52,9 +52,13 @@ function pngHasDiagram(bytes: Uint8Array): boolean {
   return false;
 }
 
-/** Text without a byte-order mark, leading space, an XML declaration or comments before its root. */
+/**
+ * Text from its root on: without a byte-order mark, leading space, an XML
+ * declaration, comments or a DOCTYPE (draw.io saves a .drawio.svg with all
+ * three before its <svg>).
+ */
 function rootOf(text: string): string {
-  return text.replace(/^\uFEFF/, '').replace(/^(\s+|<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->)+/, '');
+  return text.replace(/^\uFEFF/, '').replace(/^(\s+|<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)+/i, '');
 }
 
 /** draw.io XML as copied or saved: an `mxfile` or a bare `mxGraphModel` at its root. */

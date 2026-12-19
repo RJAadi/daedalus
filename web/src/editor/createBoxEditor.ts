@@ -24,9 +24,11 @@
  * - `listen` hears every change to the editor's state (and its focus), and
  *   Mod-k asking for the link field; the format bar uses it.
  * - `insertBlock` puts a block (a code block, a diagram) where the selection
- *   is, replacing it: the caret goes into a code block, a diagram is
- *   selected; with `focus: false` the focus stays where it is (the diagram
- *   editor's).
+ *   is, replacing selected text: the caret goes into a code block, a diagram
+ *   is selected. A selected node (a diagram) is never replaced: the block
+ *   goes after it. With `focus: false` (a diagram's first save, later) the
+ *   focus stays where it is and nothing is replaced; `at` puts it at that
+ *   point.
  * - `onPlainPaste` hears every paste into the text that carries plain text
  *   (paste.ts): the clipboard's plain text exactly, and the range it went
  *   into.
@@ -101,7 +103,7 @@ export interface BoxEditorHandle {
   /** Settings that changed while the box is open (spell-check; line numbers, indent width and font size in code). */
   setSettings(settings: Settings): void;
   focusAt(clientX: number, clientY: number): void;
-  insertBlock(node: PmNode, opts?: { focus?: boolean }): void;
+  insertBlock(node: PmNode, opts?: { focus?: boolean; at?: number }): void;
   isEmpty(): boolean;
   listen(fn: (event: EditorEvent) => void): () => void;
   destroy(): void;
@@ -493,15 +495,20 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
       view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
       view.focus();
     },
-    insertBlock(node, { focus = true } = {}) {
-      const tr = view.state.tr.replaceSelectionWith(node, false);
+    insertBlock(node, { focus = true, at } = {}) {
+      const { selection, doc } = view.state;
+      // Nothing is replaced but a text selection by an insert made now: a selected node (a diagram)
+      // stays and the block goes after it; an insert made later never takes what was selected meanwhile
+      const keep = at !== undefined || selection instanceof NodeSelection || !focus;
+      const pos = at !== undefined ? Math.max(0, Math.min(at, doc.content.size)) : selection.to;
+      const tr = keep ? view.state.tr.replaceRangeWith(pos, pos, node) : view.state.tr.replaceSelectionWith(node, false);
       // The node as it went in (the very same object): the caret at its end, or the node selected
-      let at = -1;
-      tr.doc.descendants((n, pos) => {
-        if (n === node) at = pos;
-        return at < 0;
+      let put = -1;
+      tr.doc.descendants((n, p) => {
+        if (n === node) put = p;
+        return put < 0;
       });
-      if (at >= 0) tr.setSelection(node.isTextblock ? TextSelection.create(tr.doc, at + 1 + node.content.size) : NodeSelection.create(tr.doc, at));
+      if (put >= 0) tr.setSelection(node.isTextblock ? TextSelection.create(tr.doc, put + 1 + node.content.size) : NodeSelection.create(tr.doc, put));
       view.dispatch(tr.scrollIntoView());
       if (focus) view.focus();
     },

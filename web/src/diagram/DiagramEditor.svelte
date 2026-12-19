@@ -58,9 +58,11 @@
      * browser until its first save. `draft`: the one kept before, to offer back.
      */
     local?: { pageId: Id; target: LocalDraftTarget; draft?: LocalDraft };
+    /** That draft was discarded (the editor has closed). */
+    ondiscarded?: () => void;
   }
 
-  let { id, mode, reduced = false, oninsert, onconflict, onsaved, onclose, local }: Props = $props();
+  let { id, mode, reduced = false, oninsert, onconflict, onsaved, onclose, local, ondiscarded }: Props = $props();
 
   /** How often the protocol's clock is checked. */
   const TICK_MS = 250;
@@ -88,6 +90,8 @@
   let target: { id: Id; version: number } | null = null;
   /** The id a new diagram (or a conflict's copy) is made with, the same for each try (the server takes a retry as the same). */
   let pendingId: Id | null = null;
+  /** The ids a create went out with: another create with one is a retry. */
+  const sent = new Set<Id>();
   /** A draft may be on the server for the target (one was opened, or written here). */
   let drafted = false;
   let closed = false;
@@ -163,6 +167,7 @@
     if (id === null) {
       dropLocal();
       close();
+      ondiscarded?.();
       return;
     }
     dropDraft();
@@ -196,13 +201,29 @@
     }
   }
 
+  /**
+   * Make the diagram that a first save (or a conflict's copy) goes to, with
+   * the same id each try. The server takes a retry as the first one and
+   * answers what that one stored, whatever this one sent; so a retry puts
+   * what is here now over it.
+   */
+  async function createFrom(saved: { xml: string; svg: string }): Promise<DiagramMeta> {
+    const id = (pendingId ??= ulid());
+    const retry = sent.has(id);
+    sent.add(id);
+    const made = await api.diagrams.create({ id, xml: saved.xml, svg: saved.svg });
+    return retry ? api.diagrams.save(id, { xml: saved.xml, svg: saved.svg, version: made.version }) : made;
+  }
+
   /** A save the user made: written even if the editor closes meanwhile. */
   function save(saved: Extract<ProtocolAction, { type: 'saved' }>) {
+    // A new diagram: in this browser first, so the tab closing while it goes loses nothing
+    if (!target) keepLocal(saved.xml);
     enqueue(async () => {
       try {
         let meta: DiagramMeta;
         if (!target) {
-          meta = await api.diagrams.create({ id: (pendingId ??= ulid()), xml: saved.xml, svg: saved.svg });
+          meta = await createFrom(saved);
           // Saved: the copy kept in this browser goes
           dropLocal();
           pendingId = null;
@@ -214,9 +235,13 @@
           } catch (error) {
             if (!(error instanceof ApiError && error.code === 'stale')) throw error;
             // Saved elsewhere meanwhile: what is here goes on as a new diagram, beside the box
-            meta = await api.diagrams.create({ id: (pendingId ??= ulid()), xml: saved.xml, svg: saved.svg });
-            pendingId = null;
             const original = target.id;
+            meta = await createFrom(saved);
+            pendingId = null;
+            // The original's draft from here is in the copy now: offered there again, a Restore would go over the newer version
+            if (drafted) {
+              await api.diagrams.dropDraft(original).catch((e: unknown) => console.warn('Couldn’t drop the diagram’s draft', e));
+            }
             onconflict(original, meta);
           }
           target = { id: meta.id, version: meta.version };
@@ -228,9 +253,11 @@
         onsaved(meta);
         if (saved.exit) close();
       } catch (error) {
+        // Not saved: draw.io says so, and what this save held is the draft again (lost otherwise if the tab closes now)
+        protocol?.saveFailed();
+        writeDraft(saved.xml);
         if (error instanceof ApiError && error.status === 401) return;
         console.warn('Couldn’t save the diagram', error);
-        protocol?.saveFailed();
         notice = error instanceof ApiError && error.code === 'too_large' ? TOO_LARGE : SAVE_FAILED;
       }
     });
@@ -240,7 +267,7 @@
   function writeDraft(xml: string, keepalive = false) {
     const to = target;
     if (!to) {
-      if (local) writeLocalDraft(local.pageId, { id: (pendingId ??= ulid()), xml, target: local.target, savedAt: Date.now() });
+      keepLocal(xml);
       return;
     }
     drafted = true;
@@ -255,6 +282,11 @@
         (error: unknown) => console.warn('Couldn’t keep the diagram’s draft', error)
       )
     );
+  }
+
+  /** A new diagram's draft, kept in this browser until its first save. */
+  function keepLocal(xml: string) {
+    if (local) writeLocalDraft(local.pageId, { id: (pendingId ??= ulid()), xml, target: local.target, savedAt: Date.now() });
   }
 
   /** A new diagram's draft in this browser: this one's (or the one offered back), not a newer diagram's. */
