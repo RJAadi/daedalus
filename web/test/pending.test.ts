@@ -1,7 +1,16 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
-import { memoryStore, openPendingStore, pendingKey, type PendingStore } from '../src/sync/pending.ts';
+import {
+  memoryStore,
+  openPendingStore,
+  openPendingStoreInWorker,
+  pendingKey,
+  serveStore,
+  workerStore,
+  type PendingStore,
+  type StorePort,
+} from '../src/sync/pending.ts';
 
 type Rec = { kind: 'box' | 'page'; id: string; text?: string };
 
@@ -21,6 +30,15 @@ function raw(factory: IDBFactory, key: string): Promise<unknown> {
     };
     open.onerror = () => reject(open.error);
   });
+}
+
+/** A worker in this process: serveStore at the far end of a channel whose messages are copied and arrive a moment later. */
+function workerChannel(factory: IDBFactory | undefined): StorePort {
+  const deliver = (to: StorePort, message: unknown) => setTimeout(() => to.onmessage?.({ data: structuredClone(message) } as MessageEvent));
+  const page: StorePort = { onmessage: null, postMessage: (message) => deliver(worker, message) };
+  const worker: StorePort = { onmessage: null, postMessage: (message) => deliver(page, message) };
+  serveStore(worker, factory);
+  return page;
 }
 
 describe('the pending store', () => {
@@ -48,13 +66,14 @@ describe('the pending store', () => {
 
   it('two tabs keep their own parts of one record: neither replaces nor deletes the other’s', async () => {
     const factory = new IDBFactory();
-    const stores: Array<[string, PendingStore<Rec>]> = [
-      ['IndexedDB', await openPendingStore<Rec>(factory)],
-      ['memory', memoryStore<Rec>()],
+    const stores: Array<[string, PendingStore<Rec>, PendingStore<Rec>]> = [
+      ['IndexedDB', await openPendingStore<Rec>(factory), await openPendingStore<Rec>(factory)],
+      ['worker', await workerStore<Rec>(workerChannel(factory)), await workerStore<Rec>(workerChannel(factory))],
+      ['memory', memoryStore<Rec>(), memoryStore<Rec>()],
     ];
-    for (const [name, a] of stores) {
+    for (const [name, a, other] of stores) {
       // Both tabs' connections (one store object in memory)
-      const b = name === 'IndexedDB' ? await openPendingStore<Rec>(factory) : a;
+      const b = name === 'memory' ? a : other;
       // Written at the same moment from both: each read-change-write is whole
       await Promise.all([a.put('A', { kind: 'box', id: 'x', text: 'typed in A' }), b.put('B', { kind: 'box', id: 'x', text: 'moved in B' })]);
       expect(sorted(await a.all()), name).toEqual([
@@ -90,5 +109,55 @@ describe('the pending store', () => {
     const refusing = { open: () => { throw new DOMException('denied', 'SecurityError'); } } as unknown as IDBFactory;
     expect((await openPendingStore<Rec>(refusing)).persistent).toBe(false);
     expect(memoryStore().persistent).toBe(false);
+  });
+
+  it('in a worker: the records are where the page’s own store finds them, each write in the order made', async () => {
+    const factory = new IDBFactory();
+    const store = await workerStore<Rec>(workerChannel(factory));
+    expect(store.persistent).toBe(true);
+    // Typed fast: writes not waited for, the newest last
+    await Promise.all(['o', 'on', 'one'].map((text) => store.put('t1', { kind: 'box', id: 'a', text })));
+    await store.put('t1', { kind: 'page', id: 'a', text: 'title' });
+    expect(await raw(factory, 'box:a')).toEqual({ kind: 'box', id: 'a', parts: { t1: { kind: 'box', id: 'a', text: 'one' } } });
+    const direct = await openPendingStore<Rec>(factory);
+    expect(sorted(await direct.all())).toEqual(sorted(await store.all()));
+    expect(sorted(await store.all())).toEqual([
+      { key: 'box:a', tab: 't1', record: { kind: 'box', id: 'a', text: 'one' } },
+      { key: 'page:a', tab: 't1', record: { kind: 'page', id: 'a', text: 'title' } },
+    ]);
+    await store.delete('box:a', ['t1']);
+    expect(await raw(factory, 'box:a')).toBeUndefined();
+  });
+
+  it('a worker without IndexedDB, or one that never answers, is given up on; the app’s store then opens on the page', async () => {
+    await expect(workerStore<Rec>(workerChannel(undefined))).rejects.toThrow('No IndexedDB');
+
+    vi.useFakeTimers();
+    try {
+      const silent: StorePort = { onmessage: null, postMessage: () => {} };
+      const opening = workerStore<Rec>(silent);
+      const failed = expect(opening).rejects.toThrow('didn’t answer');
+      await vi.advanceTimersByTimeAsync(5000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // A worker that goes: what was waiting fails (the saver then says changes only last while the tab is open)
+    let stop!: (error: unknown) => void;
+    const port = workerChannel(new IDBFactory());
+    const store = await workerStore<Rec>(port, (fail) => (stop = fail));
+    port.postMessage = () => {};
+    const waiting = store.put('t1', { kind: 'box', id: 'a', text: 'lost with the worker' });
+    stop(new Error('The worker stopped'));
+    await expect(waiting).rejects.toThrow('The worker stopped');
+
+    // No Worker here (jsdom): the page's own IndexedDB store
+    expect(typeof Worker).toBe('undefined');
+    const fallback = await openPendingStoreInWorker<Rec>();
+    expect(fallback.persistent).toBe(true);
+    await fallback.put('t1', { kind: 'box', id: 'z', text: 'here' });
+    expect(await (await openPendingStore<Rec>()).all()).toContainEqual({ key: 'box:z', tab: 't1', record: { kind: 'box', id: 'z', text: 'here' } });
+    await fallback.delete('box:z', ['t1']);
   });
 });

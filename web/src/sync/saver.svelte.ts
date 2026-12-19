@@ -56,7 +56,7 @@ import { api, ApiError, type BoxCreate } from '../lib/api.ts';
 import { autoMaxWidth, fromGeometry } from '../page/geometry.ts';
 import { conflictPlacement } from '../page/placement.ts';
 import { snackbar } from '../ui/snackbar.svelte.ts';
-import { openPendingStore, pendingKey, type PendingPart, type PendingStore } from './pending.ts';
+import { openPendingStoreInWorker, pendingKey, type PendingPart, type PendingStore } from './pending.ts';
 
 /** How long after the last keystroke a box's document is saved. */
 export const DOC_DEBOUNCE_MS = 600;
@@ -856,7 +856,7 @@ export class Saver {
   // ---- Boot ----
 
   private store(): Promise<PendingStore> {
-    this.storePromise ??= Promise.all([this.options.store ?? openPendingStore(), this.tabClaimed]).then(([store]) => {
+    this.storePromise ??= Promise.all([this.options.store ?? openPendingStoreInWorker(), this.tabClaimed]).then(([store]) => {
       this.persistent = store.persistent;
       return store;
     });

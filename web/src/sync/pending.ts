@@ -11,6 +11,9 @@
  * its last part. A tab taking over a closed tab's part drops that part in the
  * same write.
  *
+ * The app's store does this IndexedDB work in a worker, so copying a big
+ * record in and out doesn't hold up typing (openPendingStoreInWorker).
+ *
  * Where IndexedDB is missing, refused (some private modes) or doesn't answer
  * in time, the store keeps its records in memory instead and `persistent` is
  * false: they still go to the server, but not if the tab closes first, and
@@ -193,5 +196,126 @@ export async function openPendingStore<T extends PendingRecord = PendingRecord>(
     return databaseStore<T>(await openDatabase(factory));
   } catch {
     return memoryStore<T>();
+  }
+}
+
+// ---- In a worker ----
+//
+// Copying a record into IndexedDB and back out is the page's own work: for a
+// box holding a 20,000-line log, some 15 ms on every keystroke. So the page
+// hands each write to a worker (pending.worker.ts), which does the same
+// read-change-write there; the page only copies the record into the message.
+
+/** One end of a channel to the worker (a Worker, or the worker's own scope). */
+export interface StorePort {
+  postMessage(message: unknown): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+}
+
+type Ask =
+  | { id: number; op: 'open' }
+  | { id: number; op: 'put'; tab: string; record: PendingRecord; drop: readonly string[] }
+  | { id: number; op: 'delete'; key: string; tabs: readonly string[] }
+  | { id: number; op: 'all' };
+type Answer = { id: number; ok: true; value?: unknown } | { id: number; ok: false; error: string };
+
+/**
+ * The worker's side: IndexedDB's store, opened when the page asks, doing what
+ * the page asks in the order it asks (each write's transaction is made in
+ * that order, so the newest write is the last).
+ */
+export function serveStore(port: StorePort, factory: IDBFactory | undefined): void {
+  let store: Promise<PendingStore> = Promise.reject(new Error('The pending store isn’t open'));
+  store.catch(() => {});
+  port.onmessage = ({ data }) => {
+    const ask = data as Ask;
+    const answer = (value?: unknown) => port.postMessage({ id: ask.id, ok: true, value } satisfies Answer);
+    const fail = (error: unknown) => port.postMessage({ id: ask.id, ok: false, error: String(error) } satisfies Answer);
+    if (ask.op === 'open') {
+      store = factory ? openDatabase(factory).then((db) => databaseStore(db)) : Promise.reject(new Error('No IndexedDB'));
+      store.then(() => answer(), fail);
+      return;
+    }
+    store
+      .then((s): Promise<unknown> => (ask.op === 'put' ? s.put(ask.tab, ask.record, ask.drop) : ask.op === 'delete' ? s.delete(ask.key, ask.tabs) : s.all()))
+      .then(answer, fail);
+  };
+}
+
+/** Longer than the worker's own wait for IndexedDB to open: a worker that never answers is given up on after this. */
+const WORKER_TIMEOUT_MS = OPEN_TIMEOUT_MS + 2000;
+
+/**
+ * The page's side: a store whose IndexedDB work runs at the other end of
+ * `port`. It rejects when the worker can't open IndexedDB, or doesn't answer;
+ * `onfail` is given a way to fail every write still waiting (the worker went).
+ */
+export function workerStore<T extends PendingRecord = PendingRecord>(
+  port: StorePort,
+  onfail?: (fail: (error: unknown) => void) => void
+): Promise<PendingStore<T>> {
+  let next = 0;
+  const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: unknown) => void }>();
+  port.onmessage = ({ data }) => {
+    const answer = data as Answer;
+    const w = waiting.get(answer.id);
+    if (!w) return;
+    waiting.delete(answer.id);
+    if (answer.ok) w.resolve(answer.value);
+    else w.reject(new Error(answer.error));
+  };
+  onfail?.((error) => {
+    for (const w of waiting.values()) w.reject(error);
+    waiting.clear();
+  });
+  type Message = Ask extends infer A ? (A extends Ask ? Omit<A, 'id'> : never) : never;
+  const ask = <R>(message: Message): Promise<R> =>
+    new Promise<R>((resolve, reject) => {
+      const id = ++next;
+      waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      try {
+        port.postMessage({ ...message, id });
+      } catch (error) {
+        waiting.delete(id);
+        reject(error);
+      }
+    });
+  const store: PendingStore<T> = {
+    persistent: true,
+    put: (tab, record, drop = []) => ask<void>({ op: 'put', tab, record, drop: [...drop] }),
+    delete: (key, tabs) => ask<void>({ op: 'delete', key, tabs: [...tabs] }),
+    all: () => ask<PendingPart<T>[]>({ op: 'all' }),
+  };
+  return new Promise<PendingStore<T>>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('The pending store’s worker didn’t answer')), WORKER_TIMEOUT_MS);
+    ask<void>({ op: 'open' }).then(
+      () => {
+        clearTimeout(timer);
+        resolve(store);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+/** The pending store with its IndexedDB work in a worker; where that can't be, as openPendingStore. */
+export async function openPendingStoreInWorker<T extends PendingRecord = PendingRecord>(): Promise<PendingStore<T>> {
+  if (typeof Worker === 'undefined') return openPendingStore<T>();
+  let worker: Worker | null = null;
+  try {
+    const started = new Worker(new URL('./pending.worker.ts', import.meta.url), { type: 'module', name: 'pending-store' });
+    worker = started;
+    return await workerStore<T>(started, (fail) => {
+      started.onerror = (event) => {
+        event.preventDefault();
+        fail(new Error(event.message || 'The pending store’s worker stopped'));
+      };
+    });
+  } catch {
+    worker?.terminate();
+    return openPendingStore<T>();
   }
 }
