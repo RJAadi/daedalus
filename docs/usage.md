@@ -27,7 +27,7 @@ On a Mac, `Ctrl` in the shortcuts below is `⌘`, except in `Ctrl+Alt+N`, `Ctrl+
 A notebook holds sections, a section holds pages, and a page can have subpages, two levels deep below a top-level page. Selecting moves right along the columns: a notebook shows its sections, a section opens at the page last opened in it (in this browser).
 
 - **Create:** **New notebook** at the foot of the notebooks column, **New section** and **New page** (the + in each column's head, or the button in an empty column). A new notebook or section is named in place; a new page opens with an empty title. `Ctrl+Alt+N` makes a new page right after the open one, at its level.
-- **Rename:** **Rename** in the row's menu, or `F2` on the row. A page is also renamed by typing its title on the page.
+- **Rename:** **Rename** in the row's menu, or `F2` on the row. A page is also renamed by typing its title on the page. A rename made in another tab while you type a name keeps what you typed; the name saved last wins.
 - **Colour:** notebooks and sections take one of the Fluent shared colours (**Colour** in the row's menu).
 - **Row menu:** right-click a row, or its more button on hover, or `Shift+F10` (or the menu key) on the row. Notebooks and sections have **Rename**, **Colour** and **Delete**; pages have **Rename**, **Move to…** and **Delete**.
 - **Page menu:** the open page's **Page options** button, at the right end of the bar above the page, works with the navigation hidden too. It has **Find on page** (`Ctrl+F`), **Move to…**, **Change date and time** and **Delete page**. While the page is in Trash, **Move to…** and **Delete page** are off.

@@ -139,6 +139,7 @@
           <InlineName
             value=""
             label="Notebook name"
+            oninput={(text) => (draft = text)}
             onsave={(name) => {
               draft = '';
               onsave('new', name);

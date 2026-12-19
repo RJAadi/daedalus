@@ -3,9 +3,12 @@
   or a rename. It opens focused with the name selected. Enter or leaving the
   field saves; Escape puts it back. An empty name (or the same one) saves
   nothing, unless `allowEmpty` (a page's title, shown as "Untitled page").
+  The field starts from `value` and is the user's from then on: a rename
+  from elsewhere while it is open doesn't replace what is typed. `oninput`
+  hears each change (a new notebook's disc shows the typed initial).
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
   interface Props {
     value: string;
@@ -14,9 +17,13 @@
     allowEmpty?: boolean;
     onsave: (text: string) => void;
     oncancel: () => void;
+    oninput?: (text: string) => void;
   }
 
-  let { value, label, allowEmpty = false, onsave, oncancel }: Props = $props();
+  let { value, label, allowEmpty = false, onsave, oncancel, oninput }: Props = $props();
+
+  /** The name it opened with: what Escape keeps, and what an unchanged save compares with. */
+  const initial = untrack(() => value);
 
   let input: HTMLInputElement;
   let done = false;
@@ -31,7 +38,7 @@
     if (done) return;
     done = true;
     const text = input.value.trim();
-    if (save && text !== value.trim() && (text || allowEmpty)) onsave(text);
+    if (save && text !== initial.trim() && (text || allowEmpty)) onsave(text);
     else oncancel();
   }
 
@@ -52,13 +59,14 @@
   bind:this={input}
   class="inline-name"
   type="text"
-  {value}
+  value={initial}
   aria-label={label}
   placeholder={label}
   maxlength={200}
   spellcheck="false"
   autocomplete="off"
   {onkeydown}
+  oninput={() => oninput?.(input.value)}
   onblur={() => finish(true)}
   onpointerdown={(e) => e.stopPropagation()}
   onclick={(e) => e.stopPropagation()}
