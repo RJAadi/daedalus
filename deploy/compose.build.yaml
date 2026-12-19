@@ -1,0 +1,8 @@
+# Builds the image from this checkout in place of the published one. Use it on top of compose.yaml:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.build.yaml up -d --build
+services:
+  daedalus:
+    image: daedalus:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile

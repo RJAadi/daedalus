@@ -1,0 +1,96 @@
+Daedalus
+Copyright (c) 2026 Aadithyan JR
+
+Daedalus is licensed under the MIT License (LICENSE). It bundles the
+third-party components below, each under its own licence. Settings → About
+in the app lists them with the rest of its dependencies.
+
+
+draw.io
+-------
+
+The draw.io web application (https://github.com/jgraph/drawio), at the
+version pinned in scripts/drawio.json. It is not in this repository:
+scripts/fetch-drawio.mjs downloads the release's draw.war at build time,
+checks its SHA-256 and unpacks it into server/vendor/drawio/, leaving out the
+files the embedded editor never loads (the TRIM list in the script). No file
+is changed.
+
+Copyright (c) JGraph Holdings Ltd, draw.io AG.
+Licensed under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+
+Its icon sets and stencil libraries carry an extra term (not for use in
+Atlassian products), in stencils/LICENSE, shapes/LICENSE and img/LICENSE:
+
+  The icon sets and stencil libraries included in this software, and any
+  derivatives thereof (including conversions to other formats, traced
+  reproductions, substantially similar visual representations, or
+  AI-generated images created using these icons as reference or training
+  input), may not be used as software assets in, distributed for use with, or
+  incorporated into Atlassian products or products distributed through the
+  Atlassian marketplace or plugin ecosystem, without explicit written
+  permission.
+
+  This restriction does not apply to end-user diagram output (such as
+  exported images or documents) created using this software.
+
+Its diagram templates (templates/) are licensed under the Creative Commons
+Attribution 4.0 International Public License (templates/LICENSE). Its
+orthogonal edge router, libavoid-js (js/libavoid-js/), is licensed under the
+GNU Lesser General Public License 2.1 (js/libavoid-js/LICENSE).
+
+
+ProseMirror
+-----------
+
+prosemirror-model, -state, -view, -transform, -history, -keymap, -commands,
+-inputrules, -schema-list, -dropcursor and -gapcursor
+(https://prosemirror.net).
+Copyright (C) 2015-2017 by Marijn Haverbeke and others.
+MIT License.
+
+
+CodeMirror and Lezer
+--------------------
+
+@codemirror/* and @lezer/* (https://codemirror.net).
+Copyright (C) 2018-2021 by Marijn Haverbeke and others.
+MIT License.
+
+codemirror-lang-hcl.
+Copyright (C) 2021 by Marijn Haverbeke and others.
+MIT License.
+
+
+Language detection
+------------------
+
+The guesslang model (https://github.com/yoeo/guesslang), MIT License, as
+packaged by @vscode/vscode-languagedetection
+(https://github.com/microsoft/vscode-languagedetection).
+Copyright (c) Microsoft Corporation.
+MIT License.
+
+
+Fonts
+-----
+
+Google Sans Flex.
+Copyright 2025 The Google Sans Flex Project Authors.
+SIL Open Font License, Version 1.1:
+web/src/assets/fonts/LICENSE-google-sans-flex.txt
+
+Google Sans Code.
+Copyright 2025 The Google Sans Code Project Authors.
+SIL Open Font License, Version 1.1:
+web/src/assets/fonts/LICENSE-google-sans-code.txt
+
+
+Icons
+-----
+
+Material Symbols (a subset, web/src/assets/icons/material-symbols.svg).
+Copyright 2023 Google LLC.
+Licensed under the Apache License, Version 2.0:
+web/src/assets/icons/LICENSE-material-symbols.txt

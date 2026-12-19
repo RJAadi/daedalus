@@ -4,6 +4,9 @@ node_modules/
 **/dist/
 server/public/
 
+# draw.io: the image build downloads and checks its own copy (scripts/fetch-drawio.mjs)
+server/vendor/
+
 # Version control
 .git/
 .gitignore

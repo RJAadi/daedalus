@@ -44,7 +44,11 @@ Unless required by applicable law or agreed to in writing, software distributed 
 
 const CC0 = `fractional-indexing is dedicated to the public domain under Creative Commons CC0 1.0 Universal: to the extent possible under law, its author has waived all copyright and related or neighbouring rights to it.`;
 
-/** The text of each licence; the OFL's is the fonts' own file, without its copyright line (listed above). */
+/**
+ * The text of each licence. The OFL's is the fonts' own: both font files
+ * (LICENSE-google-sans-flex.txt, LICENSE-google-sans-code.txt) carry the same
+ * text after their copyright lines, which are listed above.
+ */
 export const LICENCES: { id: LicenceId; name: string; text: string }[] = [
   { id: 'MIT', name: 'MIT License', text: MIT },
   { id: 'Apache-2.0', name: 'Apache License 2.0', text: APACHE },

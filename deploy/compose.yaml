@@ -1,0 +1,21 @@
+# The published image. To build it from this checkout instead, add compose.build.yaml:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.build.yaml up -d --build
+services:
+  daedalus:
+    image: rjaadi001/daedalus:alpha-1.0
+    ports:
+      # This machine only. In the container the server listens on 0.0.0.0 and answers
+      # any Host header, so set DAEDALUS_PASSCODE before publishing the port more widely.
+      - "127.0.0.1:4790:4790"
+    volumes:
+      - daedalus-data:/data
+    # Optional: uncomment to set
+    # environment:
+    #   DAEDALUS_PASSCODE: "choose-a-passcode"   # 4 to 128 characters; only while none is stored
+    #   TZ: "Europe/Amsterdam"                   # backups and the daily cleanup run at server time
+    #   TRUST_PROXY: "1"                         # one reverse proxy in front; see docs/configuration.md#trust_proxy
+    #   PORT: "4790"                             # change the port entry above to match
+    restart: unless-stopped
+
+volumes:
+  daedalus-data:
