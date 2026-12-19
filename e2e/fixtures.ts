@@ -9,12 +9,13 @@
  * with `freshServer`. `stopServer()` and `startServer()` stop a server and
  * start it again on the same port and DATA_DIR, for restart tests.
  *
- * Every page is watched: a request that leaves the machine (anything but the
- * app's own loopback origin, data: and blob:) fails the test, and so does an
- * uncaught error.
+ * Every page is watched: a request or a WebSocket to an origin this run
+ * didn't start (only the app servers launched here, and any server a spec
+ * starts and names with `allowOrigin`, are its own; data:, blob: and about:
+ * never leave the browser) fails the test, and so does an uncaught error.
  */
 
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -54,7 +55,7 @@ export function missingBuild(): string | null {
 }
 
 /** A free port on loopback: bind port 0, read the port, close. */
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   for (;;) {
     const port = await new Promise<number>((resolve, reject) => {
       const probe = createServer();
@@ -235,6 +236,7 @@ export async function launchServer(options: ServerOptions = {}): Promise<Server>
   }
 
   const url = `http://127.0.0.1:${port}`;
+  allowOrigin(url);
   const api = new Api(url);
   if (options.passcode) await api.login(options.passcode);
 
@@ -269,7 +271,7 @@ interface TestFixtures {
   freshServer: (options?: ServerOptions) => Promise<Server>;
   /** Uncaught errors in any page fail the test. */
   pageErrors: string[];
-  /** Requests that left the machine; any fails the test. */
+  /** Requests and WebSockets to origins this run didn't start; any fails the test. */
   outsideRequests: string[];
 }
 
@@ -278,15 +280,63 @@ interface WorkerFixtures {
   server: Server & { baseline: Uint8Array };
 }
 
-/** A URL that stays on this machine: loopback http(s), or one the browser makes itself. */
-export function isLocal(url: string): boolean {
+// ---- What a page may reach ----
+
+/** The origins of the servers this run started: the app servers `launchServer` made, and those named with `allowOrigin`. */
+const ownOrigins = new Set<string>();
+
+/** A server a spec started itself (its origin, from any URL on it): its pages may reach it. */
+export function allowOrigin(url: string): void {
+  ownOrigins.add(new URL(url).origin);
+}
+
+/**
+ * A URL that stays with this run: on the origin of a server it started (a
+ * WebSocket's ws: or wss: counts as that origin's http: or https:), or one
+ * the browser makes itself (data:, blob:, about:).
+ */
+export function isOwn(url: string): boolean {
   if (/^(data|blob|about):/.test(url)) return true;
   try {
-    const { protocol, hostname } = new URL(url);
-    return (protocol === 'http:' || protocol === 'https:') && ['127.0.0.1', 'localhost', '[::1]'].includes(hostname);
+    const { protocol, host } = new URL(url);
+    const scheme = protocol === 'ws:' ? 'http:' : protocol === 'wss:' ? 'https:' : protocol;
+    return (scheme === 'http:' || scheme === 'https:') && ownOrigins.has(`${scheme}//${host}`);
   } catch {
     return false;
   }
+}
+
+/**
+ * Watch a browser context: every request and WebSocket its pages make to an
+ * origin not this run's own goes in the list returned. Playwright reports a
+ * WebSocket only once its handshake goes out, so one that can't connect (no
+ * server, no network) is caught where it is made: every frame's WebSocket
+ * tells the test its address first.
+ */
+export async function trapOutside(context: BrowserContext): Promise<string[]> {
+  const outside: string[] = [];
+  const trap = (url: string) => {
+    if (!isOwn(url) && !outside.includes(url)) outside.push(url);
+  };
+  context.on('request', (request) => {
+    if (!isOwn(request.url())) outside.push(request.url());
+  });
+  const watch = (page: Page) => page.on('websocket', (socket) => trap(socket.url()));
+  context.pages().forEach(watch);
+  context.on('page', watch);
+  await context.exposeBinding('__trapWebSocket', (_source, url: string) => trap(url));
+  await context.addInitScript(() => {
+    const report = (window as unknown as { __trapWebSocket: (url: string) => void }).__trapWebSocket;
+    window.WebSocket = new Proxy(window.WebSocket, {
+      construct(target, args: [string | URL, (string | string[])?]) {
+        const url = new URL(String(args[0]), location.href);
+        if (url.protocol === 'http:' || url.protocol === 'https:') url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
+        void report(url.href);
+        return Reflect.construct(target, args);
+      },
+    });
+  });
+  return outside;
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
@@ -331,10 +381,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
   outsideRequests: [
     async ({ context }, use) => {
-      const outside: string[] = [];
-      context.on('request', (request) => {
-        if (!isLocal(request.url())) outside.push(request.url());
-      });
+      const outside = await trapOutside(context);
       await use(outside);
       expect(outside, 'requests that left the machine').toEqual([]);
     },

@@ -3,12 +3,15 @@
  * origin, works in embed mode with the JSON protocol: it loads, exports SVG,
  * saves, autosaves and renders dark, and no request leaves the origin.
  * Needs the bundle (`npm run fetch:drawio`); serves it with
- * drawio-spike/server.mjs and embeds it with drawio-spike/host.html.
+ * drawio-spike/server.mjs and embeds it with drawio-spike/host.html. The
+ * fixtures' trap watches every page here, with that server's origin as this
+ * run's own.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { allowOrigin, expect, test } from './fixtures.ts';
 
 type Message = { event?: string; data?: string; xml?: string; exit?: boolean };
 
@@ -22,12 +25,8 @@ declare global {
 let server: ChildProcess;
 let origin = '';
 
-/** Every URL any page in this file requested; the current test's begin at testStart. */
-const requested: string[] = [];
-let testStart = 0;
-/** The URLs that leave the origin (data: and blob: never leave the browser). */
-const outside = (urls: string[]) =>
-  urls.filter((url) => !url.startsWith(`${origin}/`) && !/^(data|blob):/.test(url));
+/** Every URL the current test's page requested. */
+let requested: string[] = [];
 
 test.beforeAll(async () => {
   const script = fileURLToPath(new URL('./drawio-spike/server.mjs', import.meta.url));
@@ -39,6 +38,7 @@ test.beforeAll(async () => {
       if (match) resolve(match[1]);
     });
   });
+  allowOrigin(origin);
 });
 
 test.afterAll(() => {
@@ -46,12 +46,8 @@ test.afterAll(() => {
 });
 
 test.beforeEach(({ page }) => {
-  testStart = requested.length;
+  requested = [];
   page.on('request', (request) => requested.push(request.url()));
-});
-
-test.afterEach(() => {
-  expect(outside(requested.slice(testStart))).toEqual([]);
 });
 
 /** Opens host.html (extra editor parameters in `query`) and waits for the diagram to load. */
@@ -206,11 +202,11 @@ test('dark mode', async ({ page }) => {
   expect(await pixel(page, '#dark', 20, 20)).toBe('18,18,18');
 });
 
-test('no outside requests', async ({ page }) => {
+test('no outside requests', async ({ page, outsideRequests }) => {
   await openEditor(page);
   await nextEvent(page, 'export', () => post(page, { action: 'export', format: 'svg' }));
   await nextEvent(page, 'export', () => post(page, { action: 'export', format: 'xmlpng' }));
   await page.waitForLoadState('networkidle');
   expect(requested.filter((url) => url.startsWith(`${origin}/drawio/`)).length).toBeGreaterThan(10);
-  expect(outside(requested)).toEqual([]);
+  expect(outsideRequests).toEqual([]);
 });
