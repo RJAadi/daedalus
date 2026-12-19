@@ -71,6 +71,52 @@ describe('the event stream', () => {
     expect(FakeSource.all).toHaveLength(2);
   });
 
+  it('the browser back online, or the tab shown again, tries at once and starts the backoff again', () => {
+    const onOpen = vi.fn();
+    const stop = connectEvents({ onEvent: () => {}, onOpen });
+    latest().onopen!();
+    // Down for a while: the pauses have grown to 1.5 s, then 2.25 s
+    latest().onerror!();
+    vi.advanceTimersByTime(1000);
+    latest().onerror!();
+    vi.advanceTimersByTime(1500);
+    latest().onerror!();
+    expect(FakeSource.all).toHaveLength(3);
+
+    // The network is back: a try now, not in 2.25 s
+    window.dispatchEvent(new Event('online'));
+    expect(FakeSource.all).toHaveLength(4);
+    // That try fails: the next pause is 1 s again
+    latest().onerror!();
+    vi.advanceTimersByTime(999);
+    expect(FakeSource.all).toHaveLength(4);
+    vi.advanceTimersByTime(1);
+    expect(FakeSource.all).toHaveLength(5);
+
+    // Hidden then shown while a pause runs: a try at once; shown while a try is out or open, nothing more
+    latest().onerror!();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeSource.all).toHaveLength(5);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeSource.all).toHaveLength(6);
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('online'));
+    expect(FakeSource.all).toHaveLength(6);
+    latest().onopen!();
+    window.dispatchEvent(new Event('online'));
+    expect(FakeSource.all).toHaveLength(6);
+    expect(onOpen).toHaveBeenCalledTimes(2);
+
+    // Stopped: the events no longer open anything
+    latest().onerror!();
+    stop();
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSource.all).toHaveLength(6);
+  });
+
   it('opens the events route, hands each event over, and skips what is not JSON', () => {
     const onEvent = vi.fn();
     const stop = connectEvents({ onEvent, onReconnect: () => {} });

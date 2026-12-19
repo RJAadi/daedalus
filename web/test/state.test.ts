@@ -236,6 +236,41 @@ describe('state.test.ts', () => {
       expect([...app.notebooks.keys()]).toEqual(['new']);
     });
 
+    it('woken (the network back, the tab shown) while a retry waits: it tries at once and the backoff starts again', async () => {
+      vi.useFakeTimers();
+      const get = vi.spyOn(api, 'bootstrap').mockRejectedValue(new TypeError('Failed to fetch'));
+      const app = new AppState();
+      app.connected = true;
+      app.resync();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(get).toHaveBeenCalledTimes(3);
+      expect(app.online).toBe(false);
+
+      // The next try would be 2.25 s away: woken, it goes now, and answers
+      get.mockResolvedValueOnce(bootstrap({ notebooks: [notebook('back')] }));
+      app.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get).toHaveBeenCalledTimes(4);
+      expect(app.online).toBe(true);
+
+      // Failing again: the first pause is 1 s, not the 3.4 s it had grown to
+      app.applyEvent({ type: 'reset' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get).toHaveBeenCalledTimes(5);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(get).toHaveBeenCalledTimes(6);
+
+      // Woken with no retry waiting (in step, or the stream closed): no extra bootstrap
+      get.mockResolvedValue(bootstrap({ notebooks: [notebook('back')] }));
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(get).toHaveBeenCalledTimes(7);
+      app.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get).toHaveBeenCalledTimes(7);
+    });
+
     it('a 401 ends the session rather than retrying; a closed stream waits for its next open', async () => {
       vi.useFakeTimers();
       const get = vi.spyOn(api, 'bootstrap').mockRejectedValue(new ApiError(401, { error: 'unauthorized' }));

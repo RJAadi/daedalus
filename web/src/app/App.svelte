@@ -112,6 +112,7 @@
         // The stream can't say why it was refused: ask whether this browser is still signed in
         void session.check();
       },
+      onWake: () => saver.wake(),
     });
     const stopShortcuts = installShortcuts({
       search: () => {

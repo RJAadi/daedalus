@@ -71,6 +71,32 @@ describe('going live', () => {
   });
 });
 
+describe('waking', () => {
+  it('the network back or the tab shown again: the stream, the tree and onWake are tried at once; stopped, nothing is', async () => {
+    const get = vi.spyOn(api, 'bootstrap').mockRejectedValue(new TypeError('Failed to fetch'));
+    const onWake = vi.fn();
+    const app = new AppState();
+    const wake = vi.spyOn(app, 'wake');
+    const stop = goLive(app, { onWake });
+    latest().onopen!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event('online'));
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(onWake).toHaveBeenCalledTimes(1);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(wake).toHaveBeenCalledTimes(2);
+    expect(onWake).toHaveBeenCalledTimes(2);
+
+    stop();
+    window.dispatchEvent(new Event('online'));
+    expect(wake).toHaveBeenCalledTimes(2);
+    expect(onWake).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the save status', () => {
   it('says Saved, Saving…, Offline or Not saved, and promises a closed tab nothing it can’t keep', async () => {
     const { rerender } = render(SaveStatus, { props: { status: 'saved', persistent: true } });

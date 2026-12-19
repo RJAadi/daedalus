@@ -506,6 +506,11 @@ export class Saver {
     if (online && !was) this.retryAll();
   }
 
+  /** The network is back or the tab is shown again: writes that couldn't reach the server go now (server errors keep their pause). */
+  wake(): void {
+    if (this.unreachable) this.retryAll();
+  }
+
   /** Send everything due now (the server is back), starting the pauses again. */
   retryAll(): void {
     this.unreachable = false;

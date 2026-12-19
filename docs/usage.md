@@ -234,7 +234,7 @@ Pages in Trash are not searched.
 
 ## Saving and other tabs
 
-There is no Save button. A box saves a moment after typing stops (600 ms) and when it loses focus; moves and resizes save on drop; titles save as typed. The status in the top bar reads **Saving…**, **Saved**, **Offline** (the server can't be reached; changes wait and go when it is back) or **Not saved** (the server refused a box: a note on the box's top edge says why, for example "This box is too large to save (5 MB limit).").
+There is no Save button. A box saves a moment after typing stops (600 ms) and when it loses focus; moves and resizes save on drop; titles save as typed. The status in the top bar reads **Saving…**, **Saved**, **Offline** (the server can't be reached; changes wait and go when it is back. The app tries again after a pause that grows from 1 s to 30 s, and at once when the browser's network comes back or the tab is shown again) or **Not saved** (the server refused a box: a note on the box's top edge says why, for example "This box is too large to save (5 MB limit).").
 
 Changes not yet confirmed by the server are kept in the browser's storage (IndexedDB), so a refresh, a closed tab or a server restart doesn't lose them; they are sent again on the next visit or reconnect. Where the browser can't keep them, a note above the page says so, and closing the tab with changes waiting asks first.
 

@@ -10,7 +10,9 @@
  * - `resync()` boots, and while that fails (short of a 401, which ends the
  *   session) tries again with a growing backoff; the save status says
  *   Offline meanwhile. The event stream calls it on every open (lib/live.ts),
- *   and a `reset` event (a backup restored) calls it too.
+ *   and a `reset` event (a backup restored) calls it too. `wake()` (the
+ *   network back, the tab shown) tries a waiting retry at once, from the
+ *   first pause again.
  * - `applyEvent()` applies one server event. An upsert of a row with
  *   `deletedAt` set means it went to Trash: the row leaves the tree with
  *   everything under it (a page's subpages, a section's pages, a notebook's
@@ -172,6 +174,14 @@ export class AppState {
       }, this.retryMs);
       this.retryMs = Math.min(this.retryMs * 1.5, RETRY_MAX_MS);
     });
+  }
+
+  /** A retry is waiting: try now, and from the first pause again (lib/wake.ts says when). */
+  wake(): void {
+    if (!this.retryTimer) return;
+    this.stopRetry();
+    this.retryMs = RETRY_MS;
+    if (this.connected) this.resync();
   }
 
   /** Signed out: forget the tree, and drop any bootstrap still out and any retry. */

@@ -399,6 +399,34 @@ describe('the saver', () => {
     expect(saver.status).toBe('offline');
   });
 
+  it('woken (the network back, the tab shown) while writes can’t reach the server: they go at once; server errors keep their pause', async () => {
+    fakeTimers();
+    const { saver } = await fresh();
+    calls.geometry.mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline()).mockImplementation(savedGeometry);
+    saver.queueGeometry(box('a'), at(48));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls.geometry).toHaveBeenCalledTimes(3);
+    expect(saver.status).toBe('offline');
+    // The next pause is 5 s: woken, it goes now
+    saver.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.geometry).toHaveBeenCalledTimes(4);
+    expect(saver.status).toBe('saved');
+
+    // A server error (not unreachable): woken, it still waits out its pause
+    calls.geometry.mockRejectedValueOnce(new ApiError(503, { error: 'unavailable' })).mockImplementation(savedGeometry);
+    saver.queueGeometry(box('a', { x: 48, geomVersion: 1 }), at(96));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.geometry).toHaveBeenCalledTimes(5);
+    saver.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.geometry).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls.geometry).toHaveBeenCalledTimes(6);
+  });
+
   it('restore() replays edits left in the store', async () => {
     fakeTimers();
     const store = await openPendingStore(new IDBFactory());

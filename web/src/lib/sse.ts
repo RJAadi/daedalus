@@ -5,11 +5,14 @@
  * again after a drop, not on every try while the server is down. `onDrop`
  * runs each time it drops or a try is refused: an EventSource can't see the
  * status, so a refusal for a session that is over (401) is found by asking
- * (the app checks whether it is still signed in).
+ * (the app checks whether it is still signed in). While a pause runs, the
+ * network coming back or the tab being shown again (lib/wake.ts) tries at
+ * once and starts the backoff again.
  */
 
 import type { ServerEvent } from '@daedalus/shared';
 import { api } from './api.ts';
+import { onWake } from './wake.ts';
 
 export interface EventHandlers {
   onEvent: (event: ServerEvent) => void;
@@ -48,6 +51,7 @@ export function connectEvents({ onEvent, onReconnect = () => {}, onDrop = () => 
       onDrop();
       if (closed) return;
       reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
         connect();
         backoffMs = Math.min(backoffMs * 1.5, maxBackoffMs);
       }, backoffMs);
@@ -65,8 +69,18 @@ export function connectEvents({ onEvent, onReconnect = () => {}, onDrop = () => 
 
   connect();
 
+  // Waiting out a pause: try now, from the first pause again
+  const stopWake = onWake(() => {
+    if (closed || !reconnectTimer) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    backoffMs = 1000;
+    connect();
+  });
+
   return () => {
     closed = true;
+    stopWake();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     if (eventSource) {
       eventSource.close();

@@ -88,6 +88,22 @@ test('light/dark follows the setting', async ({ page, api }) => {
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
 });
 
+test('the network back after a long drop: Offline goes at once, not after the pause the retries had grown to', async ({ page, context, server }) => {
+  await openApp(page);
+  const status = page.getByRole('banner').getByRole('status');
+  await expect(status).toHaveText('Saved');
+  // The server unreachable, then the browser's network gone as well
+  await server.stopServer();
+  await expect(status).toHaveText('Offline');
+  // Long enough for the pause between tries to have grown past 4 s (1, 1.5, 2.25, 3.4, 5 s)
+  await page.waitForTimeout(9000);
+  await context.setOffline(true);
+  await server.startServer();
+  // The network back (the browser's `online`): a try at once
+  await context.setOffline(false);
+  await expect(status).toHaveText('Saved', { timeout: 2000 });
+});
+
 test('the tree stays in step: a change right after opening, and changes while the server was away', async ({ page, api, server }) => {
   const welcome = (await api.bootstrap()).pages.find((p) => p.title === 'Welcome to Daedalus')!;
   await openApp(page);
