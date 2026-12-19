@@ -387,6 +387,22 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     role: 'textbox',
   });
 
+  // What dispatchTransaction reads, declared before the view that calls it
+
+  // The caret's line (cursorLine.ts)
+  let cursorLine: number | null = null;
+  /**
+   * The document as it is saved: without the caret's line while it is empty. The line itself stays in the view
+   * while the box is left (focus elsewhere, the window left): taking it away would put the caret back in the code
+   * block above it, and take the format bar opened on it (Alt+F10) away under its focus.
+   */
+  const saved = (doc: PmNode): DocJSON => (cursorLine === null ? doc : withoutLine(doc, cursorLine)).toJSON() as DocJSON;
+
+  // The code offer (below)
+  let offer: Offer | null = null;
+  let offers = 0;
+  let destroyed = false;
+
   const view: EditorView = new EditorView(mount, {
     state: stateFor(opts.doc),
     attributes: attributes(),
@@ -420,21 +436,7 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     handleClick: (v, _pos, event) => openLink(v, event),
   });
 
-  // ---- The caret's line (cursorLine.ts) ----
-
-  let cursorLine: number | null = null;
-  /**
-   * The document as it is saved: without the caret's line while it is empty. The line itself stays in the view
-   * while the box is left (focus elsewhere, the window left): taking it away would put the caret back in the code
-   * block above it, and take the format bar opened on it (Alt+F10) away under its focus.
-   */
-  const saved = (doc: PmNode): DocJSON => (cursorLine === null ? doc : withoutLine(doc, cursorLine)).toJSON() as DocJSON;
-
   // ---- The code offer ----
-
-  let offer: Offer | null = null;
-  let offers = 0;
-  let destroyed = false;
 
   function withdraw() {
     if (offer?.snack != null) opts.services.snackbar.dismiss(offer.snack);
