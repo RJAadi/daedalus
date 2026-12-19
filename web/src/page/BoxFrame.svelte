@@ -588,11 +588,15 @@
     overflow-wrap: normal;
   }
 
+  /* Not inline code's look, nor its cloned decoration: over a long block that makes each layout slow
+     (20 s for 20,000 lines) */
   .box-body :global(.box-doc .cb-static code) {
     padding: 0;
     border-radius: 0;
     background: none;
     font: inherit;
+    box-decoration-break: slice;
+    -webkit-box-decoration-break: slice;
   }
 
   /* Links: primary, underlined */
