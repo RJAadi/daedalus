@@ -120,7 +120,7 @@ To set a variable, uncomment the `environment:` line and the entries you need, a
 
 ## Health check
 
-`GET /api/health` returns status 200 and `{"ok":true,"version":"0.1.0"}`, with the running version. It needs no session, even with a passcode set. The Docker `HEALTHCHECK` uses it.
+`GET /api/health` returns status 200 and `{"ok":true,"version":"1.0.0-alpha"}`, with the running version. It needs no session, even with a passcode set. The Docker `HEALTHCHECK` uses it.
 
 ## Upgrading
 
