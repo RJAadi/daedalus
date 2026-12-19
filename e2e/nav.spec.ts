@@ -551,6 +551,35 @@ test('the sheet bar’s page menu finds, moves, changes the date and deletes, wi
   await expect(heading(page, 'Menu page')).toHaveCount(0);
 });
 
+test('the sheet bar’s page menu follows its page: trashed elsewhere, Move and Delete wait; emptied from Trash, it closes for good', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  await newPage(api, section.id, 'Other page');
+  const p = await newPage(api, section.id, 'Menu page');
+  await openApp(page, `/n/${notebook.id}/s/${section.id}/p/${p.id}`);
+  await expect(heading(page, 'Menu page')).toBeVisible();
+  const more = page.getByRole('main').getByRole('button', { name: 'Page options' });
+  const menu = page.getByRole('menu', { name: 'Page options' });
+  await more.click();
+  await expect(menu.getByRole('menuitem', { name: 'Move to…' })).toBeEnabled();
+  await expect(menu.getByRole('menuitem', { name: 'Delete page' })).toBeEnabled();
+
+  // Another tab puts the page in Trash: it stays open with its banner, and the open menu's Move and Delete wait
+  await api.delete(`/api/pages/${p.id}`);
+  await expect(page.getByRole('status').filter({ hasText: 'This page is in Trash.' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Move to…' })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: 'Delete page' })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: 'Change date and time' })).toBeEnabled();
+
+  // Emptied from Trash there: the page goes, its menu with it, and the next page opened doesn't bring it back
+  await api.delete(`/api/trash/page/${p.id}`);
+  await expect(heading(page, 'Menu page')).toHaveCount(0);
+  await expect(menu).toHaveCount(0);
+  await pageRow(page, 'Other page').click();
+  await expect(heading(page, 'Other page')).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('an empty section or notebook says so on the sheet, with a button for its first page or section', async ({ page, api }) => {
   const { notebook } = await firstRun(api);
   const empty = await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Networking', color: 'teal' });

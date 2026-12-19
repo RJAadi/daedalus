@@ -350,8 +350,16 @@
 
   // ---- The page menu (the sheet bar's Page options) ----
 
-  let pageMenu = $state<MenuEntry[] | null>(null);
+  let pageMenuOpen = $state(false);
   let pageMenuButton = $state<HTMLButtonElement>();
+  /** Its entries, from the page as it is now: trashed elsewhere while it is open, Move and Delete wait. */
+  const pageMenu = $derived(pageMenuOpen && page ? pageMenuOf(page) : null);
+  const pageId = $derived(page?.id ?? null);
+  // Another page, or none (emptied from Trash elsewhere): the menu closes, and the next page doesn't bring it back
+  $effect(() => {
+    void pageId;
+    untrack(() => (pageMenuOpen = false));
+  });
 
   /** The open page's actions; Move and Delete wait while it is in Trash (its banner offers Restore). */
   function pageMenuOf(open: Page): MenuEntry[] {
@@ -469,7 +477,7 @@
               ariaHaspopup="menu"
               ariaExpanded={!!pageMenu}
               bind:el={pageMenuButton}
-              onclick={() => (pageMenu = pageMenu ? null : pageMenuOf(page))}
+              onclick={() => (pageMenuOpen = !pageMenuOpen)}
             />
           {/if}
         </div>
@@ -493,7 +501,7 @@
 
   {#if pageMenu && page}
     <!-- Read through ?. : the menu's props are read once more while it closes, after it is gone here -->
-    <Menu anchor={pageMenuButton ?? null} entries={pageMenu ?? []} label="Page options" onclose={() => (pageMenu = null)} />
+    <Menu anchor={pageMenuButton ?? null} entries={pageMenu ?? []} label="Page options" onclose={() => (pageMenuOpen = false)} />
   {/if}
 
   {#if searching}
