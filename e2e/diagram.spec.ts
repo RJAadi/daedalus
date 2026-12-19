@@ -38,8 +38,8 @@ async function seedDiagram(api: Api, xml = FIXTURE_XML, svg = FIXTURE_SVG): Prom
   return api.post<DiagramMeta>('/api/diagrams', { id: ulid(), xml, svg });
 }
 
-/** A new page in the first-run section with these box documents, opened. */
-async function openPage(page: PwPage, api: Api, title: string, docs: DocJSON[] = []) {
+/** A new page in the first-run section with these box documents (at a set width, or none), opened. */
+async function openPage(page: PwPage, api: Api, title: string, docs: DocJSON[] = [], width: number | null = null) {
   const boot = await api.bootstrap();
   const section = boot.sections[0];
   const made = await api.post<Page>('/api/pages', { sectionId: section.id, title });
@@ -47,7 +47,7 @@ async function openPage(page: PwPage, api: Api, title: string, docs: DocJSON[] =
   for (const [i, doc] of docs.entries()) {
     const id = ulid();
     ids.push(id);
-    await api.post<Box>('/api/boxes', { id, pageId: made.id, x: 40, y: 40 + i * 240, width: null, z: i, doc });
+    await api.post<Box>('/api/boxes', { id, pageId: made.id, x: 40, y: 40 + i * 240, width, z: i, doc });
   }
   await openApp(page, `/n/${section.notebookId}/s/${section.id}/p/${made.id}`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
@@ -457,6 +457,34 @@ for (const kind of ['a new box', 'the box being typed in'] as const) {
     expect((await api.get<DiagramFull>(`/api/diagrams/${diagramIds(box.doc)[0]}`)).xml).toContain('Late shape');
   });
 }
+
+test('a diagram’s resize stops at what its box can show: the width kept is the width shown', async ({ page, api }) => {
+  const diagram = await seedDiagram(api);
+  const p = await openPage(page, api, 'Diagram resize cap page', [diagramDoc(diagram.id, 120)], 300);
+  const preview = previews(page);
+  await expect(preview).toBeVisible();
+  await preview.click();
+  const handle = canvas(page).locator('.diagram .fig-handle');
+  await expect(handle).toBeVisible();
+  // The box's set width, less its padding
+  const most = await boxes(page)
+    .first()
+    .evaluate((el) => {
+      const css = getComputedStyle(el);
+      return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    });
+  expect(most).toBe(284);
+
+  const h = (await handle.boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2 + 400, h.y + h.height / 2 + 20, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => ((await content(api, p.page.id)).boxes[0].doc.content?.[0] as { attrs: { displayWidth: number } }).attrs.displayWidth)
+    .toBe(most);
+  expect(Math.round((await preview.boundingBox())!.width)).toBe(most);
+});
 
 test('search finds a diagram label', async ({ page, api }) => {
   const p = await openPage(page, api, 'Diagram search page');

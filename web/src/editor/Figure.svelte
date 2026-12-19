@@ -2,10 +2,13 @@
   A picture in a box's text (a diagram's preview, an image), shown through
   <img> at its display width, else its own size, and never wider than the
   box. Selected, it takes a 2 px primary outline 4 px out with a 12 px corner
-  handle: drag it to resize (the aspect is kept; Escape puts it back). A
-  double-click on the picture opens it (`onopen`). A picture that can't be
-  fetched shows as a quiet frame saying so, with the kind's icon (`icon`),
-  until its address changes.
+  handle: drag it to resize (the aspect is kept; Escape puts it back). The
+  drag goes as wide as the box lets the picture show, measured at the press:
+  the box's set width, or the most a box without one grows to. Up to there
+  the handle stays under the pointer, and the width kept is the width shown.
+  Wider than that is the box's own right edge. A double-click on the picture
+  opens it (`onopen`). A picture that can't be fetched shows as a quiet
+  frame saying so, with the kind's icon (`icon`), until its address changes.
 
   `children` floats with it (the diagram's tools); the node view keeps
   `state` up to date and does what `onresize` and `onopen` ask.
@@ -47,7 +50,7 @@
   let broken = $state(false);
   /** The width while the corner is dragged. */
   let sizing = $state<number | null>(null);
-  let drag: { pointer: number; x0: number; w0: number } | null = null;
+  let drag: { pointer: number; x0: number; w0: number; most: number } | null = null;
 
   const shown = $derived(sizing ?? figure.width);
 
@@ -59,19 +62,31 @@
 
   // ---- The corner handle ----
 
-  const clamp = (w: number) => Math.round(Math.min(MAX_DISPLAY_WIDTH, Math.max(MIN_DISPLAY_WIDTH, w)));
+  /**
+   * The widest the picture can show where it is: asked for the most it can
+   * be and measured, then put back in the same moment (nothing is drawn in
+   * between). In a box without a set width, that is the box grown as far as
+   * it goes, less its padding.
+   */
+  function room(el: HTMLImageElement): number {
+    const was = el.style.width;
+    el.style.width = `${MAX_DISPLAY_WIDTH}px`;
+    const most = el.getBoundingClientRect().width;
+    el.style.width = was;
+    return most;
+  }
 
   function press(e: PointerEvent) {
     if (e.button !== 0 || drag || !img) return;
     e.preventDefault();
-    drag = { pointer: e.pointerId, x0: e.clientX, w0: img.getBoundingClientRect().width };
+    drag = { pointer: e.pointerId, x0: e.clientX, w0: img.getBoundingClientRect().width, most: Math.floor(room(img)) };
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     addEventListener('keydown', escape, true);
   }
 
   function move(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.pointer) return;
-    sizing = clamp(drag.w0 + e.clientX - drag.x0);
+    sizing = Math.round(Math.max(MIN_DISPLAY_WIDTH, Math.min(drag.most, drag.w0 + e.clientX - drag.x0)));
   }
 
   function stop(e: PointerEvent, keep: boolean) {

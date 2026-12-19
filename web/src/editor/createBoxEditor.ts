@@ -53,7 +53,7 @@ import type { Mark, Node as PmNode } from 'prosemirror-model';
 import { EditorState, NodeSelection, Selection, TextSelection, type Plugin, type Transaction } from 'prosemirror-state';
 import { EditorView, type MarkViewConstructor, type NodeView } from 'prosemirror-view';
 import 'prosemirror-view/style/prosemirror.css';
-import { schema, type Asset, type DocJSON, type Id, type LanguageId, type Settings } from '@daedalus/shared';
+import { schema, type DocJSON, type Id, type LanguageId, type Settings } from '@daedalus/shared';
 import { codeArrowKeys, codeBlockView, lf, lfCodePlugin, type CodeBlockView } from '../code/CodeBlockView.ts';
 import { languageLabel } from '../code/languages.ts';
 import { diagramView, type DiagramIndex } from '../diagram/DiagramView.ts';
@@ -61,6 +61,7 @@ import type { DownloadFormat } from '../diagram/download.ts';
 import type { LocalDraftTarget } from '../diagram/localDraft.ts';
 import { imageView } from '../image/ImageView.ts';
 import { isMac } from '../lib/keyboard.ts';
+import type { UploadedImage } from '../image/upload.ts';
 import type { Detection } from '../types.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
 import { safeHref } from './commands.ts';
@@ -71,8 +72,8 @@ import { pastePlugin } from './paste.ts';
 
 /** What an editor can ask of the app: uploads, the diagram editor, language detection, the snackbar. */
 export interface EditorServices {
-  /** Upload an image dropped or pasted into the text (image/upload.ts); it rejects once the user has been told why. */
-  uploadImage(file: File): Promise<Asset>;
+  /** Upload an image dropped or pasted into the text (image/upload.ts): the asset and its width; it rejects once the user has been told why. */
+  uploadImage(file: File): Promise<UploadedImage>;
   /**
    * Open the diagram editor on a diagram (null: a new one); `insert` puts a
    * newly made one in the box. `draftTarget`: where a new one was going, kept

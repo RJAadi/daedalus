@@ -84,14 +84,17 @@
         (id) => insertBlock(ctx.later(), schema.nodes.diagram.create({ diagramId: id, displayWidth: null }), { focus: false }),
         ctx.draftTarget
       ),
-    // The file picker; the image picked goes in as a paste would (into the box's text, else made first), once uploaded
-    image: (_target, ctx) =>
-      void pickImage().then(async (file) => {
+    // The file picker; the image picked goes in as a paste would, once uploaded. Into the box typed in, at the
+    // caret as it was at the press: the box waits from then, so the picker's blur doesn't remove an empty one
+    image: (target, ctx) => {
+      const picked = pickImage();
+      if (target.kind === 'box' && insertFiles(target.editor.view, picked.then((file) => (file ? [file] : [])))) return;
+      void picked.then(async (file) => {
         if (!file) return;
         const into = ctx.later();
-        if (into.kind === 'box') insertFiles(into.editor.view, [file]);
-        else for (const node of await nodesFor(await incomingOf({ files: [file] }), ctx.services)) insertBlock(into, node, { focus: false });
-      }),
+        for (const node of await nodesFor(await incomingOf({ files: [file] }), ctx.services)) insertBlock(into, node, { focus: false });
+      });
+    },
   };
 </script>
 

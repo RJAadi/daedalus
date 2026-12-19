@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IMAGE_MAX_BYTES, type Asset } from '@daedalus/shared';
-import { createUploader, FAILED_TEXT, NOT_AN_IMAGE_TEXT, TOO_LARGE_TEXT, UPLOADING_TEXT } from '../src/image/upload.ts';
+import { createUploader, FAILED_TEXT, pickImage, NOT_AN_IMAGE_TEXT, TOO_LARGE_TEXT, UNREADABLE_TEXT, UPLOADING_TEXT } from '../src/image/upload.ts';
 import { ApiError } from '../src/lib/api.ts';
 import { SnackbarStore } from '../src/ui/snackbar.svelte.ts';
 
@@ -36,6 +36,18 @@ const bytesOf = (blob: Blob) =>
     reader.readAsArrayBuffer(blob);
   });
 
+const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+/** A PNG chunk (the CRC left as zeros: nothing here decodes the pixels). */
+const chunk = (type: string, data: number[]) => [...u32(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
+/** A PNG's leading chunks: its header (w × h), pHYs at these pixels per metre (none: no pHYs), and a little more. */
+const pngAt = (w: number, h: number, perMetre: number | null) => [
+  ...PNG.slice(0, 8),
+  ...chunk('IHDR', [...u32(w), ...u32(h), 8, 6, 0, 0, 0]),
+  ...chunk('iCCP', new Array(2000).fill(7)),
+  ...(perMetre === null ? [] : chunk('pHYs', [...u32(perMetre), ...u32(perMetre), 1])),
+  ...chunk('IDAT', [0x78, 0x9c, 0x63, 0, 0, 0, 0, 1]),
+];
+
 /** Fake timeouts only: jsdom's FileReader answers on setImmediate. */
 const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
@@ -69,7 +81,7 @@ describe('uploadImage', () => {
     const { send, uploadImage } = setup();
     const edge = new Uint8Array(IMAGE_MAX_BYTES);
     edge.set(PNG);
-    await expect(uploadImage(file(edge, 'edge.png', 'image/png'))).resolves.toEqual(asset());
+    await expect(uploadImage(file(edge, 'edge.png', 'image/png'))).resolves.toEqual({ asset: asset(), displayWidth: null });
     expect(send).toHaveBeenCalledTimes(1);
   });
 
@@ -94,7 +106,7 @@ describe('uploadImage', () => {
     expect(snackbar.message).toBe(UPLOADING_TEXT);
 
     done(asset({ mime: 'image/jpeg' }));
-    await expect(going).resolves.toEqual(asset({ mime: 'image/jpeg' }));
+    await expect(going).resolves.toEqual({ asset: asset({ mime: 'image/jpeg' }), displayWidth: null });
     expect(snackbar.current).toBeNull();
   });
 
@@ -102,7 +114,7 @@ describe('uploadImage', () => {
     fakeTimers();
     const { snackbar, uploadImage } = setup();
     snackbar.show({ text: 'Box deleted', action: { label: 'Undo', run: () => {} } });
-    await expect(uploadImage(file(PNG, 'shot.png', 'image/png'))).resolves.toEqual(asset());
+    await expect(uploadImage(file(PNG, 'shot.png', 'image/png'))).resolves.toEqual({ asset: asset(), displayWidth: null });
     await vi.advanceTimersByTimeAsync(1000);
     expect(snackbar.message).toBe('Box deleted');
   });
@@ -124,6 +136,47 @@ describe('uploadImage', () => {
     expect(snackbar.current).toBeNull();
   });
 
+  it('a file that can’t be read (a folder, or one gone since it was dropped) is refused and says so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { snackbar, send, uploadImage } = setup();
+    for (const name of ['NotReadableError', 'NotFoundError']) {
+      snackbar.dismiss();
+      const unreadable = Object.assign(file(PNG, 'Screenshots', ''), {
+        slice: () => ({ arrayBuffer: () => Promise.reject(new DOMException('The file could not be read', name)) }) as unknown as Blob,
+      });
+      await expect(uploadImage(unreadable)).rejects.toMatchObject({ reason: 'unreadable' });
+      expect(snackbar.message).toBe(UNREADABLE_TEXT);
+    }
+    expect(UNREADABLE_TEXT).toBe('Couldn’t read the file.');
+    expect(send).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+
+    // Nothing was left running: the next upload is as any (quick: no notice)
+    snackbar.dismiss();
+    fakeTimers();
+    await expect(uploadImage(file(PNG, 'shot.png', 'image/png'))).resolves.toEqual({ asset: asset(), displayWidth: null });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(snackbar.current).toBeNull();
+  });
+
+  it('a 144 DPI PNG (a Retina screenshot) goes in at half its width, 216 DPI at a third; others at their own', async () => {
+    const { send, uploadImage } = setup();
+    const cases: [number | null, number | null][] = [
+      [5669, 1512],
+      [8504, 1008],
+      [2835, null],
+      [3780, null],
+      [null, null],
+    ];
+    for (const [perMetre, width] of cases) {
+      await expect(uploadImage(file(pngAt(3024, 1964, perMetre), 'shot.png'))).resolves.toEqual({ asset: asset(), displayWidth: width });
+    }
+    // A JPEG keeps its own, whatever it says of itself
+    await expect(uploadImage(file(JPEG, 'photo.jpg'))).resolves.toMatchObject({ displayWidth: null });
+    expect(send).toHaveBeenCalledTimes(6);
+  });
+
   it('the server’s 413 and 415 read as the app’s own checks; any other failure says it didn’t upload', async () => {
     const cases: [unknown, string, string][] = [
       [new ApiError(413, { error: 'too_large' }), TOO_LARGE_TEXT, 'too_large'],
@@ -142,5 +195,35 @@ describe('uploadImage', () => {
     // Only the failures that aren't the image's own say more, in the console
     expect(warn).toHaveBeenCalledTimes(3);
     warn.mockRestore();
+  });
+});
+
+describe('pickImage', () => {
+  const inputs = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type=file]'));
+
+  it('asks for one PNG, JPEG, GIF or WebP; the file picked, or null when cancelled; the picker goes either way', async () => {
+    const picking = pickImage();
+    const [input] = inputs();
+    expect(input.accept).toBe('image/png,image/jpeg,image/gif,image/webp');
+    expect(input.multiple).toBe(false);
+    const picked = file(PNG, 'shot.png', 'image/png');
+    Object.defineProperty(input, 'files', { value: [picked] });
+    input.dispatchEvent(new Event('change'));
+    await expect(picking).resolves.toBe(picked);
+    expect(inputs()).toHaveLength(0);
+
+    const cancelled = pickImage();
+    inputs()[0].dispatchEvent(new Event('cancel'));
+    await expect(cancelled).resolves.toBeNull();
+    expect(inputs()).toHaveLength(0);
+  });
+
+  it('a pick the browser never closed is ended, as cancelled, by the next', async () => {
+    const first = pickImage();
+    const second = pickImage();
+    await expect(first).resolves.toBeNull();
+    expect(inputs()).toHaveLength(1);
+    inputs()[0].dispatchEvent(new Event('cancel'));
+    await expect(second).resolves.toBeNull();
   });
 });

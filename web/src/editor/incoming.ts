@@ -15,7 +15,9 @@
  *
  * - `incomingOf` reads what came (files are read, so it answers later), and
  *   `nodesFor` makes the nodes for it: a diagram drawn and stored, an image
- *   uploaded. One that couldn't be made is left out (the host told the user).
+ *   uploaded, at the width it goes in at (image/upload.ts). One that couldn't
+ *   be made is left out: the host told the user, and anything unforeseen is
+ *   logged to the console.
  * - `incomingPlugin` takes them into a box's text: a drop at the drop point,
  *   a paste where the selection is. Selected text is replaced only once what
  *   came is here (a failed upload leaves the text as it was; an edit in it
@@ -24,7 +26,9 @@
  *   What came goes in where that point is by then, as the text moves around
  *   it; a box closed meanwhile gets nothing. A pasted file that turns out to
  *   be nothing of these pastes as the text the clipboard had. `insertFiles`
- *   takes files the same way (the insert bar's Image), and `incomingWaits`
+ *   takes files the same way. For the insert bar's Image, that includes files
+ *   still being picked: where they go is set at the press, and the box waits
+ *   (it isn't empty) until they come or the pick is cancelled. `incomingWaits`
  *   says whether a box still waits for something.
  * - The page uses `incomingOf` and `nodesFor` for a drop on an empty spot
  *   (a new box there).
@@ -33,8 +37,9 @@
 import type { Node as PmNode } from 'prosemirror-model';
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState, type Selection, type Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import { schema, type Asset, type Id } from '@daedalus/shared';
+import { schema, type Id } from '@daedalus/shared';
 import { isDiagramText, readDiagramFile } from '../diagram/sniff.ts';
+import { UploadFailed, type UploadedImage } from '../image/upload.ts';
 
 /** Something that came in: a diagram, as the editor loads it (its text, or a PNG as a data URI), or an image file. */
 export type Incoming = { kind: 'diagram'; source: string } | { kind: 'image'; file: File };
@@ -42,8 +47,8 @@ export type Incoming = { kind: 'diagram'; source: string } | { kind: 'image'; fi
 export interface IncomingHost {
   /** Make a diagram of what came; its id, or null when it couldn't be made (the host told the user). */
   importDiagram(source: string): Promise<Id | null>;
-  /** Upload an image; it rejects when it wasn't uploaded (the host told the user). */
-  uploadImage(file: File): Promise<Asset>;
+  /** Upload an image: the asset and the width it goes in at. It rejects with `UploadFailed` once the host has told the user. */
+  uploadImage(file: File): Promise<UploadedImage>;
   /** A box's awaited insert is done, whether or not anything went in. */
   settled?(): void;
 }
@@ -75,14 +80,16 @@ export async function incomingOf(input: { files: File[]; text?: string; html?: s
 export async function nodesFor(items: Incoming[], host: IncomingHost): Promise<PmNode[]> {
   const made = await Promise.all(
     items.map(async (item): Promise<PmNode | null> => {
-      if (item.kind === 'diagram') {
-        const id = await host.importDiagram(item.source);
-        return id === null ? null : schema.nodes.diagram.create({ diagramId: id, displayWidth: null });
-      }
       try {
-        const asset = await host.uploadImage(item.file);
-        return schema.nodes.image.create({ assetId: asset.id, displayWidth: null, alt: '' });
-      } catch {
+        if (item.kind === 'diagram') {
+          const id = await host.importDiagram(item.source);
+          return id === null ? null : schema.nodes.diagram.create({ diagramId: id, displayWidth: null });
+        }
+        const { asset, displayWidth } = await host.uploadImage(item.file);
+        return schema.nodes.image.create({ assetId: asset.id, displayWidth, alt: '' });
+      } catch (error) {
+        // A refused or failed upload has told the user why; anything else is unforeseen
+        if (!(error instanceof UploadFailed)) console.warn('Couldn’t add what came in', error);
         return null;
       }
     })
@@ -209,14 +216,16 @@ export function incomingPlugin(host: IncomingHost): Plugin {
 }
 
 /**
- * Files into a box's text as a paste puts them (the insert bar's Image):
- * where its selection is (over selected text once they are here, after a
- * selected node), or at `at` (after a code block they were dropped on).
- * False when the editor doesn't take files.
+ * Files into a box's text as a paste puts them: where its selection is now
+ * (over selected text once they are here, after a selected node), or at `at`
+ * (after a code block they were dropped on). `files` can still be coming:
+ * the insert bar's Image passes the pick. The box waits from now, through a
+ * blur, and an empty pick puts nothing in. False when the editor doesn't
+ * take files.
  */
-export function insertFiles(view: EditorView, files: File[], at?: number): boolean {
+export function insertFiles(view: EditorView, files: File[] | Promise<File[]>, at?: number): boolean {
   const run = key.get(view.state)?.spec.take as Take | undefined;
   if (!run) return false;
-  run(view, at === undefined ? spotOf(view.state.selection) : { from: at, to: at }, incomingOf({ files }));
+  run(view, at === undefined ? spotOf(view.state.selection) : { from: at, to: at }, Promise.resolve(files).then((list) => incomingOf({ files: list })));
   return true;
 }

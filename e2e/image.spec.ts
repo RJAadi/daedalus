@@ -11,6 +11,7 @@
 import type { Locator, Page as PwPage } from '@playwright/test';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { ulid } from 'ulid';
 import type { Asset, Box, DocJSON, Page, PageContent } from '@daedalus/shared';
 import { expect, openApp, snackbar, test, type Api } from './fixtures.ts';
@@ -27,13 +28,13 @@ const imageDoc = (assetId: string, displayWidth: number | null = null): DocJSON 
   content: [{ type: 'image', attrs: { assetId, displayWidth, alt: '' } }],
 });
 
-/** A new page in the first-run section with these box documents, opened. */
-async function openPage(page: PwPage, api: Api, title: string, docs: DocJSON[] = []) {
+/** A new page in the first-run section with these box documents (at a set width, or none), opened. */
+async function openPage(page: PwPage, api: Api, title: string, docs: DocJSON[] = [], width: number | null = null) {
   const boot = await api.bootstrap();
   const section = boot.sections[0];
   const made = await api.post<Page>('/api/pages', { sectionId: section.id, title });
   for (const [i, doc] of docs.entries()) {
-    await api.post<Box>('/api/boxes', { id: ulid(), pageId: made.id, x: 40, y: 40 + i * 400, width: null, z: i, doc });
+    await api.post<Box>('/api/boxes', { id: ulid(), pageId: made.id, x: 40, y: 40 + i * 400, width, z: i, doc });
   }
   await openApp(page, `/n/${section.notebookId}/s/${section.id}/p/${made.id}`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
@@ -230,6 +231,71 @@ test('resize keeps aspect', async ({ page, api }) => {
   expect(Math.round(kept.height)).toBe(180);
 });
 
+/** The corner handle of the selected picture dragged by dx: where the pointer was on each step, and the handle then. */
+async function dragHandle(page: PwPage, dx: number, steps: number[]) {
+  const handle = canvas(page).locator('.fig-handle').first();
+  const h = (await handle.boundingBox())!;
+  const x0 = h.x + h.width / 2;
+  const y0 = h.y + h.height / 2;
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  const seen: { pointer: number; handle: number }[] = [];
+  for (const step of steps) {
+    await page.mouse.move(x0 + step, y0 + step * 0.1, { steps: 3 });
+    const now = (await handle.boundingBox())!;
+    seen.push({ pointer: x0 + step, handle: now.x + now.width / 2 });
+  }
+  await page.mouse.move(x0 + dx, y0 + dx * 0.1, { steps: 3 });
+  await page.mouse.up();
+  return seen;
+}
+
+/** The most a box without a set width lets its text be: its widest less its padding. */
+const autoRoom = (box: Locator) =>
+  box.evaluate((el) => {
+    const css = getComputedStyle(el);
+    return parseFloat(css.maxWidth) - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  });
+
+test('a resize past what the box can show stops there: the width kept is the width shown', async ({ page, api }) => {
+  await openApp(page);
+  const asset = await seedImage(page, api, 400, 300);
+  const made = await openPage(page, api, 'Image resize cap page', [imageDoc(asset.id)]);
+  const img = images(page);
+  await expectLoaded(img);
+  await img.click();
+  const most = await autoRoom(boxes(page).first());
+  expect(most).toBe(624);
+
+  // Under the pointer on the way, then held at the most the box can show as the pointer goes on
+  const seen = await dragHandle(page, 450, [100, 200, 300, 450]);
+  expect(Math.abs(seen[0].handle - seen[0].pointer)).toBeLessThanOrEqual(2);
+  expect(Math.abs(seen[1].handle - seen[1].pointer)).toBeLessThanOrEqual(2);
+  expect(seen[3].handle).toBeLessThan(seen[3].pointer - 100);
+  await expect.poll(async () => imagesIn((await serverBoxes(api, made.id))[0].doc)[0]?.displayWidth).toBe(most);
+  expect(Math.round((await img.boundingBox())!.width)).toBe(most);
+  // The box itself is as it was: no width of its own
+  expect((await serverBoxes(api, made.id))[0].width).toBeNull();
+
+  await page.reload();
+  await expectLoaded(img);
+  expect(Math.round((await img.boundingBox())!.width)).toBe(most);
+});
+
+test('in a box with a set width, a resize goes as wide as that width allows', async ({ page, api }) => {
+  await openApp(page);
+  const asset = await seedImage(page, api, 400, 300);
+  const made = await openPage(page, api, 'Image resize wide box page', [imageDoc(asset.id)], 900);
+  const img = images(page);
+  await expectLoaded(img);
+  await img.click();
+  await dragHandle(page, 400, []);
+  await expect.poll(async () => imagesIn((await serverBoxes(api, made.id))[0].doc)[0]?.displayWidth).toBe(800);
+  const shown = (await img.boundingBox())!;
+  expect(Math.round(shown.width)).toBe(800);
+  expect(Math.round(shown.height)).toBe(600);
+});
+
 test('viewer opens and closes', async ({ page, api }) => {
   await openApp(page);
   const asset = await seedImage(page, api, 2400, 1500);
@@ -259,6 +325,36 @@ test('viewer opens and closes', async ({ page, api }) => {
   // Focus is back in the box, the image as it was
   await expect(boxes(page).first().locator('.ProseMirror')).toBeFocused();
   await expect(images(page)).toHaveCount(1);
+});
+
+/** A PNG with a pHYs chunk at these pixels per metre (macOS writes 5669, 144 DPI, for a Retina screenshot), as base64. */
+function withDensity(b64: string, perMetre: number): string {
+  const png = Buffer.from(b64, 'base64');
+  const data = Buffer.alloc(9);
+  data.writeUInt32BE(perMetre, 0);
+  data.writeUInt32BE(perMetre, 4);
+  data.writeUInt8(1, 8);
+  const body = Buffer.concat([Buffer.from('pHYs', 'latin1'), data]);
+  const chunk = Buffer.alloc(4 + body.length + 4);
+  chunk.writeUInt32BE(data.length, 0);
+  body.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(body), 4 + body.length);
+  // After the signature (8) and the header chunk (25)
+  return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]).toString('base64');
+}
+
+test('a Retina screenshot (a 144 DPI PNG) goes in at half its pixels', async ({ page, api }) => {
+  const made = await openPage(page, api, 'Image retina page');
+  const shot = withDensity(await drawPng(page, 640, 400, 270), 5669);
+  await caretOnCanvas(page, 48, 40);
+  await pasteFile(page, shot, 'Screenshot 2026-12-19 at 10.24.10.png');
+  await expectLoaded(images(page));
+  await expect.poll(async () => (await serverBoxes(api, made.id)).flatMap((b) => imagesIn(b.doc)).map((i) => i.displayWidth)).toEqual([320]);
+  const shown = (await images(page).boundingBox())!;
+  expect(Math.round(shown.width)).toBe(320);
+  expect(Math.round(shown.height)).toBe(200);
+  // Stored as it was pasted: every pixel kept
+  expect(await images(page).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(640);
 });
 
 test('the same image pasted twice uploads once (same asset id)', async ({ page, api, server }) => {

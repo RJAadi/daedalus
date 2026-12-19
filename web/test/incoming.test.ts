@@ -5,24 +5,27 @@ import { Slice } from 'prosemirror-model';
 import { NodeSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import type { Asset, DocJSON } from '@daedalus/shared';
-import { EMPTY_DOC } from '../src/editor/createBoxEditor.ts';
+import { EMPTY_DOC, type BoxEditorHandle } from '../src/editor/createBoxEditor.ts';
 import { incomingOf, incomingWaits, insertFiles, nodesFor } from '../src/editor/incoming.ts';
-import { doc, editorWith, json, p, select, services } from './editorKit.ts';
+import { UploadFailed, type UploadedImage } from '../src/image/upload.ts';
+import { INSERTERS, type InsertContext, type InsertTarget } from '../src/page/PageView.svelte';
+import { caretAtEnd, doc, editorWith, json, p, select, services } from './editorKit.ts';
 
 const fixture = (name: string) => readFileSync(join(__dirname, 'fixtures', 'diagrams', name));
 const png = (name = 'shot.png') => new File([new Uint8Array(fixture('plain.png'))], name, { type: 'image/png' });
 const drawioPng = () => new File([new Uint8Array(fixture('fixture.drawio.png'))], 'network.drawio.png', { type: 'image/png' });
 
 const asset = (id: string): Asset => ({ id, sha256: id.padEnd(64, '0'), mime: 'image/png', size: 1, filename: 'shot.png', createdAt: '2026-12-19T10:00:00.000Z' });
-const image = (assetId: string) => ({ type: 'image', attrs: { assetId, displayWidth: null, alt: '' } });
+const image = (assetId: string, displayWidth: number | null = null) => ({ type: 'image', attrs: { assetId, displayWidth, alt: '' } });
+const uploaded = (id: string, displayWidth: number | null = null): UploadedImage => ({ asset: asset(id), displayWidth });
 
 /** An upload that answers when told to. */
 function deferredUpload() {
-  const calls: { file: File; resolve: (a: Asset) => void; reject: (e: unknown) => void }[] = [];
+  const calls: { file: File; resolve: (a: Asset, displayWidth?: number | null) => void; reject: (e: unknown) => void }[] = [];
   const uploadImage = vi.fn(
     (file: File) =>
-      new Promise<Asset>((resolve, reject) => {
-        calls.push({ file, resolve, reject });
+      new Promise<UploadedImage>((resolve, reject) => {
+        calls.push({ file, resolve: (a, displayWidth = null) => resolve({ asset: a, displayWidth }), reject });
       })
   );
   return { uploadImage, calls };
@@ -62,12 +65,33 @@ describe('what came in', () => {
     expect((await incomingOf({ files: [png()] })).map((i) => i.kind)).toEqual(['image']);
   });
 
-  it('the nodes for what came, in order; an image that wasn’t uploaded is left out', async () => {
+  it('the nodes for what came, in order, at the width each goes in at; an image that wasn’t uploaded is left out', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const nodes = await nodesFor(
+      [{ kind: 'image', file: png('a.png') }, { kind: 'image', file: png('b.png') }, { kind: 'image', file: png('retina.png') }, { kind: 'diagram', source: '<mxfile/>' }],
+      {
+        uploadImage: async (file) =>
+          file.name === 'a.png' ? Promise.reject(new UploadFailed('failed')) : file.name === 'retina.png' ? uploaded('A3', 1512) : uploaded('A2'),
+        importDiagram: async () => 'D1',
+      }
+    );
+    expect(nodes.map((n) => n.toJSON())).toEqual([image('A2'), image('A3', 1512), { type: 'diagram', attrs: { diagramId: 'D1', displayWidth: null } }]);
+    // A refusal has told the user already: nothing more in the console
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('anything else that goes wrong making one is left out too, and said in the console (not swallowed)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const unreadable = new DOMException('The file could not be read', 'NotReadableError');
     const nodes = await nodesFor([{ kind: 'image', file: png('a.png') }, { kind: 'image', file: png('b.png') }, { kind: 'diagram', source: '<mxfile/>' }], {
-      uploadImage: async (file) => (file.name === 'a.png' ? Promise.reject(new Error('refused')) : asset('A2')),
-      importDiagram: async () => 'D1',
+      uploadImage: async (file) => (file.name === 'a.png' ? Promise.reject(unreadable) : uploaded('A2')),
+      importDiagram: async () => Promise.reject(new TypeError('broken')),
     });
-    expect(nodes.map((n) => n.toJSON())).toEqual([image('A2'), { type: 'diagram', attrs: { diagramId: 'D1', displayWidth: null } }]);
+    expect(nodes.map((n) => n.toJSON())).toEqual([image('A2')]);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls.map((c) => c[1])).toEqual([unreadable, expect.any(TypeError)]);
+    warn.mockRestore();
   });
 });
 
@@ -93,7 +117,7 @@ describe('an image pasted into a box', () => {
     select(view, 6, 10);
     pasteFiles(view, [png()]);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    calls[0].reject(new Error('offline'));
+    calls[0].reject(new UploadFailed('failed'));
     await settle(view);
     expect(json(view)).toEqual(doc(p('Keep this')));
 
@@ -161,7 +185,7 @@ describe('an image pasted into a box', () => {
       [true, true],
       [false, false],
     ]);
-    calls[0].reject(new Error('offline'));
+    calls[0].reject(new UploadFailed('failed'));
     await settle(view);
     expect(heard.at(-1)).toEqual([false, true]);
     expect(heard).toHaveLength(3);
@@ -193,5 +217,112 @@ describe('an image pasted into a box', () => {
     calls[0].resolve(asset('A1'));
     await new Promise((r) => setTimeout(r, 10));
     expect(view.isDestroyed).toBe(true);
+  });
+});
+
+describe('the insert bar’s Image, while the system’s picker is open', () => {
+  /** The picker the inserter opened (the hidden file input). */
+  const picker = () => {
+    const input = document.querySelector<HTMLInputElement>('input[type=file]');
+    if (!input) throw new Error('no picker open');
+    return input;
+  };
+  const choose = (file: File) => {
+    const input = picker();
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change'));
+  };
+  /** The window losing focus to the picker: the box hears a focusout to nowhere. */
+  const windowBlur = (view: EditorView) => view.dom.dispatchEvent(new FocusEvent('focusout', { relatedTarget: null }));
+
+  /** The insert bar's press, into this box: what the inserter is given. */
+  function press(editor: BoxEditorHandle, uploadImage: InsertContext['services']['uploadImage']) {
+    const target: InsertTarget = { kind: 'box', id: 'B1', editor };
+    const later = vi.fn((): InsertTarget => target);
+    INSERTERS.image!(target, { services: { ...services, uploadImage }, later, draftTarget: { kind: 'box', boxId: 'B1', pos: 0 } });
+    return { later };
+  }
+
+  it('an empty new box with the caret in it stays while the picker is open, and the image lands in it', async () => {
+    const { uploadImage, calls } = deferredUpload();
+    const heard: [boolean, boolean][] = [];
+    const { editor, view } = editorWith(EMPTY_DOC, { services: { ...services, uploadImage }, onFocus: (focused) => heard.push([focused, editor.isEmpty()]) });
+    view.dom.dispatchEvent(new FocusEvent('focusin'));
+    const { later } = press(editor, uploadImage);
+    windowBlur(view);
+    // Left, but not empty: the page keeps it
+    expect(heard).toEqual([
+      [true, true],
+      [false, false],
+    ]);
+    choose(png('picked.png'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].resolve(asset('A1'));
+    await settle(view);
+    expect(json(view)).toEqual(doc(image('A1')));
+    // Into the box it was pressed for, not one made elsewhere
+    expect(later).not.toHaveBeenCalled();
+    expect(heard).toHaveLength(2);
+    editor.destroy();
+  });
+
+  it('a box typed in keeps its caret while the picker is open: the image goes where the caret was', async () => {
+    const { uploadImage, calls } = deferredUpload();
+    const heard: [boolean, boolean][] = [];
+    const { editor, view } = editorWith(doc(p('Before'), p('After')), {
+      services: { ...services, uploadImage },
+      onFocus: (focused) => heard.push([focused, editor.isEmpty()]),
+    });
+    view.dom.dispatchEvent(new FocusEvent('focusin'));
+    select(view, 7);
+    press(editor, uploadImage);
+    windowBlur(view);
+    expect(heard.at(-1)).toEqual([false, false]);
+    // The selection moving meanwhile (the window's focus coming back) doesn't move where it goes
+    caretAtEnd(view);
+    choose(png('picked.png'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0].resolve(asset('A1'));
+    await settle(view);
+    expect(json(view)).toEqual(doc(p('Before'), image('A1'), p('After')));
+    editor.destroy();
+  });
+
+  it('the pick cancelled, an empty box left meanwhile is told it was left empty (as any blur)', async () => {
+    const { uploadImage, calls } = deferredUpload();
+    const heard: [boolean, boolean][] = [];
+    const { editor, view } = editorWith(EMPTY_DOC, { services: { ...services, uploadImage }, onFocus: (focused) => heard.push([focused, editor.isEmpty()]) });
+    view.dom.dispatchEvent(new FocusEvent('focusin'));
+    press(editor, uploadImage);
+    windowBlur(view);
+    picker().dispatchEvent(new Event('cancel'));
+    await settle(view);
+    expect(heard).toEqual([
+      [true, true],
+      [false, false],
+      [false, true],
+    ]);
+    expect(calls).toHaveLength(0);
+    expect(document.querySelector('input[type=file]')).toBeNull();
+    editor.destroy();
+  });
+
+  it('the pick cancelled with the focus back in the box: nothing happens, the box is as it was', async () => {
+    const { uploadImage } = deferredUpload();
+    const heard: [boolean, boolean][] = [];
+    const { editor, view } = editorWith(EMPTY_DOC, { services: { ...services, uploadImage }, onFocus: (focused) => heard.push([focused, editor.isEmpty()]) });
+    view.dom.dispatchEvent(new FocusEvent('focusin'));
+    press(editor, uploadImage);
+    windowBlur(view);
+    view.dom.dispatchEvent(new FocusEvent('focusin'));
+    picker().dispatchEvent(new Event('cancel'));
+    await settle(view);
+    expect(heard).toEqual([
+      [true, true],
+      [false, false],
+      [true, false],
+    ]);
+    expect(json(view)).toEqual(EMPTY_DOC);
+    editor.destroy();
   });
 });
