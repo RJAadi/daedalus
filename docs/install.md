@@ -86,7 +86,7 @@ The image:
 
 - runs as the `node` user (uid 1000, gid 1000), which can write to `/data` only: the app's files in `/app` are root's;
 - sets `HOST=0.0.0.0`, `PORT=4790` and `DATA_DIR=/data`, and declares `/data` as a volume;
-- has a `HEALTHCHECK` on `/api/health` every 30 s, on the port `PORT` names;
+- has a `HEALTHCHECK` on `/api/health` every 10 s, on the port `PORT` names;
 - has the licences in `/app/licenses/`: `LICENSE`, `NOTICE`, the full Apache License 2.0, the fonts' and the icons' licences, guesslang's, and `THIRD-PARTY-LICENSES.txt`, every npm package in the web app with its version and licence files (the server also serves it at `/THIRD-PARTY-LICENSES.txt`). The server's own npm packages keep their licence files in `/app/node_modules/`.
 
 `-p 127.0.0.1:4790:4790` publishes the port on the host's loopback address only. In the container the server listens on `0.0.0.0`. While no passcode is set it answers `localhost`, `127.0.0.1`, `[::1]` and IP addresses as the `Host`, and the names in `DAEDALUS_HOSTS` (`-e DAEDALUS_HOSTS=notes.lan`); any other name gets status 403, which keeps pages on other sites out (see [Host names](configuration.md#host-names)). To reach it from other devices, set a passcode first (`-e DAEDALUS_PASSCODE=…`), then publish the port with `-p 4790:4790`. A bind mount in place of the named volume must be writable by uid 1000.
