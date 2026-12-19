@@ -182,13 +182,18 @@
     e.returnValue = '';
   }
 
-  /** The tab hidden or going: what waits for a typing pause goes now. */
+  /** The tab hidden or going: what waits to be kept in this browser is handed to the store now, and what waits for a typing pause goes to the server. */
   function tabHidden() {
-    if (document.visibilityState === 'hidden') void saver.flush();
+    if (document.visibilityState !== 'hidden') return;
+    saver.keepNow();
+    void saver.flush();
   }
 
   onMount(() => {
-    const flush = () => void saver.flush();
+    const flush = () => {
+      saver.keepNow();
+      void saver.flush();
+    };
     window.addEventListener('beforeunload', beforeUnload);
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', tabHidden);

@@ -427,8 +427,12 @@ export class Saver {
   private waiters = new Map<string, Array<() => void>>();
   private sinks = new Map<Id, Set<BoxSink>>();
   private storePromise: Promise<PendingStore> | null = null;
+  /** The store once it is open. */
+  private opened: PendingStore | null = null;
   private persisting = new Map<string, Promise<void>>();
   private persistAgain = new Set<string>();
+  /** Writes keepNow handed over, until they finish. */
+  private handedOver = new Set<Promise<void>>();
   private pages: PageHooks = { accept: () => {} };
 
   constructor(private readonly options: SaverOptions = {}) {
@@ -858,6 +862,7 @@ export class Saver {
   private store(): Promise<PendingStore> {
     this.storePromise ??= Promise.all([this.options.store ?? openPendingStoreInWorker(), this.tabClaimed]).then(([store]) => {
       this.persistent = store.persistent;
+      this.opened = store;
       return store;
     });
     return this.storePromise;
@@ -1623,9 +1628,34 @@ export class Saver {
     this.persisting.set(key, run);
   }
 
+  /**
+   * The tab is going (or hidden, and may be closed without notice): each
+   * change still waiting for the write before it to finish is handed to the
+   * store now, in this task, rather than when that write answers, which may
+   * be too late. The store does its writes in the order given, so this one
+   * still lands after the one before it.
+   */
+  keepNow(): void {
+    const store = this.opened;
+    if (!store) return;
+    for (const key of [...this.persistAgain]) {
+      this.persistAgain.delete(key);
+      const e = this.entries.get(key);
+      const taken = this.claims.get(key) ?? [];
+      const record: Entry | null = e ? { ...plain(e), tab: this.tab } : null;
+      const write = record ? store.put(this.tab, record, taken) : store.delete(key, [this.tab, ...taken]);
+      const done: Promise<void> = write
+        .catch(() => {
+          this.persistent = false;
+        })
+        .finally(() => this.handedOver.delete(done));
+      this.handedOver.add(done);
+    }
+  }
+
   /** Every store write so far has finished. */
   async persisted(): Promise<void> {
-    while (this.persisting.size) await Promise.all([...this.persisting.values()]);
+    while (this.persisting.size || this.handedOver.size) await Promise.all([...this.persisting.values(), ...this.handedOver]);
   }
 
   private touch(): void {

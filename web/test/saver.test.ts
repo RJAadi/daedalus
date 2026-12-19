@@ -29,6 +29,7 @@ type BoxCreate = import('../src/lib/api.ts').BoxCreate;
 const { Saver, DATE_FAILED, DOC_DEBOUNCE_MS, REFUSED, RETRY_MS, SAVE_FAILED, TITLE_DEBOUNCE_MS, TOO_LARGE, saveState, warnOnLeave } = await import('../src/sync/saver.svelte.ts');
 type BoxSink = import('../src/sync/saver.svelte.ts').BoxSink;
 const { memoryStore, openPendingStore } = await import('../src/sync/pending.ts');
+type PendingStore = import('../src/sync/pending.ts').PendingStore;
 const { snackbar } = await import('../src/ui/snackbar.svelte.ts');
 
 const T = '2026-12-18T09:41:00.000Z';
@@ -236,6 +237,54 @@ describe('the saver', () => {
     expect(log.built).toContainEqual({ id: 'a', versions: { geom: 2 }, shown: at(200, 64, 5) });
     await settle();
     expect(saver.hasPending('a')).toBe(false);
+  });
+
+  it('keepNow (the tab going): a change waiting behind a store write is handed to the store at once, newest last', async () => {
+    // A store that does its writes in the order given, the first two held
+    const kept = memoryStore();
+    const first = deferred<void>();
+    const second = deferred<void>();
+    const given: string[] = [];
+    let queue = Promise.resolve();
+    const textIn = (record: unknown) => (record as { doc: ReturnType<typeof para> }).doc.content[0].content[0].text;
+    const store: PendingStore = {
+      persistent: true,
+      put(tab, record, drop) {
+        given.push(textIn(record));
+        const held = given.length === 1 ? first.promise : given.length === 2 ? second.promise : null;
+        queue = queue.then(() => held).then(() => kept.put(tab, record, drop));
+        return queue;
+      },
+      delete: (key, tabs) => (queue = queue.then(() => kept.delete(key, tabs))),
+      all: () => kept.all(),
+    };
+    const saver = new Saver({ store, tab: 'tab-1' });
+    calls.doc.mockReturnValue(new Promise(() => {}));
+
+    saver.queueDoc(box('a'), para('o'));
+    await vi.waitFor(() => expect(given).toEqual(['o']));
+    saver.queueDoc(box('a'), para('on'));
+    saver.queueDoc(box('a'), para('one'));
+    await settle();
+    // Waiting for the first write to answer
+    expect(given).toEqual(['o']);
+    saver.keepNow();
+    expect(given).toEqual(['o', 'one']);
+
+    // persisted() waits for the write handed over too
+    first.resolve();
+    let done = false;
+    void saver.persisted().then(() => (done = true));
+    await settle();
+    expect(done).toBe(false);
+    second.resolve();
+    await vi.waitFor(() => expect(done).toBe(true));
+    expect(await kept.all()).toEqual([{ key: 'box:a', tab: 'tab-1', record: expect.objectContaining({ doc: para('one') }) }]);
+    // Not written again once the first answers
+    expect(given).toEqual(['o', 'one']);
+    // Nothing waiting: nothing to hand over
+    saver.keepNow();
+    expect(given).toEqual(['o', 'one']);
   });
 
   it('413 keeps the pending edit and reports too_large', async () => {
