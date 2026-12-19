@@ -56,7 +56,9 @@ import Appearance from '../src/settings/sections/Appearance.svelte';
 import Backup from '../src/settings/sections/Backup.svelte';
 import Security from '../src/settings/sections/Security.svelte';
 import { SAVE_FIRST_MS, saveFirst } from '../src/settings/saveFirst.ts';
+import { snackbar } from '../src/ui/snackbar.svelte.ts';
 import { saver } from '../src/sync/saver.svelte.ts';
+import { BACKUP_MAX_BYTES } from '@daedalus/shared';
 import ConfirmHost from '../src/ui/ConfirmHost.svelte';
 import { confirms } from '../src/ui/confirm.svelte.ts';
 import { bootstrap } from './fixtures/tree.ts';
@@ -308,6 +310,40 @@ describe('Backup & restore', () => {
     await fireEvent.click(dialog.querySelector<HTMLButtonElement>('.confirm-actions button:last-child')!);
     await waitFor(() => expect(onrestored).toHaveBeenCalledOnce());
     expect(mocked.backups.restore).toHaveBeenCalledWith(file);
+  });
+
+  it('while a restore goes, a status line says what it is restoring from; it clears when done', async () => {
+    let answer!: (r: { ok: boolean; safetyBackup: string }) => void;
+    mocked.backups.restore.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    render(ConfirmHost);
+    const { container } = render(Backup);
+    const status = container.querySelector('.bk-status')!;
+    expect(status.getAttribute('role')).toBe('status');
+    expect(status.textContent?.trim()).toBe('');
+    const file = new File(['zip'], 'daedalus-20261201-030000.zip', { type: 'application/zip' });
+    await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    const dialog = await question('Restore from this file?');
+    await fireEvent.click(dialog.querySelector<HTMLButtonElement>('.confirm-actions button:last-child')!);
+    await waitFor(() => expect(status.textContent).toBe('Restoring from daedalus-20261201-030000.zip (3 B)…'));
+    expect(screen.getByRole('button', { name: 'Restore from a file' }).hasAttribute('disabled')).toBe(true);
+    answer({ ok: true, safetyBackup: 'daedalus-20261218-090000-safety.zip' });
+    await waitFor(() => expect(status.textContent?.trim()).toBe(''));
+  });
+
+  it('a file over the 1 GB limit is refused here, before anything is asked or sent', async () => {
+    snackbar.dismiss();
+    const flush = vi.spyOn(saver, 'flush');
+    render(ConfirmHost);
+    const { container } = render(Backup);
+    const file = new File(['zip'], 'huge.zip', { type: 'application/zip' });
+    Object.defineProperty(file, 'size', { value: BACKUP_MAX_BYTES + 1 });
+    await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    await settle();
+    expect(snackbar.message).toBe('That file is over the 1 GB limit. Nothing was changed.');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(flush).not.toHaveBeenCalled();
+    expect(mocked.backups.restore).not.toHaveBeenCalled();
+    flush.mockRestore();
   });
 });
 

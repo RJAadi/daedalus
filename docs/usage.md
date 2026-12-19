@@ -269,7 +269,7 @@ Settings → **Backup & restore**:
 - **Schedule:** Off, Daily (the default) or Weekly (Mondays), **At** a time of day (03:00 by default, server time), with **Backups kept** (14 by default). See [Settings](configuration.md#backup--restore).
 - **Back up now** writes a backup straight away.
 - **Backups** lists every backup on the server, newest first, with its time and size, and **Download** and **Delete**.
-- **Restore from a file** takes a backup zip (up to 1 GB) from this or another Daedalus instance. To restore one from the list, download it first.
+- **Restore from a file** takes a backup zip (up to 1 GB) from this or another Daedalus instance. To restore one from the list, download it first. A larger file is refused with "That file is over the 1 GB limit. Nothing was changed." before anything is asked or sent.
 
 A restore asks first ("Restore from this file?"), after sending this tab's unsaved changes; if some couldn't be sent, it says they will be replaced too. Then the server:
 
@@ -277,7 +277,7 @@ A restore asks first ("Restore from this file?"), after sending this tab's unsav
 2. takes a safety backup of the current data into `backups/`, so the restore can be undone by restoring that;
 3. replaces all data in one transaction and rebuilds the search index. If any step fails, the data stays as it was.
 
-Every open tab then drops what it hadn't saved and loads the restored data. The passcode and sign-ins stay as they were.
+While the file is sent and restored, a line under the buttons says "Restoring from ‹name› (‹size›)…", and the buttons are unavailable. Every open tab then drops what it hadn't saved and loads the restored data. The passcode and sign-ins stay as they were.
 
 A scheduled backup missed while the server was down runs once when it starts again.
 

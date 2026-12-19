@@ -6,11 +6,13 @@
   so it asks first, once this tab's unsaved changes have been sent (it says
   if some couldn't be: they are replaced too); then every open tab drops
   what it hadn't saved and loads the restored data (the server's `reset`),
-  this one too, and the sheet closes on it.
+  this one too, and the sheet closes on it. A file over the server's limit
+  (BACKUP_MAX_BYTES, 1 GB) is refused here before anything is asked or sent;
+  while one is sent and restored, a status line says so.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { BackupEntry } from '@daedalus/shared';
+  import { BACKUP_MAX_BYTES, type BackupEntry } from '@daedalus/shared';
   import { api, ApiError } from '../../lib/api.ts';
   import { formatDayTime } from '../../lib/dates.ts';
   import { session } from '../../lib/session.svelte.ts';
@@ -42,6 +44,8 @@
   let list = $state<BackupEntry[] | null>(null);
   let loadFailed = $state(false);
   let busy = $state(false);
+  /** The file being sent and restored, for the status line. */
+  let restoring = $state<File | null>(null);
   let fileInput = $state<HTMLInputElement>();
 
   async function load() {
@@ -85,15 +89,22 @@
     await load();
   }
 
+  const TOO_LARGE = 'That file is over the 1 GB limit. Nothing was changed.';
+
   /** Why a restore was refused, in words; nothing was changed in any case. */
   function refusal(error: unknown): string {
     if (error instanceof ApiError && error.code === 'invalid_backup') return 'That file isn’t a Daedalus backup, or it is damaged. Nothing was changed.';
-    if (error instanceof ApiError && error.status === 413) return 'That file is over the 1 GB limit. Nothing was changed.';
+    if (error instanceof ApiError && error.status === 413) return TOO_LARGE;
     if (error instanceof ApiError && error.status === 415) return 'A backup is a .zip file. Nothing was changed.';
     return 'Couldn’t restore that backup. Nothing was changed.';
   }
 
   async function restoreFile(file: File) {
+    // The server's limit, said before anything is asked or sent
+    if (file.size > BACKUP_MAX_BYTES) {
+      snackbar.show({ text: TOO_LARGE });
+      return;
+    }
     // This tab's changes go first, so the safety backup holds them; what can't be saved is replaced with the rest
     busy = true;
     const unsaved = await saveFirst(saver);
@@ -107,6 +118,7 @@
     });
     if (!ok) return;
     busy = true;
+    restoring = file;
     try {
       // The restored settings may end this browser's session: Login then says why
       const { safetyBackup } = await session.because(RESTORED_SIGN_IN, () => api.backups.restore(file));
@@ -116,6 +128,7 @@
       if (!session.signedOut) snackbar.show({ text: refusal(error) });
     } finally {
       busy = false;
+      restoring = null;
     }
   }
 
@@ -201,6 +214,9 @@
         tabindex="-1"
       />
     </div>
+    <p class="st-hint bk-status" role="status">
+      {#if restoring}Restoring from <span class="bk-file-name">{restoring.name}</span> ({sizeWords(restoring.size)})…{/if}
+    </p>
   </div>
 
   <div class="st-group">
@@ -233,6 +249,21 @@
 <style>
   .bk-file {
     display: none;
+  }
+
+  /* Empty, it takes no room but stays in the tree, so what it says next is read */
+  .bk-status:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .bk-file-name {
+    font-weight: 500;
+    color: var(--md-sys-color-on-surface);
+    overflow-wrap: anywhere;
   }
 
   .bk-list {
