@@ -6,7 +6,8 @@
 
   A press on an empty spot asks for a new box there. A drag on a box's grip
   moves it (with the other selected boxes), on the 8 px grid unless Alt is
-  held or snapping is off in Settings; a drag on its right edge sets its
+  held or snapping is off in Settings (with the Ruled background, its top
+  lands where its text sits on the rules); a drag on its right edge sets its
   width (120 px at least). Near the edge of the view during a drag the page
   scrolls along. Escape puts a drag back where it started. A press on the
   grip without a drag selects the box (Shift adds it).
@@ -178,7 +179,8 @@
     const dx = g.x - g.x0 + (scroller ? scroller.scrollLeft - g.scroll0.left : 0);
     const dy = g.y - g.y0 + (scroller ? scroller.scrollTop - g.scroll0.top : 0);
     const snapOn = settings.editor.snap && !g.alt;
-    if (g.mode === 'move') for (const s of g.start) model.place(s.id, movedTo(s, dx, dy, snapOn));
+    const ruled = snapOn && settings.page.background === 'ruled';
+    if (g.mode === 'move') for (const s of g.start) model.place(s.id, movedTo(s, dx, dy, snapOn, ruled));
     else model.size(g.id, resizedTo(g.width0 + dx, snapOn));
   }
 

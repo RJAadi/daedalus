@@ -6,6 +6,7 @@
 
 import { clampCoord, CONFLICT_GAP, snap, type Box } from '@daedalus/shared';
 import type { Size } from '../types.ts';
+import { ruledTop } from './geometry.ts';
 
 /** Whole pixels within the page. */
 const coord = (n: number) => Math.round(clampCoord(n));
@@ -22,10 +23,12 @@ const HALF_BOX = 160;
  * A box from the insert bar with no box to put it in: in the middle of the
  * visible part of the page. `scroll` is the page's scroll offset, `view` the
  * size of what shows, and `head` how far down the canvas starts (the page head).
+ * With the Ruled background (`ruled`, snapping on), its text sits on the rules.
  */
-export function centrePlacement(scroll: { left: number; top: number }, view: Size, head: number, snapOn: boolean): { x: number; y: number } {
+export function centrePlacement(scroll: { left: number; top: number }, view: Size, head: number, snapOn: boolean, ruled = false): { x: number; y: number } {
+  const y = scroll.top + view.h / 2 - head;
   return {
     x: coord(snap(scroll.left + view.w / 2 - HALF_BOX, snapOn)),
-    y: coord(snap(scroll.top + view.h / 2 - head, snapOn)),
+    y: snapOn && ruled ? ruledTop(y) : coord(snap(y, snapOn)),
   };
 }

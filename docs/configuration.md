@@ -131,7 +131,7 @@ Settings opens from the Settings button (the gear) in the top bar, as a sheet fr
 | Mode | Auto | Light, Dark, Auto (follows the system) |
 | High contrast | off | Darker text and stronger outlines in light mode, brighter ones in dark. |
 | Motion | Same as the system | Same as the system (follows the system's reduce-motion setting: reduce means Reduced), Full, Reduced (brief fades of 150 ms at most; nothing moves or scales), Off (every change is instant) |
-| Page background | Plain | Plain, Dots, Ruled. Dots and lines sit on the 8 px snap grid. |
+| Page background | Plain | Plain, Dots, Ruled. Dots and lines sit on the 8 px snap grid. With Ruled and snapping on, boxes made or moved snap so their text sits on the rules. |
 | Code text size | 14 px | 12 to 18 px, with the Smaller and Larger buttons. Applies to every code block. |
 
 ### Editor

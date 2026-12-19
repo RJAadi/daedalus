@@ -179,6 +179,43 @@ test('snap off is honoured on drag', async ({ page, api }) => {
   expect((await serverBoxes(api, p.id)).find((b) => b.id === ids[0])?.y).toBe(45);
 });
 
+test('with the Ruled background, a box made or moved has its text on the rules; one placed before keeps its place', async ({ page, api }) => {
+  const { page: p, ids } = await openPage(page, api, 'Ruled', [{ x: 16, y: 16, text: 'Placed before Ruled' }]);
+  await api.patchSettings({ page: { background: 'ruled' } });
+  await expect(canvas(page)).toHaveAttribute('data-bg', 'ruled');
+  /** Where a box's first line of text starts, from the top of the canvas (where the rules start). */
+  const lineTop = (box: Locator) =>
+    box.evaluate((el) => Math.round(el.querySelector('.ProseMirror > *')!.getBoundingClientRect().top - el.closest('.canvas')!.getBoundingClientRect().top));
+  const before = boxes(page).first();
+  expect((await lineTop(before)) % 24).toBe(8);
+
+  // A new box: its text starts a line below a rule, so each line ends on the next one
+  const c = (await canvas(page).boundingBox())!;
+  await page.mouse.click(c.x + 300, c.y + 141);
+  await page.keyboard.type('On the rules');
+  const made = boxes(page).filter({ hasText: 'On the rules' });
+  await expect(made).toHaveCount(1);
+  expect(await lineTop(made)).toBe(120);
+  await page.keyboard.press('Escape');
+
+  // Moved by its grip (37 px down, its top from 104 to 141): onto the nearest place on the rules, a top of 152
+  await made.hover();
+  await expect(made.locator('.grip')).toHaveCSS('opacity', '1');
+  await dragBy(page, made.locator('.grip'), 13, 37);
+  await expect.poll(() => lineTop(made)).toBe(168);
+  // Up and Down on a selected box go a line at a time
+  await made.locator('.grip').click({ position: { x: 24, y: 8 } });
+  await expect(made).toHaveClass(/is-sel/);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => lineTop(made)).toBe(192);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => lineTop(made)).toBe(144);
+
+  // The box placed before Ruled was on is where it was
+  expect((await serverBoxes(api, p.id)).find((b) => b.id === ids[0])).toMatchObject({ x: 16, y: 16 });
+});
+
 test('line numbers default applies to new blocks', async ({ page, api }) => {
   const p = await openPage(page, api, 'Code settings');
   const before = await newCodeBlock(page, 48, 40);

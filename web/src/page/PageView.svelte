@@ -4,7 +4,8 @@
   when it is wider than the view, the clipped edge fades.
 
   Keys on the canvas (when no box is being typed in):
-  - arrows nudge the selected boxes one grid step (8 px);
+  - arrows nudge the selected boxes one grid step (8 px); with the Ruled
+    background (and snapping on), Up and Down go a line (24 px), onto the rules;
   - Delete (or Backspace) deletes them, with "Undo" in the snackbar;
   - Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) undo and redo page operations;
   - Enter types in the selected box; Shift+F10 or the menu key opens its menu;
@@ -166,6 +167,8 @@
   let caret: { id: Id; x: number; y: number; range?: { anchor: number; head: number } } | null = null;
 
   const snapOn = $derived(app.settings.editor.snap);
+  /** The Ruled background, with snapping on: box tops go where their text sits on the rules. */
+  const ruled = $derived(snapOn && app.settings.page.background === 'ruled');
 
   model.onGone = (id) => {
     selection.remove(id);
@@ -472,7 +475,7 @@
   function create(at: { x: number; y: number }, e: PointerEvent) {
     menu = null;
     selection.clear();
-    const draft = model.draft(pointToBox(at, snapOn && !e.altKey));
+    const draft = model.draft(pointToBox(at, snapOn && !e.altKey, ruled));
     caret = { id: draft.id, x: e.clientX, y: e.clientY };
   }
 
@@ -585,7 +588,7 @@
     if (arrow && !e.shiftKey) {
       if (!selected.length) return;
       e.preventDefault();
-      model.nudge(selected, (b) => nudged(b, arrow[0], arrow[1]));
+      model.nudge(selected, (b) => nudged(b, arrow[0], arrow[1], ruled));
       return;
     }
     switch (e.key) {
@@ -626,7 +629,8 @@
       { left: scroller?.scrollLeft ?? 0, top: scroller?.scrollTop ?? 0 },
       { w: scroller?.clientWidth ?? 0, h: scroller?.clientHeight ?? 0 },
       canvasEl?.offsetTop ?? 0,
-      snapOn
+      snapOn,
+      ruled
     );
   }
 
@@ -688,7 +692,7 @@
     // A box's text took it (its own drop, at the drop point in the text)
     if (!canvasEl || (e.target as Element | null)?.closest?.('.ProseMirror')) return;
     const r = canvasEl.getBoundingClientRect();
-    const at = pointToBox({ x: e.clientX - r.left, y: e.clientY - r.top }, snapOn && !e.altKey);
+    const at = pointToBox({ x: e.clientX - r.left, y: e.clientY - r.top }, snapOn && !e.altKey, ruled);
     void (async () => {
       const nodes = await nodesFor(await incomingOf({ files }), services);
       if (nodes.length) model.make(at, { type: 'doc', content: nodes.map((n) => n.toJSON()) });

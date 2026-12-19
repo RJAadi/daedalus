@@ -43,4 +43,13 @@ describe('centrePlacement', () => {
     // Nothing above the canvas's own top
     expect(centrePlacement({ left: 0, top: 0 }, { w: 200, h: 100 }, 112, true)).toEqual({ x: 0, y: 0 });
   });
+
+  it('with the Ruled background, its text sits on the rules', () => {
+    // 536 on the grid alone; on the rules the text starts at 552 (23 lines down), the box 16 px above it
+    expect(centrePlacement({ left: 100, top: 300 }, { w: 1000, h: 700 }, 112, true, true)).toEqual({ x: 600 - 160, y: 536 });
+    expect(centrePlacement({ left: 100, top: 330 }, { w: 1000, h: 700 }, 112, true, true).y).toBe(560);
+    expect(centrePlacement({ left: 0, top: 0 }, { w: 200, h: 100 }, 112, true, true)).toEqual({ x: 0, y: 8 });
+    // Snapping off: free, rules or not
+    expect(centrePlacement({ left: 100, top: 310 }, { w: 1000, h: 700 }, 112, false, true).y).toBe(548);
+  });
 });

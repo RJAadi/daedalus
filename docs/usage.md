@@ -54,7 +54,7 @@ Dropping files on an empty spot makes a box there holding them: images, and draw
 
 ### Moving and sizing
 
-Hovering a box shows its grip, a thin bar along its top. Drag the grip to move the box. Positions snap to an 8 px grid; hold `Alt` while dragging to place it freely, or turn **Snap to grid** off in Settings → Editor. `Escape` during a drag puts the box back. Near the edge of the view the page scrolls along.
+Hovering a box shows its grip, a thin bar along its top. Drag the grip to move the box. Positions snap to an 8 px grid; hold `Alt` while dragging to place it freely, or turn **Snap to grid** off in Settings → Editor. With the **Ruled** page background, a box made or moved snaps so its lines of text sit on the rules (24 px apart); boxes placed before Ruled was chosen stay where they are. `Escape` during a drag puts the box back. Near the edge of the view the page scrolls along.
 
 Drag the box's right edge to set its width (120 px at least). Height always follows the content. A box without a set width grows with its content up to 640 px and then wraps its text; a box that holds a code block or a diagram grows up to 1000 px, after which code scrolls sideways. A set width overrides both.
 
@@ -66,7 +66,7 @@ Boxes may overlap. The box being typed in is drawn on top; **Bring to front** an
 
 Click a box's grip to select it; `Shift`+click adds more boxes. With no box being typed in:
 
-- the arrow keys move the selected boxes one grid step (8 px);
+- the arrow keys move the selected boxes one grid step (8 px); with the Ruled background, `Up` and `Down` move them a line (24 px);
 - `Delete` or `Backspace` deletes them, with **Undo** in the snackbar;
 - `Enter` puts the caret in the selected box;
 - `Shift+F10` or the menu key opens its menu;
@@ -281,7 +281,7 @@ On the page, with no box being typed in:
 
 | Keys | Action |
 |---|---|
-| Arrow keys | Move the selected boxes 8 px |
+| Arrow keys | Move the selected boxes 8 px (`Up` and `Down` 24 px with the Ruled background) |
 | `Delete`, `Backspace` | Delete the selected boxes (Undo in the snackbar) |
 | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo, redo page operations |
 | `Enter` | Type in the selected box |

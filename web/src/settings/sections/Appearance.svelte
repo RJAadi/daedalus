@@ -167,7 +167,7 @@
   <div class="st-group">
     <span class="st-label">
       <span class="st-cap" id="ap-bg-{uid}">Page background</span>
-      <span class="st-hint">Dots and lines sit on the 8 px snap grid.</span>
+      <span class="st-hint">Dots and lines sit on the 8 px snap grid. With Ruled, boxes made or moved put their text on the lines.</span>
     </span>
     <div class="ap-bgs" role="radiogroup" aria-labelledby="ap-bg-{uid}">
       {#each BACKGROUNDS as bg, i (bg.value)}
