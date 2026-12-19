@@ -391,6 +391,8 @@ test('a box the server refuses says why, and the top bar says Not saved', async 
   const { page: p, box, path } = await seedPage(api, 'Refused', 'Big');
   await open(page, path, 'Big');
 
+  const height = () => boxById(page, box.id).evaluate((el) => el.getBoundingClientRect().height);
+  const tall = await height();
   await page.route(/\/api\/boxes\/[^/]+\/doc$/, (route) => route.fulfill({ status: 413, contentType: 'application/json', body: JSON.stringify({ error: 'too_large' }) }));
   await typeAtEnd(page, box.id, ' and bigger');
   await expect(status(page)).toHaveText('Not saved');
@@ -399,6 +401,11 @@ test('a box the server refuses says why, and the top bar says Not saved', async 
   const note = frame.locator('.refused');
   await expect(note).toHaveText('This box is too large to save (5 MB limit).');
   await expect(frame).toHaveAttribute('aria-describedby', (await note.getAttribute('id'))!);
+  // On the box's top edge, out of its flow: the box keeps its height, so it runs into no box below
+  expect(await height()).toBe(tall);
+  const [chip, edge] = await Promise.all([note.boundingBox(), frame.boundingBox()]);
+  expect(chip!.y).toBeLessThan(edge!.y);
+  expect(chip!.y + chip!.height).toBeLessThanOrEqual(edge!.y + 16);
   // Kept here as typed
   await expect(frame).toContainText('Big and bigger');
   expect(textOf((await serverBoxes(api, p.id))[0])).toBe('Big');

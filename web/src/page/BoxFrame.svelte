@@ -9,7 +9,8 @@
   A conflict copy carries the conflict chip above its text (Keep this copy,
   Delete copy), with the time its text was typed here. A box the server
   refuses (too large, or not a document it takes) is marked with the same
-  ring and a note saying why; its text stays here until it is changed.
+  ring and a note on its top edge saying why (out of the box's flow, so
+  the box keeps its height); its text stays here until it is changed.
 
   The page above owns geometry, selection and saving; this frame reports
   presses, the editor's changes and focus, and its rendered size. A newer
@@ -337,17 +338,24 @@
     background: var(--warn-bg);
   }
 
-  /* Why it isn't saved, above its text (like the conflict chip, without actions) */
+  /* Why it isn't saved: the conflict chip's look, on the box's top edge and out of its flow, so the box keeps its
+     height and runs into no box below. Its foot stays 2 px above the text (which starts 16 px down); a chip that
+     wraps in a narrow box grows upwards */
   .refused {
+    position: absolute;
+    bottom: calc(100% - var(--box-pad-top) + 2px);
+    left: var(--box-pad);
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 6px;
-    width: fit-content;
-    max-width: 100%;
-    margin: 0 0 12px;
+    width: max-content;
+    max-width: max(calc(100% - 2 * var(--box-pad)), 280px);
+    margin: 0;
     padding: 6px 12px 6px 8px;
     border-radius: var(--shape-sm);
     background: var(--warn-bg);
+    box-shadow: var(--elev-1);
     color: var(--warn-fg);
     font: 500 12px/16px var(--font-ui);
     cursor: auto;
