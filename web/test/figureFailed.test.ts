@@ -11,12 +11,14 @@ afterEach(() => {
 });
 
 describe('a picture that can’t be fetched', () => {
-  it('in the box: an image and a diagram each say it in the one phrasing the viewer uses', async () => {
+  it('in the box: an image and a diagram each say it in the one phrasing the viewer uses; the name keeps the picture’s alt', async () => {
     expect(IMAGE_FAILED).toBe('Couldn’t load the image.');
     expect(DIAGRAM_FAILED).toBe('Couldn’t load the diagram.');
-    for (const [failed, alt] of [
-      [IMAGE_FAILED, 'Cluster map'],
-      [DIAGRAM_FAILED, 'Diagram'],
+    for (const [failed, alt, name] of [
+      [IMAGE_FAILED, 'Cluster map', 'Couldn’t load the image. Cluster map'],
+      // An alt that is only the kind's name (an image without one, a diagram) isn't said twice
+      [IMAGE_FAILED, 'Image', 'Couldn’t load the image.'],
+      [DIAGRAM_FAILED, 'Diagram', 'Couldn’t load the diagram.'],
     ] as const) {
       const state = new FigureState();
       state.src = '/api/assets/missing';
@@ -24,7 +26,8 @@ describe('a picture that can’t be fetched', () => {
       const { unmount } = render(Figure, { props: { state, icon: 'image', failed, onresize: () => {}, onopen: () => {} } });
       await fireEvent.error(document.querySelector('img')!);
       await tick();
-      expect(screen.getByRole('img', { name: failed }).textContent?.trim()).toBe(failed);
+      // What shows is the same for every picture; what a screen reader hears names this one
+      expect(screen.getByRole('img', { name }).textContent?.trim()).toBe(failed);
       unmount();
     }
   });

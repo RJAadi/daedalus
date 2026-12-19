@@ -9,7 +9,7 @@
   Wider than that is the box's own right edge. A double-click on the picture
   opens it (`onopen`). A picture that can't be fetched shows as a quiet
   frame saying so (`failed`, figureWords.ts), with the kind's icon (`icon`),
-  until its address changes.
+  until its address changes; its accessible name keeps the picture's alt.
 
   `children` floats with it (the diagram's tools); the node view keeps
   `state` up to date and does what `onresize` and `onopen` ask.
@@ -56,6 +56,12 @@
   let drag: { pointer: number; x0: number; w0: number; most: number } | null = null;
 
   const shown = $derived(sizing ?? figure.width);
+
+  /** A broken picture's name: what shows, then its alt, unless the alt is only the kind's name ("Image", "Diagram"). */
+  const brokenName = $derived.by(() => {
+    const alt = figure.alt.trim();
+    return !alt || failed.toLowerCase().endsWith(` ${alt.toLowerCase()}.`) ? failed : `${failed} ${alt}`;
+  });
 
   // A new picture (a save, another tab's): try again
   $effect(() => {
@@ -118,7 +124,7 @@
 <div class="fig" class:is-selected={figure.selected} class:is-sizing={sizing !== null}>
   <div class="fig-frame">
     {#if broken}
-      <p class="fig-broken" role="img" aria-label={failed}>
+      <p class="fig-broken" role="img" aria-label={brokenName}>
         <Icon name={icon} size={24} />
         <span>{failed}</span>
       </p>
