@@ -249,12 +249,17 @@ const WORKER_TIMEOUT_MS = OPEN_TIMEOUT_MS + 2000;
  * The page's side: a store whose IndexedDB work runs at the other end of
  * `port`. It rejects when the worker can't open IndexedDB, or doesn't answer;
  * `onfail` is given a way to fail every write still waiting (the worker went).
+ * Once that has run, every later ask fails at once with the same error, since
+ * a worker that went never answers: the saver then knows its changes only
+ * last while the tab is open.
  */
 export function workerStore<T extends PendingRecord = PendingRecord>(
   port: StorePort,
   onfail?: (fail: (error: unknown) => void) => void
 ): Promise<PendingStore<T>> {
   let next = 0;
+  /** Why the worker went, once it has. */
+  let failed: { error: unknown } | null = null;
   const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: unknown) => void }>();
   port.onmessage = ({ data }) => {
     const answer = data as Answer;
@@ -265,12 +270,17 @@ export function workerStore<T extends PendingRecord = PendingRecord>(
     else w.reject(new Error(answer.error));
   };
   onfail?.((error) => {
+    failed ??= { error };
     for (const w of waiting.values()) w.reject(error);
     waiting.clear();
   });
   type Message = Ask extends infer A ? (A extends Ask ? Omit<A, 'id'> : never) : never;
   const ask = <R>(message: Message): Promise<R> =>
     new Promise<R>((resolve, reject) => {
+      if (failed) {
+        reject(failed.error);
+        return;
+      }
       const id = ++next;
       waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
       try {

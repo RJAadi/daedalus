@@ -160,4 +160,21 @@ describe('the pending store', () => {
     expect(await (await openPendingStore<Rec>()).all()).toContainEqual({ key: 'box:z', tab: 't1', record: { kind: 'box', id: 'z', text: 'here' } });
     await fallback.delete('box:z', ['t1']);
   });
+
+  it('a worker that has failed: every later ask fails at once, and nothing more is sent to it', async () => {
+    let stop!: (error: unknown) => void;
+    const port = workerChannel(new IDBFactory());
+    const store = await workerStore<Rec>(port, (fail) => (stop = fail));
+    // The worker is gone: nothing sent to it is answered
+    const posted = vi.fn();
+    port.postMessage = posted;
+    stop(new Error('The worker stopped'));
+
+    const settled = (ask: Promise<unknown>) =>
+      Promise.race([ask.then(() => 'resolved', (error: Error) => error.message), new Promise((done) => setTimeout(() => done('still waiting'), 50))]);
+    expect(await settled(store.put('t1', { kind: 'box', id: 'b', text: 'after the worker went' }))).toBe('The worker stopped');
+    expect(await settled(store.all())).toBe('The worker stopped');
+    expect(await settled(store.delete('box:b', ['t1']))).toBe('The worker stopped');
+    expect(posted).not.toHaveBeenCalled();
+  });
 });
