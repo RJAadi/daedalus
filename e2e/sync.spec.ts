@@ -120,6 +120,27 @@ const partsOf = (page: PwPage, key: string) =>
     key
   );
 
+/** The text of each tab's part of a pending record, read in the page. */
+const pendingTexts = async (page: PwPage, key: string) =>
+  (
+    await page.evaluate(
+      (key) =>
+        new Promise<unknown[]>((resolve, reject) => {
+          const req = indexedDB.open('daedalus');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const get = db.transaction('pending').objectStore('pending').get(key);
+            get.onsuccess = () => {
+              resolve(Object.values((get.result as { parts?: Record<string, { doc?: unknown }> } | undefined)?.parts ?? {}).map((part) => part.doc));
+              db.close();
+            };
+          };
+        }),
+      key
+    )
+  ).map((doc) => textOf({ doc } as Box));
+
 /** Every box write (create, move, text, delete). */
 const boxWrites = (url: URL) => url.pathname.startsWith('/api/boxes');
 
@@ -163,6 +184,47 @@ test('refresh mid-edit loses nothing', async ({ page, api }) => {
     .toEqual(['Brand new', 'Start and more']);
   await expect.poll(() => pendingCount(page)).toBe(0);
   await expect(status(page)).toHaveText('Saved');
+});
+
+test('a tab closed right after typing: the next tab brings the text back', async ({ page, context, api }, info) => {
+  const { page: p, box, path } = await seedPage(api, 'Closed mid-edit', 'Begun');
+  const typed = 'Begun and the last words';
+  await open(page, path, 'Begun');
+  // The pending store in use is the worker's, not the page's own
+  await expect.poll(() => page.workers().map((w) => new URL(w.url()).pathname)).toContainEqual(expect.stringMatching(/\/pending\.worker-[\w-]+\.js$/));
+
+  // While this tab is open the server gets none of its document writes; the next tab's are held until the gate opens
+  const docWrites = /\/api\/boxes\/[^/]+\/doc$/;
+  await page.route(docWrites, (route) => route.abort());
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+
+  // Typed, and the tab closed at once (as a person closes it: beforeunload, pagehide), nothing waited for
+  await typeAtEnd(page, box.id, ' and the last words');
+  await page.close({ runBeforeUnload: true });
+
+  const next = await context.newPage();
+  await next.route(docWrites, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await openApp(next, path);
+  await expect(boxById(next, box.id)).toContainText(typed);
+  // The closed tab's last write is in this browser's store
+  expect(await pendingTexts(next, `box:${box.id}`)).toEqual([typed]);
+  // The closed tab's pagehide flush may have reached the server as the tab went (a request made then isn't routed)
+  const flushed = textOf((await serverBoxes(api, p.id))[0]) === typed;
+
+  // Let go: the next tab sends what it took over; one box, the text once, no copy
+  release();
+  await expect.poll(async () => (await serverBoxes(api, p.id)).map(textOf)).toEqual([typed]);
+  await expect(status(next)).toHaveText('Saved');
+  await expect.poll(() => pendingCount(next)).toBe(0);
+  const recovered = flushed
+    ? 'the pagehide flush reached the server; the next tab took over the pending store’s copy and sent the same text'
+    : 'the pending store, taken over by the next tab (the pagehide flush didn’t reach the server)';
+  info.annotations.push({ type: 'recovered by', description: recovered });
+  console.log(`[close] ${recovered}`);
 });
 
 test('server restart mid-edit: typing while stopped is saved after restart', async ({ page, api, server }) => {
