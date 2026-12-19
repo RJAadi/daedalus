@@ -37,9 +37,20 @@
     scroller: HTMLElement | null;
     /** Focus on the page itself, when what had it is gone. */
     onfocuspage: () => void;
+    /** Where it goes in the document: the sheet bar's place before Page options, so the Tab order is the order it shows in. */
+    host?: HTMLElement | null;
   }
 
-  let { model, editors, scroller, onfocuspage }: Props = $props();
+  let { model, editors, scroller, onfocuspage, host = null }: Props = $props();
+
+  /** Into its host while it has one. */
+  function placeIn(node: HTMLElement, into: HTMLElement | null) {
+    into?.append(node);
+    return {
+      update: (next: HTMLElement | null) => next?.append(node),
+      destroy: () => node.remove(),
+    };
+  }
 
   /** How long typing (in the bar, or on the page) rests before finding again. */
   const TYPING_MS = 80;
@@ -244,7 +255,7 @@
 
 {#if isOpen}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={root} class="find-bar" role="search" aria-label="Find on page" data-enter onkeydown={keydown}>
+  <div bind:this={root} use:placeIn={host} class="find-bar" role="search" aria-label="Find on page" data-enter onkeydown={keydown}>
     <Icon name="search" size={20} />
     <input
       bind:this={input}

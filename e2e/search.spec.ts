@@ -185,6 +185,17 @@ test('the find bar sits in the sheet bar, in the insert tools’ place, clear of
   await expect(insert).toBeHidden();
   const more = await page.getByRole('button', { name: 'Page options' }).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
   expect(find.right).toBeLessThanOrEqual(more.left);
+  // The Tab order follows what shows: the panel button, the find bar, then the page menu
+  for (const name of ['Previous match', 'Next match', 'Close find']) {
+    await page.keyboard.press('Tab');
+    await expect(findBar(page).getByRole('button', { name })).toBeFocused();
+  }
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Page options' })).toBeFocused();
+  await findInput(page).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(bar.getByRole('button', { name: 'Hide navigation' })).toBeFocused();
+  await findInput(page).focus();
   await page.keyboard.press('Escape');
   await expect(findBar(page)).toHaveCount(0);
   await expect(insert).toBeVisible();

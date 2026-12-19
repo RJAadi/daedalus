@@ -236,7 +236,7 @@ Pages in Trash are not searched.
 
 ### Find on page
 
-`Ctrl+F` on an open page, or **Find on page** in the page menu, opens the find bar in the sheet bar, where the insert tools were (they come back when it closes); it covers neither the title nor the page. It searches the page's boxes, text and code alike, case-insensitive, including code lines that are not drawn yet (the browser's own find can't see those). It shows the count ("2 of 7", or "No matches"); `Enter` and `Shift+Enter` go to the next and previous match, and `Escape` closes it. It opens on the text selected on the page, when that is a short piece of one line. With no page open, `Ctrl+F` is the browser's.
+`Ctrl+F` on an open page, or **Find on page** in the page menu, opens the find bar in the sheet bar, where the insert tools were (they come back when it closes); it covers neither the title nor the page. It searches the page's boxes, text and code alike, case-insensitive, including code lines that are not drawn yet (the browser's own find can't see those). It shows the count ("2 of 7", or "No matches"); `Enter` and `Shift+Enter` go to the next and previous match, and `Escape` closes it. `Tab` moves through it in the order it shows: from the field to **Previous match**, **Next match**, **Close find**, then **Page options**. It opens on the text selected on the page, when that is a short piece of one line. With no page open, `Ctrl+F` is the browser's.
 
 ## Saving and other tabs
 

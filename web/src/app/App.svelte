@@ -350,6 +350,8 @@
 
   // ---- The page menu (the sheet bar's Page options) ----
 
+  /** The find bar's place in the sheet bar, before Page options (it shows there). */
+  let findHost = $state<HTMLElement>();
   let pageMenuOpen = $state(false);
   let pageMenuButton = $state<HTMLButtonElement>();
   /** Its entries, from the page as it is now: trashed elsewhere while it is open, Move and Delete wait. */
@@ -468,6 +470,7 @@
           <span class="spacer"></span>
           {#if page}
             <InsertBar oninsert={(kind) => view?.insert(kind)} />
+            <span class="find-host" bind:this={findHost}></span>
             <IconButton
               size="sm"
               icon="more_vert"
@@ -483,7 +486,7 @@
         </div>
         {#if page}
           {#key page.id}
-            <PageView bind:this={view} {page} onscrolled={(s) => (scrolled = s)} />
+            <PageView bind:this={view} {page} {findHost} onscrolled={(s) => (scrolled = s)} />
           {/key}
         {:else}
           <div class="sheet-empty">
@@ -595,6 +598,11 @@
 
   .spacer {
     flex: 1 1 auto;
+  }
+
+  /* No box of its own: the find bar in it is placed against the sheet bar */
+  .find-host {
+    display: contents;
   }
 
   /* Where the page is, while the navigation is hidden */

@@ -155,9 +155,11 @@
     page: Page;
     /** The view is scrolled down from the top (the sheet bar shows its edge). */
     onscrolled?: (scrolled: boolean) => void;
+    /** The sheet bar's place for the find bar. */
+    findHost?: HTMLElement | null;
   }
 
-  let { page, onscrolled }: Props = $props();
+  let { page, onscrolled, findHost = null }: Props = $props();
 
   const model = new PageBoxes(untrack(() => page.id));
   const selection = new Selection();
@@ -787,7 +789,7 @@
 
 <FormatBar editor={formatEditor} bounds={scroller} />
 
-<FindBar bind:this={findBar} {model} {editors} {scroller} onfocuspage={focusPage} />
+<FindBar bind:this={findBar} {model} {editors} {scroller} onfocuspage={focusPage} host={findHost} />
 
 {#if editing && DiagramEditor}
   {#each [editing] as session (session.key)}
