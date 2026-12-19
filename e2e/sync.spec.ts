@@ -410,6 +410,21 @@ test('a box the server refuses says why, and the top bar says Not saved', async 
   await expect(frame).toContainText('Big and bigger');
   expect(textOf((await serverBoxes(api, p.id))[0])).toBe('Big');
 
+  // The chip lets a press through to the grip under it: a drag that starts on it moves the box
+  await frame.hover();
+  await expect(frame.locator('.grip')).toHaveCSS('opacity', '1');
+  // Where the chip and the grip overlap: the box's top edge, near its left
+  const from = { x: chip!.x + 16, y: edge!.y + 6 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 80, from.y + 40, { steps: 8 });
+  await page.mouse.up();
+  const moved = (await frame.boundingBox())!;
+  expect(moved.x - edge!.x).toBeGreaterThanOrEqual(72);
+  expect(moved.y - edge!.y).toBeGreaterThanOrEqual(32);
+  await frame.locator('.ProseMirror').click();
+  await page.keyboard.press('End');
+
   // Made acceptable again: saved, and the marks go
   await page.unroute(/\/api\/boxes\/[^/]+\/doc$/);
   await page.keyboard.press('Backspace');

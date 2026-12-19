@@ -356,7 +356,7 @@
 
   /* Why it isn't saved: the conflict chip's look, on the box's top edge and out of its flow, so the box keeps its
      height and runs into no box below. Its foot stays 2 px above the text (which starts 16 px down); a chip that
-     wraps in a narrow box grows upwards */
+     wraps in a narrow box grows upwards. It holds nothing to press, so a press on it goes to the grip under it */
   .refused {
     position: absolute;
     bottom: calc(100% - var(--box-pad-top) + 2px);
@@ -374,8 +374,8 @@
     box-shadow: var(--elev-1);
     color: var(--warn-fg);
     font: 500 12px/16px var(--font-ui);
-    cursor: auto;
     user-select: none;
+    pointer-events: none;
   }
 
   /* ---- The right edge: drag it to set a width ---- */
