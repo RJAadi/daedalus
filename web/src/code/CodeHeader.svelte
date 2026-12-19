@@ -1,7 +1,8 @@
 <!--
   A code block's header: the language on the left ("Shell · detected" while
   the language is a guess, plain "Shell" once the user picked it), and the
-  block's menu under it. Copy goes on the right (a later task).
+  block's menu under it. Copy on the right puts the code on the clipboard
+  and reads "Copied" for 2 s.
 
   The menu: a search field (by name, or another name: "tf", "bash", "yml"),
   the languages (the current one marked: "detected", or a check when picked),
@@ -30,7 +31,12 @@
     detect(): void;
     toggleLineNumbers(): void;
     remove(): void;
+    /** Put the code on the clipboard; whether it got there. */
+    copy(): Promise<boolean>;
   }
+
+  /** How long Copy reads "Copied". */
+  export const COPIED_MS = 2000;
 </script>
 
 <script lang="ts">
@@ -59,6 +65,18 @@
   let pos = $state({ left: 0, top: 0, origin: 'top left' });
 
   const shown = $derived(LANGUAGES.filter((l) => languageMatches(l.id, query)));
+
+  let copied = $state(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function copy() {
+    if (!(await actions.copy())) return;
+    copied = true;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copied = false), COPIED_MS);
+  }
+
+  $effect(() => () => clearTimeout(copiedTimer));
 
   const EDGE = 8;
 
@@ -164,7 +182,10 @@
     <span class="cb-lang-t">{label}{#if detected}<span class="cb-det">{' · detected'}</span>{/if}</span>
     <Icon name="arrow_drop_down" size={20} />
   </button>
-  <!-- Copy sits at the right end (margin-left: auto), added by a later task -->
+  <button type="button" class="cb-copy sl" class:is-done={copied} onclick={copy}>
+    <Icon name={copied ? 'check' : 'content_copy'} size={18} />
+    <span class="cb-copy-t" aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+  </button>
 </div>
 
 {#if open}
@@ -248,6 +269,7 @@
     height: 40px;
     padding: 4px 4px 0;
     user-select: none;
+    container-type: inline-size;
   }
 
   .cb-lang {
@@ -262,6 +284,14 @@
     white-space: nowrap;
     font: 500 13px/20px var(--font-ui);
     color: var(--md-sys-color-on-surface-variant);
+    min-width: 0;
+  }
+
+  /* In a narrow box the name gives way (Copy keeps its place) */
+  .cb-lang-t {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .cb-lang :global(.i) {
@@ -275,6 +305,45 @@
 
   .cb-lang[aria-expanded='true'] {
     --sl: 10%;
+  }
+
+  /* ---- Copy, at the right end; "Copied" in the success colour ---- */
+  .cb-copy {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    margin-left: auto;
+    padding: 0 14px 0 10px;
+    border: 0;
+    border-radius: var(--shape-full);
+    background-color: transparent;
+    white-space: nowrap;
+    font: 500 13px/20px var(--font-ui);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .cb-copy.is-done {
+    color: var(--ok-fg);
+    --sl-c: var(--ok-fg);
+  }
+
+  /* A very narrow box: Copy is its icon (still named Copy, or Copied) */
+  @container (max-width: 200px) {
+    .cb-copy {
+      gap: 0;
+      padding: 0 7px;
+    }
+
+    .cb-copy-t {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 
   /* ---- The menu (248 px): the app's menu, with a search field and a scrolling list ---- */

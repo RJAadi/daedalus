@@ -3,7 +3,9 @@ import { tick } from 'svelte';
 import { TextSelection } from 'prosemirror-state';
 import { DEFAULT_SETTINGS, type DocJSON, type Settings } from '@daedalus/shared';
 import type { BoxEditorHandle, BoxEditorOptions } from '../src/editor/createBoxEditor.ts';
-import { cmIn, key, paste } from './cmKit.ts';
+import type { Detection } from '../src/types.ts';
+import { snackbar } from '../src/ui/snackbar.svelte.ts';
+import { cmIn, key, paste, typeText } from './cmKit.ts';
 import { code, doc, editorWith, json, li, p, press, select, services, ul } from './editorKit.ts';
 
 const open: BoxEditorHandle[] = [];
@@ -264,6 +266,133 @@ describe('the code block view', () => {
       expect(cmIn(view.dom, 1).hasFocus).toBe(true);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('detection and Copy in a code block', () => {
+  const SHELL: Detection = { id: 'shell', confidence: 1, by: 'rule' };
+  const label = (root: ParentNode) => root.querySelector('.cb-lang')!.textContent?.replace(/\s+/g, ' ').trim();
+  const copyButton = (root: ParentNode) => root.querySelector<HTMLButtonElement>('.cb-copy')!;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, 'clipboard');
+    vi.restoreAllMocks();
+    snackbar.dismiss();
+  });
+
+  it('a paste into a block asks detection 300 ms later while the language is a guess; a picked language stays', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const detect = vi.fn(async (_text: string) => SHELL);
+    const { view } = boxWith(doc(code('')), { services: { ...services, detect } });
+    const cm = cmIn(view.dom);
+    cm.focus();
+    paste(cm.contentDOM, { 'text/plain': 'kubectl get pods -n demo' });
+    await vi.advanceTimersByTimeAsync(200);
+    // Another paste soon after: one detection, 300 ms after the last
+    paste(cm.contentDOM, { 'text/html': '<b>x</b>', 'text/plain': '\nkubectl logs deploy/web -n demo' });
+    await vi.advanceTimersByTimeAsync(299);
+    expect(detect).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(detect).toHaveBeenCalledWith('kubectl get pods -n demo\nkubectl logs deploy/web -n demo');
+    await vi.waitFor(() => expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'shell', languageSource: 'auto' }));
+    await tick();
+    expect(label(view.dom)).toBe('Shell · detected');
+
+    // Typing is not a paste
+    typeText(cm, ' # done');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(detect).toHaveBeenCalledTimes(1);
+
+    // Picked from the menu: later pastes never change it
+    await openLanguageMenu(view.dom);
+    item('Python')!.click();
+    await tick();
+    paste(cm.contentDOM, { 'text/plain': '\ngit status' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'python', languageSource: 'user' });
+    expect(view.state.doc.firstChild!.textContent).toBe('kubectl get pods -n demo\nkubectl logs deploy/web -n demo # done\ngit status');
+  });
+
+  it('a detection that answers after the user picked a language is dropped', async () => {
+    let answer!: (found: Detection) => void;
+    const detect = vi.fn(() => new Promise<Detection>((resolve) => (answer = resolve)));
+    const { view } = boxWith(doc(code('kubectl get pods')), { services: { ...services, detect } });
+    await openLanguageMenu(view.dom);
+    item('Detect again')!.click();
+    expect(detect).toHaveBeenCalledTimes(1);
+    await openLanguageMenu(view.dom);
+    item('Go')!.click();
+    await tick();
+    answer(SHELL);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'go', languageSource: 'user' });
+  });
+
+  it('Detect again that fails says so, and the language stays', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const detect = vi.fn(async () => Promise.reject(new Error('no worker')));
+    const { view } = boxWith(doc(block({ language: 'yaml', languageSource: 'user' }, 'a: 1')), { services: { ...services, detect } });
+    await openLanguageMenu(view.dom);
+    item('Detect again')!.click();
+    await vi.waitFor(() => expect(snackbar.message).toBe('Couldn’t detect the language. Try again.'));
+    expect(view.state.doc.firstChild!.attrs).toMatchObject({ language: 'yaml', languageSource: 'user' });
+  });
+
+  it('Copy puts the block\'s text on the clipboard exactly and says Copied for 2 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const written: Array<Record<string, Blob>> = [];
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        constructor(items: Record<string, Blob>) {
+          written.push(items);
+        }
+      }
+    );
+    Object.defineProperty(navigator, 'clipboard', { value: { write: async () => {} }, configurable: true });
+    const text = 'all:\n\t@echo "Building..."\n        gcc -o app main.c  \n';
+    const { view, changes } = boxWith(doc(p('intro'), code(text)));
+    const button = copyButton(view.dom);
+    expect(button.textContent?.trim()).toBe('Copy');
+    button.click();
+    // The copy is promises only (no timers here, so the 2 s are all still to run)
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await tick();
+    expect(button.textContent?.trim()).toBe('Copied');
+    expect(button.classList.contains('is-done')).toBe(true);
+    const read = (blob: Blob) =>
+      new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.readAsText(blob);
+      });
+    expect(await read(written[0]['text/plain'])).toBe(text);
+    expect(await read(written[0]['text/html'])).toContain('<pre style="font-family:');
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(button.textContent?.trim()).toBe('Copied');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(button.textContent?.trim()).toBe('Copy');
+    expect(button.classList.contains('is-done')).toBe(false);
+    // Copying is not an edit
+    expect(changes).toHaveLength(0);
+  });
+
+  it('a copy that fails says so, and the button stays Copy', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.defineProperty(document, 'execCommand', { value: () => false, configurable: true });
+    try {
+      const { view } = boxWith(doc(code('echo hi')));
+      copyButton(view.dom).click();
+      await vi.waitFor(() => expect(snackbar.message).toBe('Couldn’t copy the code.'));
+      expect(copyButton(view.dom).textContent?.trim()).toBe('Copy');
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, 'execCommand');
     }
   });
 });

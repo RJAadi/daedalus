@@ -19,6 +19,7 @@ import {
   p,
   pasteEvent,
   quote,
+  select,
   strike,
   task,
   tasks,
@@ -26,6 +27,7 @@ import {
   ul,
   underline,
 } from './editorKit.ts';
+import { paste } from './cmKit.ts';
 
 /** Paste HTML into a new, empty box. */
 function pastedHTML(html: string) {
@@ -197,7 +199,7 @@ describe('paste', () => {
     expect(calls[1].text).toBe(' and more');
   });
 
-  it('HTML pastes and pastes into a code block are not plain-text pastes', () => {
+  it('a paste into a code block is not reported, nor is HTML with no plain text', () => {
     const calls: string[] = [];
     const inCode = editorWith(doc(code('')), { onPlainPaste: (t) => calls.push(t) });
     caretAtEnd(inCode.view);
@@ -209,5 +211,25 @@ describe('paste', () => {
     inText.view.pasteHTML('<p>html</p>', pasteEvent());
     expect(json(inText.view)).toEqual(doc(p('html')));
     expect(calls).toEqual([]);
+  });
+
+  it('an HTML paste pastes as HTML and reports its text/plain flavour exactly, with the range it went into', () => {
+    const calls: Array<{ text: string; from: number; to: number }> = [];
+    const { view } = editorWith(doc(p('Intro: '), p('after')), { onPlainPaste: (t, from, to) => calls.push({ text: t, from, to }) });
+    select(view, 8);
+    // As VS Code copies: coloured HTML lines with no <pre>, and the plain text beside it
+    const html = '<div style="color:#ccc"><div><span style="color:#569cd6">kubectl</span>&nbsp;get&nbsp;pods</div><div>&nbsp;&nbsp;-n&nbsp;demo</div></div>';
+    const plain = 'kubectl get pods\r\n  -n demo';
+    paste(view.dom, { 'text/html': html, 'text/plain': plain });
+    expect(json(view)).toEqual(doc(p('Intro: kubectl get pods'), p('  -n demo'), p('after')));
+    expect(calls).toEqual([{ text: plain, from: 8, to: view.state.selection.head }]);
+    expect(view.state.doc.textBetween(calls[0].from, calls[0].to, '\n')).toBe('kubectl get pods\n  -n demo');
+
+    // One node on its own (a code block from a web page) goes in as ProseMirror puts single nodes
+    const one = editorWith(doc(p()), { onPlainPaste: (t, from, to) => calls.push({ text: t, from, to }) });
+    caretAtEnd(one.view);
+    paste(one.view.dom, { 'text/html': '<pre>ls -la\n\tcd /tmp</pre>', 'text/plain': 'ls -la\n\tcd /tmp' });
+    expect(json(one.view)).toEqual(doc(code('ls -la\n\tcd /tmp')));
+    expect(calls[1]).toEqual({ text: 'ls -la\n\tcd /tmp', from: 0, to: one.view.state.doc.content.size });
   });
 });

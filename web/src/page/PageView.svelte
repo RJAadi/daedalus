@@ -38,6 +38,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { TextSelection } from 'prosemirror-state';
   import type { Page } from '@daedalus/shared';
+  import { detectLanguage } from '../code/detect.ts';
   import type { EditorServices } from '../editor/createBoxEditor.ts';
   import { api, ApiError } from '../lib/api.ts';
   import { isMac } from '../lib/keyboard.ts';
@@ -103,7 +104,7 @@
   const services: EditorServices = {
     uploadImage: (file) => api.assets.upload(file, file.name),
     openDiagram: () => {},
-    detect: async () => ({ id: 'plain', confidence: 0, by: 'none' }),
+    detect: detectLanguage,
     snackbar,
   };
 

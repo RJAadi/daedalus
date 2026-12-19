@@ -1,13 +1,59 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+/**
+ * @vscode/vscode-languagedetection is a webpack bundle made for Node: it loads its CPU backend, the one chunk it
+ * has (979.js), with `require("./" + chunk)`, which a browser bundle can't follow. Naming that chunk lets Rollup
+ * (the build, in the detection worker) and esbuild (the dev server's dependency bundle) take it in. The Node-only
+ * modules it names (fs, http and the like) are on paths the browser never takes; they resolve to an empty module.
+ */
+const DETECTION_ENTRY = /[\\/]@vscode[\\/]vscode-languagedetection[\\/]dist[\\/]lib[\\/]index\.js$/;
+const CHUNK_REQUIRE = 'require("./"+r.u(e))';
+const NODE_ONLY = new Set(['crypto', 'encoding', 'fs', 'http', 'https', 'path', 'punycode', 'stream', 'url', 'util', 'zlib']);
+const EMPTY = '\0daedalus-node-only';
+
+function patchDetection(code: string): string {
+  if (!code.includes(CHUNK_REQUIRE)) throw new Error('@vscode/vscode-languagedetection: its chunk loader has changed; check the patch in web/vite.config.ts');
+  return code.replace(CHUNK_REQUIRE, 'require("./979.js")');
+}
+
+function languageDetection(): Plugin {
+  return {
+    name: 'daedalus:language-detection',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (importer && DETECTION_ENTRY.test(importer) && NODE_ONLY.has(source)) return EMPTY;
+      return null;
+    },
+    load: (id) => (id === EMPTY ? 'export default {};' : null),
+    transform: (code, id) => (DETECTION_ENTRY.test(id) ? { code: patchDetection(code), map: null } : null),
+  };
+}
+
 export default defineConfig({
-  plugins: [svelte({ compilerOptions: { runes: true } })],
+  plugins: [svelte({ compilerOptions: { runes: true } }), languageDetection()],
   root: __dirname,
+  worker: {
+    format: 'es',
+    plugins: () => [languageDetection()],
+  },
+  optimizeDeps: {
+    esbuildOptions: {
+      plugins: [
+        {
+          name: 'daedalus:language-detection',
+          setup(build) {
+            build.onLoad({ filter: DETECTION_ENTRY }, async (args) => ({ contents: patchDetection(await readFile(args.path, 'utf8')), loader: 'js' }));
+          },
+        },
+      ],
+    },
+  },
   server: {
     // The API and the bundled draw.io editor come from the server (`npm run dev` starts it on port 4790)
     proxy: {

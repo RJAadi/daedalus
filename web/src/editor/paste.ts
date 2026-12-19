@@ -14,9 +14,11 @@
  *   just its text comes in. A highlight colour or code language the app
  *   doesn't have falls back to its default.
  * - Plain text becomes one paragraph per line, exactly as it was (tabs,
- *   spaces and empty lines kept), and `onPlainPaste` hears the text and the
- *   range it went into. Text pasted into a code block goes in as it is and
- *   is not a plain-text paste of this kind.
+ *   spaces and empty lines kept).
+ * - `onPlainPaste` hears every paste into the text that carries plain text:
+ *   the clipboard's `text/plain` exactly (beside the HTML when there is
+ *   HTML, which is what went in) and the range the paste went into. A paste
+ *   into a code block goes in as it is and is not reported.
  */
 
 import { DOMParser as PmDOMParser, Fragment, Slice, type Node as PmNode, type ParseRule, type ResolvedPos, type Schema } from 'prosemirror-model';
@@ -227,7 +229,7 @@ export function plainTextSlice(text: string, $context: ResolvedPos): Slice {
 }
 
 export interface PasteOptions {
-  /** Plain text went into the text (not a code block): the text as it was, and where it went. */
+  /** A paste went into the text (not a code block): its plain text as the clipboard had it, and where it went. */
   onPlainPaste(text: string, from: number, to: number): void;
 }
 
@@ -238,6 +240,7 @@ export function pastePlugin(opts: PasteOptions): Plugin {
   /** The plain text being pasted, from the text parser until the slice is final. */
   let plain: string | null = null;
   const plainSlices = new WeakMap<Slice, string>();
+  const htmlSlices = new WeakSet<Slice>();
 
   return new Plugin({
     key: pasteKey,
@@ -253,17 +256,22 @@ export function pastePlugin(opts: PasteOptions): Plugin {
       },
       transformPasted(slice) {
         if (plain !== null) plainSlices.set(slice, plain);
+        else htmlSlices.add(slice);
         plain = null;
         return slice;
       },
-      handlePaste(view, _event, slice) {
-        const text = plainSlices.get(slice);
-        if (text === undefined) return false;
+      handlePaste(view, event, slice) {
+        const asText = plainSlices.get(slice);
+        const text = asText ?? (htmlSlices.has(slice) ? (event.clipboardData?.getData('text/plain') ?? '') : '');
+        if (!text) return false;
         const { state } = view;
-        const start = state.selection.from;
-        const tr = state.tr.replaceSelection(slice).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste');
+        const { from: start, to: end } = state.selection;
+        // As ProseMirror puts a paste in: one closed node on its own (a code block, say) as that node
+        const single = asText === undefined && slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1 ? slice.content.firstChild : null;
+        const tr = single ? state.tr.replaceSelectionWith(single, false) : state.tr.replaceSelection(slice);
+        tr.scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste');
         const from = tr.mapping.map(start, -1);
-        const to = tr.selection.to;
+        const to = tr.mapping.map(end, 1);
         view.dispatch(tr);
         opts.onPlainPaste(text, from, to);
         return true;

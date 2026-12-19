@@ -13,7 +13,13 @@
  *   block makes a line of text to type on), Mod-z and Mod-Shift-z (Mod-y)
  *   are the box's undo and redo, and Backspace in an empty block turns it
  *   back into a paragraph. The app's chords pass through.
- * - The header names the language, with the block's menu (CodeHeader).
+ * - The header names the language, with the block's menu, and Copy
+ *   (CodeHeader; copy.ts puts the text on the clipboard).
+ * - While the language is a guess (`languageSource: 'auto'`), detection
+ *   names it again 300 ms after a paste into the block, and when a paste
+ *   into the text brings the block in (the box asks, `detectFromPaste`). A
+ *   language the user picked is never changed; nor is one picked while
+ *   detection was still answering.
  * - A block starts as a plain `<pre>` of its text and becomes a CodeMirror
  *   editor once it comes within 600 px of the visible part of the page, or
  *   the caret or focus goes into it. It stays an editor after that.
@@ -33,6 +39,7 @@ import type { LanguageId, Settings } from '@daedalus/shared';
 import type { Detection, IndentInfo } from '../types.ts';
 import { cmExtensions, lineHeightFor, reconfigure } from './cmSetup.ts';
 import CodeHeader, { CodeHeaderState } from './CodeHeader.svelte';
+import { copyCode } from './copy.ts';
 import { detectIndent } from './indent.ts';
 import { loadedLanguage, loadLanguage, looksLikeHtml } from './languages.ts';
 
@@ -41,6 +48,8 @@ export interface CodeBlockHost {
   /** The settings now (line numbers by default, indent width, code font size). */
   settings(): Settings;
   detect(text: string): Promise<Detection>;
+  /** Tell the user something went wrong (the snackbar). */
+  notify(message: string): void;
   /** Called with each code block the box shows; the function it returns lets it go. */
   register(view: CodeBlockView): () => void;
 }
@@ -50,6 +59,11 @@ const NEAR = '600px';
 
 /** How soon after a change the indent unit is read again (Tab reads it at once). */
 const INDENT_DELAY = 250;
+
+/** How long after the last paste into a block its language is detected. */
+const DETECT_DELAY = 300;
+
+type LanguageAttrs = { language: LanguageId; languageSource: 'auto' | 'user' };
 
 // ---- Becoming an editor when near the visible page ----
 
@@ -187,6 +201,7 @@ export class CodeBlockView implements NodeView {
   private fontSize: number;
   private indent: IndentInfo = { unit: '    ' };
   private indentTimer: ReturnType<typeof setTimeout> | null = null;
+  private detectTimer: ReturnType<typeof setTimeout> | null = null;
   private stopWatching: (() => void) | null = null;
   private readonly unregister: () => void;
   private destroyed = false;
@@ -217,6 +232,7 @@ export class CodeBlockView implements NodeView {
           detect: () => void this.detectAgain(),
           toggleLineNumbers: () => this.setAttrs({ lineNumbers: !this.lines }),
           remove: () => this.remove(),
+          copy: () => this.copy(),
         },
       },
     });
@@ -287,7 +303,10 @@ export class CodeBlockView implements NodeView {
       Prec.highest(keymap.of(this.keys())),
       ...cmExtensions({ language, indent: this.indent, lineNumbers: this.lines, fontSize: this.fontSize }),
       EditorView.contentAttributes.of({ 'aria-label': 'Code' }),
-      EditorView.updateListener.of((update) => this.forward(update)),
+      EditorView.updateListener.of((update) => {
+        this.forward(update);
+        if (update.transactions.some((tr) => tr.isUserEvent('input.paste'))) this.detectSoon();
+      }),
     ];
     this.cm = new EditorView({ state: EditorState.create({ doc: text, extensions }) });
     this.pre = null;
@@ -540,17 +559,75 @@ export class CodeBlockView implements NodeView {
     this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, ...attrs }));
   }
 
+  // ---- Detection ----
+
+  private languageAttrs(): LanguageAttrs {
+    const { language, languageSource } = this.node.attrs as LanguageAttrs;
+    return { language, languageSource };
+  }
+
+  /**
+   * The language detection's answer for the text now, or null when the
+   * block went, or its language changed (the user picked one) while it was
+   * answering. A detection that fails rejects.
+   */
+  private async detected(): Promise<Detection | null> {
+    const asked = this.languageAttrs();
+    const found = await this.host.detect(this.node.textContent);
+    const now = this.languageAttrs();
+    if (this.destroyed || now.language !== asked.language || now.languageSource !== asked.languageSource) return null;
+    return found;
+  }
+
+  /** The detected language, as a guess, unless it is the one the block has. */
+  private applyDetected(found: Detection) {
+    const now = this.languageAttrs();
+    if (now.language === found.id && now.languageSource === 'auto') return;
+    this.setAttrs({ language: found.id, languageSource: 'auto' });
+  }
+
+  /** While the language is a guess: detect it again once pasting has paused. */
+  private detectSoon() {
+    if (this.node.attrs.languageSource !== 'auto') return;
+    if (this.detectTimer) clearTimeout(this.detectTimer);
+    this.detectTimer = setTimeout(() => {
+      this.detectTimer = null;
+      void this.detectFromPaste();
+    }, DETECT_DELAY);
+  }
+
+  /** A paste brought this text: its language, while the language is a guess (a failed detection leaves it). */
+  async detectFromPaste(): Promise<void> {
+    if (this.destroyed || this.node.attrs.languageSource !== 'auto') return;
+    try {
+      const found = await this.detected();
+      if (found) this.applyDetected(found);
+    } catch (error) {
+      console.warn('Language detection failed', error);
+    }
+  }
+
   /** "Detect again": the language detection says, and the language is a guess again. */
   private async detectAgain() {
-    const text = this.node.textContent;
-    let found: Detection;
     try {
-      found = await this.host.detect(text);
-    } catch {
-      return;
+      const found = await this.detected();
+      if (found) this.applyDetected(found);
+    } catch (error) {
+      console.warn('Language detection failed', error);
+      if (!this.destroyed) this.host.notify('Couldn’t detect the language. Try again.');
     }
-    if (this.destroyed) return;
-    this.setAttrs({ language: found.id, languageSource: 'auto' });
+  }
+
+  /** Copy: the block's text on the clipboard, exactly; whether it got there. */
+  private async copy(): Promise<boolean> {
+    try {
+      await copyCode(this.node.textContent);
+      return true;
+    } catch (error) {
+      console.warn('Copy failed', error);
+      this.host.notify('Couldn’t copy the code.');
+      return false;
+    }
   }
 
   private remove() {
@@ -560,6 +637,11 @@ export class CodeBlockView implements NodeView {
   }
 
   // ---- ProseMirror's side of the node view ----
+
+  /** Where the block is in the box's document (undefined once it is gone). */
+  get position(): number | undefined {
+    return this.getPos();
+  }
 
   setSelection(anchor: number, head: number): void {
     this.mountEditor();
@@ -594,6 +676,7 @@ export class CodeBlockView implements NodeView {
   destroy(): void {
     this.destroyed = true;
     if (this.indentTimer) clearTimeout(this.indentTimer);
+    if (this.detectTimer) clearTimeout(this.detectTimer);
     this.stopWatching?.();
     this.unregister();
     if (this.headerApp) void unmount(this.headerApp);

@@ -21,20 +21,30 @@
  *   point is not over text.
  * - `listen` hears every change to the editor's state (and its focus), and
  *   Mod-k asking for the link field; the format bar uses it.
- * - `onPlainPaste` hears plain text pasted into the text (language
- *   detection hooks in there).
+ * - `onPlainPaste` hears every paste into the text that carries plain text
+ *   (paste.ts): the clipboard's plain text exactly, and the range it went
+ *   into.
+ * - The code offer: a paste of two lines or more into the text that the
+ *   language detection scores as code shows "Looks like Shell. Make it a
+ *   code block?" with "Make code block", which puts the clipboard's plain
+ *   text, exactly, in a code block where the paste went (the language as
+ *   detected, still a guess). Nothing converts on its own. An edit inside
+ *   the pasted text, undoing the paste, a newer paste or closing the box
+ *   withdraws the offer; edits around it don't. A paste that brings code
+ *   blocks of its own gets no offer: each block's language is detected.
  */
 
 import { dropCursor } from 'prosemirror-dropcursor';
 import { gapCursor } from 'prosemirror-gapcursor';
 import 'prosemirror-gapcursor/style/gapcursor.css';
-import { history } from 'prosemirror-history';
+import { closeHistory, history } from 'prosemirror-history';
 import type { Mark, Node as PmNode } from 'prosemirror-model';
 import { EditorState, Selection, TextSelection, type Plugin, type Transaction } from 'prosemirror-state';
 import { EditorView, type MarkViewConstructor, type NodeView } from 'prosemirror-view';
 import 'prosemirror-view/style/prosemirror.css';
-import { schema, type Asset, type DocJSON, type Id, type Settings } from '@daedalus/shared';
+import { schema, type Asset, type DocJSON, type Id, type LanguageId, type Settings } from '@daedalus/shared';
 import { codeArrowKeys, codeBlockView, lf, lfCodePlugin, type CodeBlockView } from '../code/CodeBlockView.ts';
+import { languageLabel } from '../code/languages.ts';
 import { isMac } from '../lib/keyboard.ts';
 import type { Detection } from '../types.ts';
 import type { snackbar } from '../ui/snackbar.svelte.ts';
@@ -113,6 +123,39 @@ function toNode(doc: DocJSON): PmNode {
 
 /** A transaction that applies the server's copy, not an edit made here. */
 const REMOTE = 'daedalus-remote';
+
+// ---- The code offer ----
+
+/** The fewest lines a paste needs to be offered as a code block. */
+const OFFER_LINES = 2;
+
+/** How many lines text has (a line break at its very end doesn't start another). */
+const lineCount = (text: string) => text.replace(/(\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/).length;
+
+/** A paste that may become a code block: the clipboard's plain text, where it went, and its snackbar once shown. */
+interface Offer {
+  /** Which paste it is (kept as the range moves with edits around it). */
+  id: number;
+  text: string;
+  from: number;
+  to: number;
+  snack: number | null;
+}
+
+/** The pasted range after a change, or null when the change touched the pasted text. */
+function mapOffer(offer: Offer, tr: Transaction): Offer | null {
+  let { from, to } = offer;
+  for (const map of tr.mapping.maps) {
+    let touched = false;
+    map.forEach((start, end) => {
+      if (start < to && end > from) touched = true;
+    });
+    if (touched) return null;
+    from = map.map(from, 1);
+    to = map.map(to, -1);
+  }
+  return from < to ? { ...offer, from, to } : null;
+}
 
 /** Nothing in it: no text, and nothing but empty paragraphs. */
 export function isEmptyDoc(doc: PmNode): boolean {
@@ -274,7 +317,10 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     emit('link');
     return true;
   };
-  const plainPaste = (text: string, from: number, to: number) => opts.onPlainPaste?.(text, from, to);
+  const plainPaste = (text: string, from: number, to: number) => {
+    opts.onPlainPaste?.(text, from, to);
+    pasted(text, from, to);
+  };
   const stateFor = (doc: DocJSON) => EditorState.create({ schema, doc: toNode(doc), plugins: plugins({ link, plainPaste }) });
 
   let settings = opts.settings;
@@ -283,6 +329,7 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
   const code = codeBlockView({
     settings: () => settings,
     detect: (text) => opts.services.detect(text),
+    notify: (message) => void opts.services.snackbar.show({ text: message }),
     register: (v) => {
       codeViews.add(v);
       return () => codeViews.delete(v);
@@ -306,12 +353,70 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
     markViews: { code: inlineCodeView, link: linkView },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
+      if (offer && tr.docChanged) {
+        const kept = mapOffer(offer, tr);
+        if (kept) offer = kept;
+        else withdraw();
+      }
       view.updateState(next);
       if (tr.docChanged && !tr.getMeta(REMOTE)) onChange(next.doc.toJSON() as DocJSON);
       emit('update');
     },
     handleClick: (v, _pos, event) => openLink(v, event),
   });
+
+  // ---- The code offer ----
+
+  let offer: Offer | null = null;
+  let offers = 0;
+  let destroyed = false;
+
+  function withdraw() {
+    if (offer?.snack != null) opts.services.snackbar.dismiss(offer.snack);
+    offer = null;
+  }
+
+  /** A paste went into the text: code blocks it brought find their language; other text that looks like code is offered as one. */
+  function pasted(text: string, from: number, to: number) {
+    withdraw();
+    const blocks = [...codeViews].filter((v) => {
+      const pos = v.position;
+      return pos !== undefined && pos >= from && pos < to;
+    });
+    if (blocks.length) {
+      for (const block of blocks) void block.detectFromPaste();
+      return;
+    }
+    if (lineCount(text) < OFFER_LINES) return;
+    const id = ++offers;
+    offer = { id, text, from, to, snack: null };
+    opts.services.detect(text).then(
+      (found) => {
+        // Not withdrawn or replaced while detection answered
+        if (destroyed || offer?.id !== id) return;
+        if (found.id === 'plain') {
+          offer = null;
+          return;
+        }
+        offer.snack = opts.services.snackbar.show({
+          text: `Looks like ${languageLabel(found.id)}. Make it a code block?`,
+          action: { label: 'Make code block', run: () => takeOffer(id, found.id) },
+        });
+      },
+      (error: unknown) => console.warn('Language detection failed', error)
+    );
+  }
+
+  /** "Make code block": the pasted range becomes a code block holding the clipboard's plain text. */
+  function takeOffer(id: number, language: LanguageId) {
+    const taken = offer;
+    if (destroyed || taken?.id !== id) return;
+    offer = null;
+    const block = schema.nodes.code_block.create({ language, languageSource: 'auto', lineNumbers: null }, schema.text(lf(taken.text)));
+    // Its own undo step, however soon after the paste it is taken
+    view.dispatch(closeHistory(view.state.tr).replaceRangeWith(taken.from, taken.to, block).scrollIntoView());
+    view.focus();
+  }
 
   // Focus in the box: the text, or a code block's editor or header inside it (focus moving between them stays in)
   let focused = false;
@@ -365,6 +470,8 @@ export function createBoxEditor(opts: BoxEditorOptions): BoxEditorHandle {
       return isEmptyDoc(view.state.doc);
     },
     destroy() {
+      destroyed = true;
+      withdraw();
       listeners.clear();
       view.dom.removeEventListener('focusin', focusIn);
       view.dom.removeEventListener('focusout', focusOut);

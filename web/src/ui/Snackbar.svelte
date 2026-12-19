@@ -24,12 +24,20 @@
   let last: Snack | null = null;
   const shown = $derived.by(() => (snack ? (last = snack) : last));
 
-  /** Centred on the sheet, measured as each message comes up. */
+  /** Centred on the sheet, measured as each message comes up, and kept 16 px inside the window. */
+  const EDGE = 16;
   let centre = $state<string | null>(null);
   $effect(() => {
     if (!snack) return;
     const sheet = document.querySelector('.sheet')?.getBoundingClientRect();
-    centre = sheet && sheet.width > 0 ? `${sheet.left + sheet.width / 2}px` : null;
+    if (!sheet || sheet.width <= 0) {
+      centre = null;
+      return;
+    }
+    // Its width is its content's, wherever it sits (max-content), so it can be measured here
+    const half = bar.offsetWidth / 2;
+    const x = sheet.left + sheet.width / 2;
+    centre = `${Math.max(EDGE + half, Math.min(x, innerWidth - EDGE - half))}px`;
   });
 
   function act() {
@@ -74,6 +82,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    width: max-content;
     max-width: min(600px, calc(100vw - 32px));
     min-height: 48px;
     padding: 4px 4px 4px 16px;
