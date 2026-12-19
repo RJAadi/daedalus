@@ -6,7 +6,8 @@
   Keys, as a tree: Up and Down move, Home and End go to the ends, Right opens
   a page's subpages (then goes to the first), Left folds them (or goes to the
   page above it), Enter opens. Alt+Shift+Up and Down move the page among its
-  siblings; F2 renames; Shift+F10 or the menu key opens its menu.
+  siblings; F2 renames; Shift+F10 or the menu key opens its menu. The
+  column is a navigation landmark named "Pages".
 
   Rows are dragged with the pointer (dragReorder.ts) to reorder, a step right
   or left to nest or un-nest, or onto another section.
@@ -111,7 +112,7 @@
   }
 </script>
 
-<section class="pg-col" aria-labelledby="pg-title">
+<nav class="pg-col" aria-labelledby="pg-title">
   <div class="col-head">
     <h2 class="col-title" id="pg-title">Pages</h2>
     {#if !disabled}
@@ -150,7 +151,7 @@
       <Button variant="text" small icon="add" onclick={oncreate}>New page</Button>
     </div>
   {/if}
-</section>
+</nav>
 
 <style>
   .pg-col {

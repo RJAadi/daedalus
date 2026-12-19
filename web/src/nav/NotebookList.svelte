@@ -7,7 +7,8 @@
 
   A row's menu (Rename, Colour, Delete) opens with a right-click, the row's
   more button (on hover, in the drawer), Shift+F10 or the menu key. F2
-  renames. The arrow keys move between rows. A notebook is reordered by
+  renames. The list is one tab stop (the row focused last, else the open
+  notebook); Up, Down, Home and End move between rows. A notebook is reordered by
   dragging it (`drag`), or with Alt+Shift+Up and Down. While a page is
   dragged, resting on a notebook opens its sections (`data-spring`).
 -->
@@ -19,7 +20,7 @@
   import Icon from '../ui/Icon.svelte';
   import { dragReorder, type DragReorderOptions } from './dragReorder.ts';
   import InlineName from './InlineName.svelte';
-  import { rowKeys } from './rowKeys.ts';
+  import { rowKeys, tabStop } from './rowKeys.ts';
 
   interface Props {
     notebooks: Notebook[];
@@ -76,6 +77,10 @@
 
   let list: HTMLUListElement;
 
+  /** The row focused last; with the open notebook, it decides the list's one tab stop. */
+  let focusedId = $state<Id | null>(null);
+  const stop = $derived(tabStop(notebooks, focusedId, currentId));
+
   function onrowkey(e: KeyboardEvent, nb: Notebook) {
     rowKeys(e, list, '.nb-item[data-id]', { step: (step) => onstep(nb, step), menu: (anchor) => onmenu(nb, { anchor }), rename: () => onrename(nb) });
   }
@@ -99,7 +104,9 @@
             data-spring={nb.id}
             data-tone={nb.color}
             aria-current={nb.id === currentId ? 'true' : undefined}
+            tabindex={nb.id === stop ? 0 : -1}
             data-tip={rail ? nb.name : undefined}
+            onfocus={() => (focusedId = nb.id)}
             onclick={() => onopen(nb)}
             oncontextmenu={(e) => {
               e.preventDefault();

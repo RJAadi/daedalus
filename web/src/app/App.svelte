@@ -112,6 +112,13 @@
     return { cause: 'Can’t reach the server.', code: null };
   }
 
+  /** Skip to page: focus on the open page's title, else on the sheet itself. */
+  function skipToPage(e: MouseEvent) {
+    e.preventDefault();
+    const title = document.querySelector<HTMLElement>('main.sheet .page-title');
+    (title ?? document.querySelector<HTMLElement>('main.sheet'))?.focus();
+  }
+
   /** Go live: the stream opens, and its first open loads the tree. */
   function start() {
     if (session.signedOut || live) return;
@@ -394,6 +401,8 @@
 {#if session.signedOut}
   <Login note={session.note || null} onsignedin={signedIn} />
 {:else if live && app.booted && saver.restored}
+  <!-- The first stop: past the top bar and the navigation, to the page (its title, else the sheet) -->
+  <a class="skip" href="#sheet" onclick={skipToPage}>Skip to page</a>
   <TopBar
     navMode={prefs.navMode}
     {status}
@@ -423,7 +432,7 @@
       ontrash={() => router.go({ name: 'trash' })}
     />
 
-    <main class="sheet">
+    <main class="sheet" id="sheet" tabindex="-1">
       {#if trashView}
         <TrashView />
       {:else}
@@ -442,7 +451,7 @@
             <nav class="crumbs" aria-label="Location">
               {#each crumbs as crumb, i (crumb.id)}
                 {#if i}<span class="cr-sep" aria-hidden="true">›</span>{/if}
-                <button type="button" class="sl" data-tone={crumb.color} onclick={toggleHidden}>
+                <button type="button" class="sl" data-tone={crumb.color} aria-description="Show navigation" onclick={toggleHidden}>
                   <span class="cr-dot" aria-hidden="true"></span>{crumb.name}
                 </button>
               {/each}
@@ -635,6 +644,29 @@
     padding: 8px 0;
     font: 400 16px/24px var(--font-ui);
     color: var(--md-sys-color-on-surface-3);
+  }
+
+  /* ---- Skip to page: out of sight until it has focus, then over the top bar's start ---- */
+  .skip {
+    position: fixed;
+    z-index: 100;
+    top: 8px;
+    left: 8px;
+    display: inline-flex;
+    align-items: center;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: var(--shape-full);
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+    font: 500 14px/20px var(--font-ui);
+    text-decoration: none;
+    box-shadow: var(--elev-2);
+    transform: translateY(calc(-100% - 16px));
+  }
+
+  .skip:focus {
+    transform: none;
   }
 
   /* ---- Loading, and a first load that failed ---- */

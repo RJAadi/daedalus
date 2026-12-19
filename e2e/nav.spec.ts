@@ -14,7 +14,7 @@ import type { Bootstrap, Notebook, Page, Section, TrashEntry } from '@daedalus/s
 import { expect, openApp, snackbar, test, type Api } from './fixtures.ts';
 
 const notebooksCol = (page: PwPage) => page.getByRole('navigation', { name: 'Notebooks' });
-const sectionsCol = (page: PwPage) => page.getByRole('region', { name: 'Sections' });
+const sectionsCol = (page: PwPage) => page.getByRole('navigation', { name: 'Sections' });
 const pagesTree = (page: PwPage) => page.getByRole('tree', { name: 'Pages' });
 const pageRow = (page: PwPage, title: string) => pagesTree(page).getByRole('treeitem', { name: title, exact: true });
 const heading = (page: PwPage, title: string) => page.getByRole('heading', { level: 1, name: title, exact: true });
@@ -614,7 +614,7 @@ test('Ctrl+Alt+N makes a page after the current one, at its level', async ({ pag
   await expect.poll(() => order(api, section.id, alpha.id)).toEqual(['Beta', '', 'Gamma']);
 
   // The "New page" button adds one at the end of the section
-  await page.getByRole('region', { name: 'Pages' }).getByRole('button', { name: 'New page' }).first().click();
+  await page.getByRole('navigation', { name: 'Pages' }).getByRole('button', { name: 'New page' }).first().click();
   await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Alpha', '']);
   await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Alpha', 'Beta', 'Untitled page', 'Gamma', 'Untitled page']);
 });
@@ -642,4 +642,67 @@ test('keyboard page moves keep focus on the page moved', async ({ page, api }) =
   await expect.poll(() => treeTitles(page)).toEqual(['Welcome to Daedalus', 'Beta', 'Alpha', 'Gamma']);
   await expect(pageRow(page, 'Alpha')).toBeFocused();
   await expect.poll(() => order(api, section.id)).toEqual(['Welcome to Daedalus', 'Beta', 'Alpha', 'Gamma']);
+});
+
+test('the navigation from the keyboard: a skip link first, one stop per list, named columns, focus after Delete, crumbs that say what they do', async ({ page, api }) => {
+  const { notebook, section } = await firstRun(api);
+  await api.post<Notebook>('/api/notebooks', { name: 'Home lab', color: 'lightGreen' });
+  await api.post<Notebook>('/api/notebooks', { name: 'Talks', color: 'magenta' });
+  await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Cloud', color: 'teal' });
+  await api.post<Section>('/api/sections', { notebookId: notebook.id, name: 'Identity', color: 'lavender' });
+  await openApp(page, `/n/${notebook.id}/s/${section.id}`);
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).toBeVisible();
+
+  // The first stop: Skip to page, shown while it has focus; it goes to the page's title
+  await page.locator('body').focus();
+  await page.keyboard.press('Tab');
+  const skip = page.getByRole('link', { name: 'Skip to page' });
+  await expect(skip).toBeFocused();
+  expect((await skip.boundingBox())!.height).toBeGreaterThan(20);
+  await page.keyboard.press('Enter');
+  await expect(title).toBeFocused();
+
+  // Each column is a navigation landmark, named
+  await expect(sectionsCol(page)).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Pages' })).toBeVisible();
+
+  // One stop per list: the open notebook (and section) is it; the arrows, Home and End move it along
+  const stops = (col: Locator, rows: string) => col.locator(`${rows}[tabindex="0"]`).allTextContents();
+  expect(await stops(notebooksCol(page), '.nb-item')).toEqual([expect.stringContaining(notebook.name)]);
+  expect(await stops(sectionsCol(page), '.sec-item')).toEqual([expect.stringContaining(section.name)]);
+  const nbRow = (name: string) => notebooksCol(page).getByRole('button', { name, exact: true });
+  const secRow = (name: string) => sectionsCol(page).getByRole('button', { name, exact: true });
+  await nbRow(notebook.name).focus();
+  await page.keyboard.press('End');
+  await expect(nbRow('Talks')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(nbRow(notebook.name)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(nbRow('Home lab')).toBeFocused();
+  expect(await stops(notebooksCol(page), '.nb-item')).toEqual([expect.stringContaining('Home lab')]);
+  // Tab leaves the list rather than going on through its rows
+  await page.keyboard.press('Tab');
+  await expect(notebooksCol(page).locator('.nb-item[data-id]:focus')).toHaveCount(0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(nbRow('Home lab')).toBeFocused();
+
+  // A section deleted from its menu: focus goes to the row after it, then (the last one) to the row before
+  await secRow('Cloud').focus();
+  await page.keyboard.press('Shift+F10');
+  await page.getByRole('menu', { name: 'Cloud' }).getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(snackbar(page)).toContainText('moved to Trash');
+  await expect(secRow('Cloud')).toHaveCount(0);
+  await expect(secRow('Identity')).toBeFocused();
+  await page.keyboard.press('Shift+F10');
+  await page.getByRole('menu', { name: 'Identity' }).getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(secRow('Identity')).toHaveCount(0);
+  await expect(secRow(section.name)).toBeFocused();
+
+  // With the navigation hidden, the crumbs say what a press does
+  await title.click();
+  await page.keyboard.press('Control+Backslash');
+  const trail = page.getByRole('navigation', { name: 'Location' });
+  await expect(trail.getByRole('button', { name: notebook.name })).toHaveAccessibleDescription('Show navigation');
+  await expect(trail.getByRole('button', { name: section.name })).toHaveAccessibleDescription('Show navigation');
 });

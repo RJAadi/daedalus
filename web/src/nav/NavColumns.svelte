@@ -171,13 +171,32 @@
     menu = { label, entries, at, row: rowOf(at.anchor) };
   }
 
+  /**
+   * Delete from a row's menu: to Trash, then focus goes to the row after it in its list (else the one before),
+   * rather than falling to the page's body with the row. Focus put somewhere else meanwhile stays there.
+   */
+  async function deleteFrom(kind: ListKind | 'page', row: ListRow | Page, rowEl: HTMLElement | null) {
+    const list = rowEl?.closest('ul');
+    const rows = list ? Array.from(list.querySelectorAll<HTMLElement>('[data-id]')) : [];
+    const at = rowEl ? rows.indexOf(rowEl) : -1;
+    const next = at < 0 ? [] : [...rows.slice(at + 1), ...rows.slice(0, at).reverse()].map((el) => el.dataset.id!);
+    if (!(await act.trash(kind, row))) return;
+    await tick();
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    for (const id of next) {
+      const el = list?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+      if (el) return el.focus();
+    }
+  }
+
   /** A notebook's or section's menu: Rename, Colour, Delete. */
   function listMenu(kind: ListKind, row: ListRow, at: RowMenuAt) {
     openMenu(row.name, at, [
       { kind: 'item', label: 'Rename', icon: 'edit', onselect: () => startEdit(kind, row.id) },
       { kind: 'item', label: 'Colour', icon: 'palette', onselect: () => (colour = { kind, id: row.id, anchor: rowOf(at.anchor) ?? at.anchor }) },
       { kind: 'separator' },
-      { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => void act.trash(kind, row) },
+      { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => void deleteFrom(kind, row, rowOf(at.anchor)) },
     ]);
   }
 
@@ -186,7 +205,7 @@
       { kind: 'item', label: 'Rename', icon: 'edit', onselect: () => startEdit('page', page.id) },
       { kind: 'item', label: 'Move to…', icon: 'folder_open', onselect: () => (moving = page) },
       { kind: 'separator' },
-      { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => void act.trash('page', page) },
+      { kind: 'item', label: 'Delete', icon: 'delete', danger: true, onselect: () => void deleteFrom('page', page, rowOf(at.anchor)) },
     ]);
   }
 

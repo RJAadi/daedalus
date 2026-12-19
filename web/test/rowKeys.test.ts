@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { rowKeys } from '../src/nav/rowKeys.ts';
+import { rowKeys, tabStop } from '../src/nav/rowKeys.ts';
 
 function list() {
   const ul = document.createElement('ul');
@@ -40,5 +40,24 @@ describe('row keys (notebooks, sections)', () => {
     expect(press('a', 'Enter').defaultPrevented).toBe(false);
     expect(press('a', 'ArrowDown', { ctrlKey: true, altKey: true, shiftKey: true }).defaultPrevented).toBe(true);
     expect(on.step).not.toHaveBeenCalled();
+  });
+
+  it('Home and End go to the first and last row', () => {
+    const { row, press } = list();
+    row('b').focus();
+    expect(press('b', 'End').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(row('c'));
+    press('c', 'Home');
+    expect(document.activeElement).toBe(row('a'));
+  });
+});
+
+describe('a list’s one tab stop', () => {
+  it('the row focused last, else the open one, else the first; a row gone is no stop', () => {
+    const rows = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    expect(tabStop(rows, 'c', 'b')).toBe('c');
+    expect(tabStop(rows, null, 'b')).toBe('b');
+    expect(tabStop(rows, 'gone', 'also-gone')).toBe('a');
+    expect(tabStop([], 'a', 'b')).toBeNull();
   });
 });

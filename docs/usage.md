@@ -34,9 +34,11 @@ A notebook holds sections, a section holds pages, and a page can have subpages, 
 - **Reorder:** drag a row, or press `Alt+Shift+Up` and `Alt+Shift+Down` on it. Notebooks reorder among notebooks, sections within their notebook, pages among their siblings.
 - **Nest a page:** drag it a step right or left in the list, or press `Ctrl+Alt+]` (make it a subpage of the page above) and `Ctrl+Alt+[` (move it up a level) on the open page. A move that would go deeper than two levels is refused, and the snackbar says so. Subpages fold away under their page's twisty.
 - **Move a page to another section:** drag it onto the section (resting on a notebook while dragging opens that notebook's sections), or use **Move to…** and pick a section in any notebook. It goes to the end of that section, with its subpages.
-- **Delete** sends the item and everything under it to [Trash](#trash). The snackbar offers **Undo**.
+- **Delete** sends the item and everything under it to [Trash](#trash). The snackbar offers **Undo**. Deleted from its row's menu, focus goes to the next row in the list (or the one before, for the last).
 
-The page list works as a tree from the keyboard: `Up` and `Down` move, `Home` and `End` go to the ends, `Right` opens a page's subpages (then goes to the first), `Left` folds them (or goes to the parent), `Enter` opens the page.
+The page list works as a tree from the keyboard: `Up` and `Down` move, `Home` and `End` go to the ends, `Right` opens a page's subpages (then goes to the first), `Left` folds them (or goes to the parent), `Enter` opens the page. The notebooks and sections lists move the same way with `Up`, `Down`, `Home` and `End`. Each list is one `Tab` stop: the row focused last, else the open one. The three columns are navigation landmarks ("Notebooks", "Sections", "Pages").
+
+The first `Tab` stop on the screen is **Skip to page**, shown while it has focus; it goes past the top bar and the navigation to the open page's title. With the navigation hidden, the notebook and section names in the bar above the page show the navigation again.
 
 ### The page head
 
@@ -319,7 +321,7 @@ In a box:
 | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo, redo in the box |
 | `Escape` | Leave the box (it stays selected) |
 
-In the navigation lists: `Up`, `Down`, `Home`, `End` move; `Enter` opens; `F2` renames; `Alt+Shift+Up` and `Alt+Shift+Down` reorder; `Shift+F10` or the menu key opens the row's menu; in the pages list `Right` and `Left` open and fold subpages.
+In the navigation lists (each one `Tab` stop): `Up`, `Down`, `Home`, `End` move; `Enter` opens; `F2` renames; `Alt+Shift+Up` and `Alt+Shift+Down` reorder; `Shift+F10` or the menu key opens the row's menu; in the pages list `Right` and `Left` open and fold subpages.
 
 ## Limits
 

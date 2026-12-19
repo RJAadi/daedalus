@@ -3,7 +3,9 @@
   the open one takes its colour's container and ink. "New section" (the +
   in the head, or the button in an empty notebook) names one in place at the
   end. A row's menu (Rename, Colour, Delete) opens as the notebooks' do; F2
-  renames; the arrow keys move between rows. A section is reordered within
+  renames; the list is one tab stop (the row focused last, else the open
+  section) and Up, Down, Home and End move between rows. The column is a
+  navigation landmark named "Sections". A section is reordered within
   its notebook by dragging it (`drag`), or with Alt+Shift+Up and Down. While
   a page is dragged, every other section is a drop target (`data-drop`): the
   page goes to its end.
@@ -16,7 +18,8 @@
   import IconButton from '../ui/IconButton.svelte';
   import { dragReorder, type DragReorderOptions } from './dragReorder.ts';
   import InlineName from './InlineName.svelte';
-  import { rowKeys } from './rowKeys.ts';
+  import { untrack } from 'svelte';
+  import { rowKeys, tabStop } from './rowKeys.ts';
 
   interface Props {
     sections: Section[];
@@ -44,12 +47,21 @@
 
   let list = $state<HTMLUListElement>();
 
+  /** The row focused last; with the open section, it decides the list's one tab stop. */
+  let focusedId = $state<Id | null>(null);
+  const stop = $derived(tabStop(sections, focusedId, currentId));
+  // Another notebook's sections: the stop starts again from its open section
+  $effect(() => {
+    void sections[0]?.notebookId;
+    untrack(() => (focusedId = null));
+  });
+
   function onrowkey(e: KeyboardEvent, section: Section) {
     rowKeys(e, list, '.sec-item[data-id]', { step: (step) => onstep(section, step), menu: (anchor) => onmenu(section, { anchor }), rename: () => onrename(section) });
   }
 </script>
 
-<section class="sec-col" aria-labelledby="sec-title">
+<nav class="sec-col" aria-labelledby="sec-title">
   <div class="col-head">
     <h2 class="col-title" id="sec-title">Sections</h2>
     {#if !disabled}
@@ -72,6 +84,8 @@
             data-drop={dragFrom && dragFrom !== section.id ? section.id : undefined}
             data-tone={section.color}
             aria-current={section.id === currentId ? 'true' : undefined}
+            tabindex={section.id === stop ? 0 : -1}
+            onfocus={() => (focusedId = section.id)}
             onclick={() => onopen(section)}
             oncontextmenu={(e) => {
               e.preventDefault();
@@ -109,7 +123,7 @@
       <Button variant="text" small icon="add" onclick={oncreate}>New section</Button>
     </div>
   {/if}
-</section>
+</nav>
 
 <style>
   .sec-col {
